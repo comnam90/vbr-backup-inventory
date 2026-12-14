@@ -48,5 +48,10 @@ try {
 }
 Set-Content -Path "$OutputFolder.missing.txt" -Value @($missing | Sort-Object -Unique) -Encoding UTF8
 Set-Content -Path "$OutputFolder.calls.txt" -Value (@($global:MockVbr.Calls) + @([MockVbr.Store]::Calls)) -Encoding UTF8
+# Errors the collector caught and swallowed (Get-Safe, try/catch), oldest first, so a failing
+# assertion can be traced to the exception behind an empty cell.
+$errLines = @($Error | ForEach-Object { "$($_.Exception.GetType().FullName): $($_.Exception.Message) | $($_.InvocationInfo.PositionMessage -replace '\s+', ' ')" })
+[array]::Reverse($errLines)
+Set-Content -Path "$OutputFolder.errors.txt" -Value $errLines -Encoding UTF8
 if ($failed) { exit 1 }
 exit 0
