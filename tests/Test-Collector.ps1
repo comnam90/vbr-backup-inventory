@@ -60,6 +60,12 @@ function Invoke-ChildScript {
 # lists the assertion files that apply to it.
 $scenarios = @(
     @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'Log') }
+    # Backup server host lookup and platform (#30): one world per case.
+    @{ Name = 'BackupServer-ApplianceByName'; Asserts = @('BackupServer') }
+    @{ Name = 'BackupServer-LocalhostCmd'; Asserts = @('BackupServer') }
+    @{ Name = 'BackupServer-NoHost12'; Asserts = @('BackupServer') }
+    @{ Name = 'BackupServer-NoHost13'; Asserts = @('BackupServer') }
+    @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer') }
 )
 
 #region 1. Surface check

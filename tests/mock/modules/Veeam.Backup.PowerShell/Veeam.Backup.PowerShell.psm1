@@ -36,6 +36,7 @@ function Get-VBRBackupServerInfo {
 function Get-VBRServer {
     [CmdletBinding()] param([string]$Type, [string]$Name)
     Add-MockCall 'Get-VBRServer'
+    if ($global:MockVbr.ServersError) { throw $global:MockVbr.ServersError }
     Get-MockList 'Servers' | Where-Object { (-not $Type -or [string]$_.Type -eq $Type) -and (-not $Name -or $_.Name -like $Name) }
 }
 

@@ -3,6 +3,7 @@
 # All synthetic. IDs follow a readable pattern: the first block names the kind of object.
 #   a1...  repositories and extents     b1...  backups      c1...  jobs
 #   d1...  restore points               e1...  storages     f1...  workloads (ObjectId)
+#   ab...  host records (Get-VBRServer)
 $ids = @{
     Server          = 'vbr-mock-01'
     Build           = '13.2.0.193'
@@ -60,4 +61,9 @@ $ids = @{
     StorageShadow   = 'e1000000-0000-0000-0000-0000000000c2'   # capacity-tier shadow of the app full
     StorageSqlFull  = 'e1000000-0000-0000-0000-000000000101'
     StorageSqlLog   = 'e1000000-0000-0000-0000-000000000102'
+
+    # Host records (Get-VBRServer). The backup server's fixed host Id is VBR's own, not synthetic.
+    HostBackupServer = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'   # the backup server's fixed host Id
+    HostOther        = 'ab000000-0000-0000-0000-000000000001'   # a backup server host with another Id
+    HostProxy        = 'ab000000-0000-0000-0000-000000000002'   # a Linux proxy, listed first
 }
