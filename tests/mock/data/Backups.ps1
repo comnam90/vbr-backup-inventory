@@ -51,3 +51,13 @@ Add-MockMethod (Get-MockBackupById $ids.BackupAgent) 'GetAllStorages' ([scriptbl
 $broken = New-MockBackup -Listed -Id $ids.BackupBroken -Name 'Broken-Files-01' -JobType 'Backup' -RepositoryId $ids.RepoLocal `
     -RefuseMessage 'The backup metadata could not be read.'
 Add-MockMethod $broken 'GetAllStorages' { throw 'Storage metadata unavailable.' }
+
+# Retention (#37). Detached backups: JobId all zeros, not imported, the policy tag names a job
+# that still exists. One former job is listed (Job-Copy-01); the other only CBackupJob::Get finds.
+$null = New-MockBackup -Listed -Id $ids.BackupDetached -Name 'Job-Copy-01 (detached)' -JobType 'SimpleBackupCopyPolicy' `
+    -RepositoryId $ids.RepoCopy -BackupPolicyTag $ids.JobCopy
+$null = New-MockBackup -Listed -Id $ids.BackupDetachedGet -Name 'Job-VM-Former' -JobType 'Backup' `
+    -RepositoryId $ids.RepoLocal -BackupPolicyTag $ids.JobFormer
+# Linked Proxmox backup: its JobId matches a GetAll job.
+$null = New-MockBackup -Listed -Id $ids.BackupProxmox -Name 'Job-Proxmox-01' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Proxmox Backup' `
+    -JobId $ids.JobProxmox -RepositoryId $ids.RepoLocal

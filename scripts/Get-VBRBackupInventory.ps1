@@ -949,6 +949,63 @@ function Get-BackupPointsRead {
     return $null
 }
 
+# Retention of one backup (#37): the Jobs retention columns plus RetentionSource. Worked out
+# from the backup's context, which describes its top-level backup (GetParentOrThis()), so a
+# child takes its parent's retention and source. The values are the ones the Jobs retention
+# pass already worked out ($jobById), not read again. Precedence, first match wins:
+#   None       imported (BackupIsImported True): background retention never removes it, even
+#              when its policy tag still names a live job. Retention empty.
+#   (empty)    linked to a standalone or per-host plug-in job: PolicyByName/PluginSide (#42).
+#   Job        linked: its job's values (hypervisor plug-in jobs included; empty cells follow Jobs).
+#   (empty)    the job list or the imported flag couldn't be read: imported, detached and
+#              orphaned can't be told apart.
+#   FormerJob  detached (no job, or a JobId whose job is gone) and the job its BackupPolicyTag
+#              names still exists: that job's current values. Found in the job list, else
+#              through CBackupJob::Get(tag), which returns null once the job is deleted
+#              (docs/vbr-sdk-notes.md "Job Settings"; 13.1.2.57, 13.2.0.193).
+#   Unknown    orphaned (the tag's job is gone), or no job and no tag (e.g. an AHV backup with
+#              no JobId). Retention empty.
+# Mock-tested only (no lab run yet).
+$backupRetentionCache = @{}
+function Get-BackupRetention {
+    param($Context)
+    $r = [ordered]@{}
+    foreach ($c in $jobRetentionColumns) { $r[$c] = $null }
+    $r.RetentionSource = $null
+    if ($null -eq $Context) { return $r }
+    if ($Context.BackupIsImported -eq $true) { $r.RetentionSource = 'None'; return $r }
+    if ($Context.JobLinkState -eq 'Linked') {
+        $objs = $jobObjectsById[$Context.JobId]
+        if ($objs -and $objs.Contains('Get-VBRPluginJob')) { return $r }
+        $job = $jobById[$Context.JobId]
+        foreach ($c in $jobRetentionColumns) { $r[$c] = $job.$c }
+        $r.RetentionSource = 'Job'
+        return $r
+    }
+    if ($Context.JobLinkState -eq 'Unknown' -or $null -eq $Context.BackupIsImported) { return $r }
+    $tag = $Context.BackupPolicyTag
+    if (-not $tag) { $r.RetentionSource = 'Unknown'; return $r }
+    if ($backupRetentionCache.ContainsKey($tag)) { $former = $backupRetentionCache[$tag] }
+    else {
+        $former = $null
+        if ($jobById.ContainsKey($tag)) {
+            $former = [ordered]@{}
+            foreach ($c in $jobRetentionColumns) { $former[$c] = $jobById[$tag].$c }
+        } else {
+            $fj = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$tag) }
+            if ($null -ne $fj) {
+                $fjType = Get-Safe { [string](Get-FirstProperty $fj @('JobType', 'TypeToString')) }
+                $former = Get-JobRetention $fjType ([ordered]@{ 'CBackupJob.GetAll' = $fj })
+            }
+        }
+        $backupRetentionCache[$tag] = $former
+    }
+    if ($null -eq $former) { $r.RetentionSource = 'Unknown'; return $r }
+    foreach ($c in $jobRetentionColumns) { if ($former.Contains($c)) { $r[$c] = $former[$c] } }
+    $r.RetentionSource = 'FormerJob'
+    return $r
+}
+
 $backupRows = [System.Collections.Generic.List[object]]::new()
 # Header for a header-only file; later tickets append their columns here, in the same order as
 # their blocks in the row below.
@@ -957,6 +1014,9 @@ $backupHeader = @(
     'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
+    # #37 retention: $jobRetentionColumns, then RetentionSource
+    'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
+    'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
     # #36 storage summary
     'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime'
 )
@@ -1000,6 +1060,12 @@ foreach ($bkId in @($bkById.Keys)) {
     # Yes = restore points read (possibly none), Error = Get-VBRRestorePoint threw. A child not
     # enumerated itself takes its parent's value. Mock-tested only (no lab run yet).
     $bkRow.PointsRead       = Get-BackupPointsRead $bkId
+
+    # ---- #37 retention: the Jobs retention columns (same names and meaning) and RetentionSource
+    # (Job, FormerJob, None, Unknown; see Get-BackupRetention). Flows down: $bkCtx describes the
+    # top-level backup, so a child reads its parent's values.
+    $bkRet = Get-BackupRetention $bkCtx
+    foreach ($c in $bkRet.Keys) { $bkRow[$c] = $bkRet[$c] }
 
     # ---- #36 storage summary: files under this backup (its own and its children's), each once
     # on storage Id. Empty when any of the files couldn't be listed, and a size or flag is empty
