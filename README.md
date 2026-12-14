@@ -110,6 +110,7 @@ Measure change rate on the primary backup jobs, not on backup copy targets, whic
 
 ## Notes
 
+- The terms these scripts and their issues use (parent and child backups, job links, retention source and so on) are defined in [GLOSSARY.md](GLOSSARY.md).
 - Behaviour of the VBR PowerShell objects that these scripts rely on, verified against real servers, is recorded in [docs/vbr-sdk-notes.md](docs/vbr-sdk-notes.md).
 - Not affiliated with or supported by Veeam Software. Use at your own risk.
 
