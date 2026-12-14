@@ -255,6 +255,8 @@ $jobQueries = [ordered]@{
     'Get-VBRUnstructuredBackupJob'  = { Get-VBRUnstructuredBackupJob -WarningAction SilentlyContinue }
     'Get-VBRNASBackupCopyJob'       = { Get-VBRNASBackupCopyJob -WarningAction SilentlyContinue }
     'Get-VBRPluginJob'              = { Get-VBRPluginJob -WarningAction SilentlyContinue }
+    # VBR-managed application policies (SQL, SAP HANA, Oracle RMAN, MongoDB) come back only here.
+    'Get-VBRApplicationBackupJob'   = { Get-VBRApplicationBackupJob -WarningAction SilentlyContinue }
 }
 foreach ($src in $jobQueries.Keys) {
     $found = $null
