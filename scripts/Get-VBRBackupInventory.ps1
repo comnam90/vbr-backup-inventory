@@ -1334,18 +1334,36 @@ Invoke-ProbeSection 'Child backup parent links (#22)' {
     }
 }
 
-Invoke-ProbeSection 'Backup server OS (#22)' {
-    # Get-VBRServer -Type Local returned nothing in the first run. Try the server info object
-    # and the managed-server entry that matches the session's server.
+Invoke-ProbeSection 'Backup server OS (#24)' {
+    # Find the backup server's own host record and read its OS through GetPhysicalHost().
+    # Its Type is Local on Windows but Linux on the appliance, so try every lookup and compare.
+    # Research: docs/research/backup-server-os.md on branch research/backup-server-os (#24).
+    $bsHostId = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'
     [void]$probe.AppendLine('==== Backup server: Get-VBRBackupServerInfo')
     [void]$probe.AppendLine((Get-Safe { $serverInfo | Format-List * | Out-String -Width 250 }))
-    $bsName = Get-Safe { [string]$session.Server }
     $bsAll = @(Get-Safe { Get-VBRServer -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
     [void]$probe.AppendLine("==== Backup server: Get-VBRServer returned $($bsAll.Count) servers; types: " + ((@($bsAll | ForEach-Object { Get-Safe { [string]$_.Type } }) | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', '))
-    foreach ($s in @($bsAll | Where-Object { (Get-Safe { [string]$_.Name }) -eq $bsName -or (Get-Safe { [string]$_.Type }) -eq 'Local' } | Select-Object -First 2)) {
-        [void]$probe.AppendLine("-- server entry Type=$(Get-Safe { [string]$s.Type }) (matches session or Local)")
-        [void]$probe.AppendLine((Get-Safe { $s | Format-List * | Out-String -Width 250 }))
-        [void]$probe.AppendLine((Get-Safe { $s.Info | Format-List * | Out-String -Width 250 }))
+    [void]$probe.AppendLine("-- fixed host Id present in the list: $(@($bsAll | Where-Object { (Get-Safe { [string]$_.Id }) -eq $bsHostId }).Count -gt 0)")
+    $bsCandidates = [ordered]@{
+        'ById'          = Get-Safe { $bsAll | Where-Object { [string]$_.Id -eq $bsHostId } | Select-Object -First 1 }
+        'ByName'        = Get-Safe { $bsAll | Where-Object { [string]$_.Name -eq [string]$serverInfo.Name } | Select-Object -First 1 }
+        'LocalhostCmd'  = Get-Safe { Get-VBRLocalhost -WarningAction SilentlyContinue }
+        'TypeBackupSrv' = Get-Safe { Get-VBRServer -Type BackupServer -WarningAction SilentlyContinue }
+    }
+    foreach ($k in $bsCandidates.Keys) {
+        $h = @($bsCandidates[$k]) | Where-Object { $null -ne $_ } | Select-Object -First 1
+        [void]$probe.AppendLine(("==== Backup server host [{0}]: type {1} | Id {2} | Type {3} | same Id as ById: {4}" -f $k,
+            (Get-Safe { $h.GetType().FullName }), (Get-Safe { [string]$h.Id }), (Get-Safe { [string]$h.Type }),
+            (Get-Safe { [string]$h.Id -eq [string](@($bsCandidates['ById'])[0]).Id })))
+        if ($null -eq $h) { continue }
+        [void]$probe.AppendLine((Get-Safe { $h | Format-List * | Out-String -Width 250 }))
+        $ph = Get-Safe { @($h.GetPhysicalHost())[0] }
+        [void]$probe.AppendLine("-- GetPhysicalHost(): type $(Get-Safe { $ph.GetType().FullName }), OsType type $(Get-Safe { $ph.OsType.GetType().FullName })")
+        if ($null -ne $ph) {
+            [void]$probe.AppendLine((Get-Safe { $ph | Format-List * | Out-String -Width 250 }))
+            [void]$probe.AppendLine('-- UnixBasedOsInfo')
+            [void]$probe.AppendLine((Get-Safe { $ph.UnixBasedOsInfo | Format-List * | Out-String -Width 250 }))
+        }
     }
 }
 Set-Content -Path $probeTxt -Value $probe.ToString() -Encoding UTF8
