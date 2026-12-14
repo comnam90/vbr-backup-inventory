@@ -5,7 +5,8 @@ $empty = [string][guid]::Empty
 
 # Per-machine VM backup on SOBR-Main: a listed parent and one child per VM. The children name
 # the performance extent, which the collector resolves up to the SOBR.
-$null = New-MockBackup -Listed -Id $ids.BackupVm -Name 'Job-VM-Daily' -JobType 'PerVmParentBackup' -JobId $ids.JobVm `
+# TypeToString is the console's job type label (JobTypeName); the children keep the default.
+$null = New-MockBackup -Listed -Id $ids.BackupVm -Name 'Job-VM-Daily' -JobType 'PerVmParentBackup' -TypeToString 'VMware Backup' -JobId $ids.JobVm `
     -RepositoryId $ids.Sobr -BackupPolicyTag $ids.JobVm -IsTruePerVmContainer $true -Extra @{ VmCount = 2 }
 $null = New-MockBackup -Id $ids.BackupVmApp -Name 'Job-VM-Daily - vm-app-01' -JobType 'Backup' -JobId $empty -JobName 'Job-VM-Daily' `
     -RepositoryId $ids.PerfExtent -ParentBackupId $ids.BackupVm -BackupPolicyTag $ids.JobVm
@@ -13,7 +14,7 @@ $null = New-MockBackup -Id $ids.BackupVmDb -Name 'Job-VM-Daily - vm-db-01' -JobT
     -RepositoryId $ids.PerfExtent -ParentBackupId $ids.BackupVm -BackupPolicyTag $ids.JobVm
 
 # Backup copy of Job-VM-Daily on Repo-Copy-01. Its job is disabled.
-$null = New-MockBackup -Listed -Id $ids.BackupCopy -Name 'Job-Copy-01' -JobType 'SimpleBackupCopyPolicy' -JobId $ids.JobCopy `
+$null = New-MockBackup -Listed -Id $ids.BackupCopy -Name 'Job-Copy-01' -JobType 'SimpleBackupCopyPolicy' -TypeToString 'Backup Copy' -JobId $ids.JobCopy `
     -RepositoryId $ids.RepoCopy -BackupPolicyTag $ids.JobCopy -IsTruePerVmContainer $true
 
 # Imported agent backup: all-zero JobId, IsImported, policy tag still names Job-Agent-01.
@@ -63,6 +64,8 @@ $null = New-MockBackup -Listed -Id $ids.BackupDetachedGet -Name 'Job-VM-Former' 
 # Linked Proxmox backup: its JobId matches a GetAll job.
 $null = New-MockBackup -Listed -Id $ids.BackupProxmox -Name 'Job-Proxmox-01' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Proxmox Backup' `
     -JobId $ids.JobProxmox -RepositoryId $ids.RepoLocal
+# No TypeToString on the backup: JobTypeName falls back to its job's ('Proxmox Backup').
+(Get-MockBackupById $ids.BackupProxmox).PSObject.Properties.Remove('TypeToString')
 # Unknown even when the policy tag names a live job (spec #27): an AHV backup with no JobId, and
 # a plug-in backup copy whose job isn't found.
 $null = New-MockBackup -Listed -Id $ids.BackupAhvNoJob -Name 'Job-AHV-01 (no job Id)' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Nutanix AHV Backup' `

@@ -29,6 +29,11 @@ Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Found 16 jobs \(CBa
 Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Exported 12 restore points to ' }).Count -eq 1) 'log counts the restore points'
 Assert-True (@($run.Log | Where-Object { $_ -match "\[INFO\] Backup 'Job-AHV-01' \[$($ids.BackupAhv)\] is a hypervisor plug-in backup: reading its restore points through 2 child backups\.$" }).Count -eq 1) 'log notes the hypervisor plug-in child route'
 Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Done\.' }).Count -eq 1) 'log ends with Done'
+# The default data has refused backups, so the one-call read fails and points are read backup by backup.
+Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Restore points: the one-call read failed, reading backup by backup instead: Mock sweep failed: ' }).Count -eq 1) 'log names the per-backup fallback'
+Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Restore points: read backup by backup \(per-backup fallback\): 12 points\.$' }).Count -eq 1) 'log counts the fallback points'
+Assert-True ($run.Probe -match '==== Restore point path: per-backup fallback \(sweep failed: Mock sweep failed: ') 'probe names the fallback path'
+Assert-True ($run.Probe -match '==== Tape exclusion: Get-VBRTapeBackup=0 tape backups, Get-VBRTapeJob=1 tape jobs') 'probe counts tape backups and jobs'
 
 # The collector connected through Connect-VBRServer with -Server (the session wasn't open).
 Assert-True (@($run.Calls) -contains 'Connect-VBRServer -Server vbr-mock-01') 'Connect-VBRServer called with -Server'

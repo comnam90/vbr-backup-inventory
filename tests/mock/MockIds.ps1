@@ -144,4 +144,16 @@ $ids = @{
     WlStray           = 'f1000000-0000-0000-0000-000000000601'
     BackupLocked1     = 'b1000000-0000-0000-0000-000000000611'  # locked imported backup (Get-VBREncryptedBackup)
     BackupLocked2     = 'b1000000-0000-0000-0000-000000000612'  # another, with an empty Path
+    # Restore point sweep (spec #27 fix; scenarios Sweep*, EmptyBackupFallback only)
+    BackupVaultEmpty  = 'b1000000-0000-0000-0000-000000000701'  # listed backup copy with no points (Get-VBRRestorePoint -Backup returns every point)
+    BackupTapeVm      = 'b1000000-0000-0000-0000-000000000702'  # tape-held parent: IsTapeBackup False, JobId = the tape job
+    BackupTapeVmKid   = 'b1000000-0000-0000-0000-000000000703'  # its per-VM child, empty JobId
+    BackupTapePx      = 'b1000000-0000-0000-0000-000000000704'  # tape-held parent known only by Get-VBRTapeBackup's Id
+    BackupTapePxKid   = 'b1000000-0000-0000-0000-000000000705'  # its per-VM child
+    BackupNoRepo      = 'b1000000-0000-0000-0000-000000000706'  # unlisted backup whose repository doesn't resolve
+    PointTapeVm       = 'd1000000-0000-0000-0000-000000000703'
+    PointTapePx       = 'd1000000-0000-0000-0000-000000000705'
+    PointNoRepo       = 'd1000000-0000-0000-0000-000000000706'
+    StorageTapeVmOwn  = 'e1000000-0000-0000-0000-000000000702'  # a file of the tape-held parent itself
+    WlTape            = 'f1000000-0000-0000-0000-000000000701'
 }

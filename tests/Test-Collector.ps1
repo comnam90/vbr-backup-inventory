@@ -92,6 +92,15 @@ $scenarios = @(
     # children whose own context reads other retention than their parent's (F2). Adds backups,
     # so the default Log counts don't apply.
     @{ Name = 'LabFindings'; Asserts = @('BackupsLabFindings') }
+    # Restore point sweep (spec #27 fix): one unscoped Get-VBRRestorePoint call, points labelled
+    # from their own backup, tape-held backups left out, JobTypeName. SweepWorld.ps1 is shared
+    # by these scenarios, not one itself. They add backups, so the default counts don't apply.
+    @{ Name = 'Sweep'; Asserts = @('RestorePointsSweep') }
+    @{ Name = 'Sweep-NameFilter'; Asserts = @('RestorePointsSweepNameFilter') }
+    @{ Name = 'TapeBackup-Unreadable'; Asserts = @('TapeBackupUnreadable') }
+    # Per-backup fallback where an empty backup's read returns every point (13.1.2.57).
+    @{ Name = 'EmptyBackupFallback'; Asserts = @('RestorePointsFallback') }
+    @{ Name = 'EmptyBackupFallback-NameFilter'; Asserts = @('RestorePointsFallbackNameFilter') }
 )
 
 #region 1. Surface check

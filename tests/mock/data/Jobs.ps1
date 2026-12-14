@@ -68,7 +68,7 @@ function New-MockSchedule { param([bool]$Continuous) [pscustomobject]@{ OptionsC
 # GFS policy on: weekly 4 and monthly 12 on, yearly switched off (count 3 is filler).
 # Encrypted, incremental with synthetic fulls, compact full on.
 # Targets SOBR-Main: TargetRepositoryId is the SOBR's Id.
-$null = Add-MockJob (New-MockCBackupJob $ids.JobVm 'Job-VM-Daily' 'Backup' -Extra @{ Info = New-MockJobInfo $ids.Sobr } -Options (New-MockOptionTree -Encrypted $true -CompactOn $true -Days 14 -Cycles 7 -DeletedOn $true -DeletedDays 30 -Gfs @{ On = $true; Weekly = @($true, 4); Monthly = @($true, 12); Yearly = @($false, 3) })) -Typed 'Get-VBRJob'
+$null = Add-MockJob (New-MockCBackupJob $ids.JobVm 'Job-VM-Daily' 'Backup' -Extra @{ TypeToString = 'VMware Backup'; Info = New-MockJobInfo $ids.Sobr } -Options (New-MockOptionTree -Encrypted $true -CompactOn $true -Days 14 -Cycles 7 -DeletedOn $true -DeletedDays 30 -Gfs @{ On = $true; Weekly = @($true, 4); Monthly = @($true, 12); Yearly = @($false, 3) })) -Typed 'Get-VBRJob'
 # Restore-point retention (Cycles), and a weekly flag left on under a GFS policy switched off.
 # Copy job: no backup method or synthetic full setting; compact full read from the tree.
 # Sources: a live job and a deleted one; SOBR-Main and a repository that no longer exists.

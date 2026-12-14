@@ -2,7 +2,7 @@
 # Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
 
 Assert-HeaderStartsWith $run.Files.Backups @(
-    'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
+    'VbrServer', 'JobName', 'JobType', 'JobTypeName', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
     'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
@@ -237,3 +237,9 @@ foreach ($lid in $lockedExpected.Keys) {
         EncryptionRollup = $null; EncryptedFileCount = $null; ChainFormat = $null; PerVmStateRaw = $null; WorkloadCount = $null
     })) "locked imported backup $lid"
 }
+
+# JobTypeName: the top-level backup's TypeToString; a child takes its parent's; a backup with
+# none takes its job's.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVm) ([ordered]@{ JobType = 'PerVmParentBackup'; JobTypeName = 'VMware Backup' }) 'VM parent job type label'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVmApp) ([ordered]@{ JobTypeName = 'VMware Backup' }) 'VM child takes the parent label'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupProxmox) ([ordered]@{ JobTypeName = 'Proxmox Backup' }) 'label from the job when the backup has none'
