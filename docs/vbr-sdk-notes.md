@@ -131,7 +131,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
   - Archive tier: `ArchiveTierEnabled`, `ArchiveExtent`, `ArchiveTierCopyPolicyEnabled`, `ArchiveTierMovePolicyEnabled`, `ArchivePeriod`, `CostOptimizedArchiveEnabled`, `ArchiveFullBackupModeEnabled`.
   - Encryption: `EncryptionEnabled`, `ArchiveTierEncryptionEnabled`.
 - **The copy/move flags stay True when their tier is disabled.** Read them together with `EnableCapacityTier` / `ArchiveTierEnabled`. (13.1.2.57, 13.2.0.193)
-- **What `ArchivePeriod` means is TBC.** It read 90 on every SOBR, including ones with the archive tier off.
+- **`ArchivePeriod` is the archive tier's "archive GFS backups older than N days"** (user-confirmed against the console, #22). It read 90 on every SOBR, including ones with the archive tier off, so it means nothing while the tier is off.
 - **Performance-tier immutability:** `$extent.Repository.GetImmutabilitySettings()` gives `IsEnabled`, `IntervalDays` and `ImmutabilityMode`. `IntervalDays` is set even when `IsEnabled` is False. (13.1.2.57, 13.2.0.193)
 - **Object-storage tiers:**
   - A DataCloudVault capacity repository has no `BackupImmutabilityEnabled`, only `ImmutabilityPeriod` and `ImmutabilityMode` (`BackupRetention` / `RepositoryRetention`). (13.1.2.57, 13.2.0.193)

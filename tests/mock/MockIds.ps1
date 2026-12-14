@@ -15,6 +15,10 @@ $ids = @{
     PerfExtentRepo  = 'a1000000-0000-0000-0000-000000000012'   # Extent-Perf-01, its repository
     CapExtent       = 'a1000000-0000-0000-0000-000000000013'   # Cap-Object-01 (extent Id = repository Id)
     ArchExtent      = 'a1000000-0000-0000-0000-000000000014'   # Arch-Glacier-01 (extent Id = repository Id)
+    SobrVault       = 'a1000000-0000-0000-0000-000000000020'   # SOBR-Vault: capacity tier off, archive tier off
+    VaultPerfExtent = 'a1000000-0000-0000-0000-000000000021'   # its performance extent entry
+    VaultPerfRepo   = 'a1000000-0000-0000-0000-000000000022'   # Vault-Perf-01 (Type VeeamVault)
+    VaultCapExtent  = 'a1000000-0000-0000-0000-000000000023'   # Vault-Cap-01 (Type DataCloudVault; extent Id = repository Id)
 
     # Jobs
     JobVm           = 'c1000000-0000-0000-0000-000000000001'   # Job-VM-Daily (CBackupJob, also Get-VBRJob)

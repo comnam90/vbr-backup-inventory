@@ -13,7 +13,7 @@
     PowerShell window, pass -Server (and -Credential if needed). Writes:
 
       <OutputFolder>\RestorePoints_<server>_<timestamp>.csv   one row per restore point
-      <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories
+      <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories, SOBR tier policy, IsVault
       <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs, with enabled state
       <OutputFolder>\ObjectStorageRestorePoints_<server>_<timestamp>.csv
                                                               capacity/archive tier points
@@ -199,10 +199,77 @@ $repoRows = [System.Collections.Generic.List[object]]::new()
 $capacityExtentsBySobr = @{}
 $archiveExtentsBySobr  = @{}
 
+# Every row carries every column, in this order: Export-Csv takes its columns from the first
+# row, so a column missing there would be dropped from the whole file. Columns after Sobr:
+# - The SOBR tier policy columns are filled on SOBR rows only (empty elsewhere). They read the
+#   undocumented VBRScaleOutBackupRepository properties in docs/vbr-sdk-notes.md ("Scale-Out
+#   Tiers", verified on 12.3.2.3617, 13.1.2.57, 13.2.0.193; #16, #22).
+# - IsVault is on every row: True when Type is VeeamVault (a Vault as a repository or
+#   performance extent) or DataCloudVault (the same Vault as a capacity extent). Same notes.
+$repoColumns = @('Kind', 'Name', 'Id', 'Type', 'Sobr',
+    'CapacityTierEnabled', 'CapacityTierCopy', 'CapacityTierMove', 'OperationalRestoreDays',
+    'CapacityOverrideEnabled', 'CapacityOverrideThresholdPct', 'ArchiveTierEnabled', 'ArchiveTierCopy',
+    'ArchiveTierMove', 'ArchiveOlderThanDays', 'CostOptimizedArchive', 'ArchiveFullBackupMode',
+    'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled', 'IsVault')
+
+function New-RepoRow {
+    param([hashtable]$Values)
+    $row = [ordered]@{}
+    foreach ($c in $repoColumns) { $row[$c] = $Values[$c] }
+    # Empty when the type couldn't be read.
+    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'DataCloudVault') -contains [string]$row.Type } else { $null }
+    [pscustomobject]$row
+}
+
+# A True/False property as a bool; empty when it can't be read.
+function Get-SafeBool {
+    param($Object, [string]$Name)
+    Get-Safe { $v = $Object.$Name; if ($null -ne $v) { [bool]$v } else { $null } }
+}
+
+# A tier's copy or move flag as it takes effect: False whenever the tier is off, because VBR
+# leaves the flags True on a disabled tier. Empty when the property doesn't exist (archive
+# copy/move on VBR 12) or either value can't be read.
+function Get-EffectiveTierFlag {
+    param($Object, $TierEnabled, [string]$Name)
+    if (-not (Get-Safe { $Object.PSObject.Properties[$Name] })) { return $null }
+    if ($TierEnabled -eq $false) { return $false }
+    $flag = Get-SafeBool $Object $Name
+    if ($null -eq $TierEnabled -or $null -eq $flag) { return $null }
+    return $flag
+}
+
+# SOBR tier policy columns (see $repoColumns).
+function Get-SobrTierColumns {
+    param($Sobr)
+    $capOn  = Get-SafeBool $Sobr 'EnableCapacityTier'
+    $archOn = Get-SafeBool $Sobr 'ArchiveTierEnabled'
+    @{
+        CapacityTierEnabled           = $capOn
+        CapacityTierCopy              = Get-EffectiveTierFlag $Sobr $capOn 'CapacityTierCopyPolicyEnabled'
+        CapacityTierMove              = Get-EffectiveTierFlag $Sobr $capOn 'CapacityTierMovePolicyEnabled'
+        # Days restore points stay on the performance tier before they move (the move policy's window).
+        OperationalRestoreDays        = Get-Safe { $Sobr.OperationalRestorePeriod }
+        # Capacity tier override: move the oldest files once the performance tier is this % full.
+        CapacityOverrideEnabled       = Get-SafeBool $Sobr 'OverridePolicyEnabled'
+        CapacityOverrideThresholdPct  = Get-Safe { $Sobr.OverrideSpaceThreshold }
+        ArchiveTierEnabled            = $archOn
+        ArchiveTierCopy               = Get-EffectiveTierFlag $Sobr $archOn 'ArchiveTierCopyPolicyEnabled'
+        ArchiveTierMove               = Get-EffectiveTierFlag $Sobr $archOn 'ArchiveTierMovePolicyEnabled'
+        # "Archive GFS backups older than N days" (user-confirmed, #22). ArchivePeriod reads 90
+        # even with the archive tier off, so it is left empty unless the tier is on.
+        ArchiveOlderThanDays          = if ($archOn -eq $true) { Get-Safe { $Sobr.ArchivePeriod } } else { $null }
+        CostOptimizedArchive          = Get-SafeBool $Sobr 'CostOptimizedArchiveEnabled'
+        ArchiveFullBackupMode         = Get-SafeBool $Sobr 'ArchiveFullBackupModeEnabled'
+        CapacityTierEncryptionEnabled = Get-SafeBool $Sobr 'EncryptionEnabled'
+        ArchiveTierEncryptionEnabled  = Get-SafeBool $Sobr 'ArchiveTierEncryptionEnabled'
+    }
+}
+
 foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) {
     if ($null -eq $r) { continue }
     $repoById[[string]$r.Id] = [pscustomobject]@{ Name = $r.Name; Kind = 'Repository'; Sobr = $null }
-    $repoRows.Add([pscustomobject]@{ Kind = 'Repository'; Name = $r.Name; Id = $r.Id; Type = [string]$r.Type; Sobr = $null })
+    $repoRows.Add((New-RepoRow @{ Kind = 'Repository'; Name = $r.Name; Id = $r.Id; Type = [string]$r.Type; Sobr = $null }))
 }
 
 foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
@@ -210,13 +277,15 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
     $sobrId = [string]$sobr.Id
     # SOBR entries win over a same-Id plain repository entry.
     $repoById[$sobrId] = [pscustomobject]@{ Name = $sobr.Name; Kind = 'SOBR'; Sobr = $sobr.Name; SobrId = $sobrId }
-    $repoRows.Add([pscustomobject]@{ Kind = 'SOBR'; Name = $sobr.Name; Id = $sobr.Id; Type = 'ScaleOut'; Sobr = $sobr.Name })
+    $sobrValues = Get-SobrTierColumns $sobr
+    $sobrValues.Kind = 'SOBR'; $sobrValues.Name = $sobr.Name; $sobrValues.Id = $sobr.Id; $sobrValues.Type = 'ScaleOut'; $sobrValues.Sobr = $sobr.Name
+    $repoRows.Add((New-RepoRow $sobrValues))
 
     # Extents are keyed by both the extent Id and its repository Id, and point back at the
     # SOBR, so a backup whose RepositoryId names an extent still resolves to its SOBR.
     foreach ($ext in @(Get-Safe { $sobr.Extent })) {
         if ($null -eq $ext) { continue }
-        $repoRows.Add([pscustomobject]@{ Kind = 'PerformanceExtent'; Name = $ext.Repository.Name; Id = $ext.Id; Type = [string]$ext.Repository.Type; Sobr = $sobr.Name })
+        $repoRows.Add((New-RepoRow @{ Kind = 'PerformanceExtent'; Name = $ext.Repository.Name; Id = $ext.Id; Type = [string]$ext.Repository.Type; Sobr = $sobr.Name }))
         foreach ($k in @([string]$ext.Id, [string](Get-Safe { $ext.Repository.Id }))) {
             if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $ext.Repository.Name; Kind = 'PerformanceExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
         }
@@ -225,7 +294,7 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
     $cap = @(Get-Safe { Get-VBRCapacityExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $capacityExtentsBySobr[$sobrId] = $cap
     foreach ($c in $cap) {
-        $repoRows.Add([pscustomobject]@{ Kind = 'CapacityExtent'; Name = $c.Repository.Name; Id = $c.Id; Type = [string]$c.Repository.Type; Sobr = $sobr.Name })
+        $repoRows.Add((New-RepoRow @{ Kind = 'CapacityExtent'; Name = $c.Repository.Name; Id = $c.Id; Type = [string]$c.Repository.Type; Sobr = $sobr.Name }))
         foreach ($k in @([string]$c.Id, [string](Get-Safe { $c.Repository.Id }))) {
             if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $c.Repository.Name; Kind = 'CapacityExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
         }
@@ -234,13 +303,13 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
     $arch = @(Get-Safe { Get-VBRArchiveExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $archiveExtentsBySobr[$sobrId] = $arch
     foreach ($a in $arch) {
-        $repoRows.Add([pscustomobject]@{ Kind = 'ArchiveExtent'; Name = $a.Repository.Name; Id = $a.Id; Type = [string]$a.Repository.ArchiveType; Sobr = $sobr.Name })
+        $repoRows.Add((New-RepoRow @{ Kind = 'ArchiveExtent'; Name = $a.Repository.Name; Id = $a.Id; Type = [string]$a.Repository.ArchiveType; Sobr = $sobr.Name }))
         foreach ($k in @([string]$a.Id, [string](Get-Safe { $a.Repository.Id }))) {
             if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $a.Repository.Name; Kind = 'ArchiveExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
         }
     }
 }
-Export-InventoryCsv $repoRows $repoCsv @('Kind', 'Name', 'Id', 'Type', 'Sobr')
+Export-InventoryCsv $repoRows $repoCsv $repoColumns
 Write-Log "Mapped $($repoRows.Count) repositories/extents."
 #endregion
 
