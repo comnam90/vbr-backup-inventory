@@ -18,7 +18,7 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     'WorkloadCount') 'Backups'
 
 # Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken, AHV parent
-# (the tape backup is skipped). Found through FindChildBackups: the two per-VM children and the
+# (the tape backup is skipped). Found as children (Get-ChildBackupMap): the two per-VM children and the
 # two AHV children. The agent child is both listed and found as a child, and appears once.
 $expectedBackups = @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb, $ids.BackupCopy, $ids.BackupImported,
     $ids.BackupOrphan, $ids.BackupSql, $ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupBroken,

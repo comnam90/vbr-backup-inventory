@@ -148,6 +148,6 @@ $null = Add-MockJob (New-MockCBackupJob $ids.JobCopyBlank 'Job-Copy-02' 'SimpleB
 
 # --- Tape (spec #27: typed cmdlets cover tape jobs) ---
 # A backup-to-tape job: CBackupJob.GetAll() doesn't return tape jobs (docs/vbr-sdk-notes.md,
-# Listing jobs), so only Get-VBRTapeJob lists it. VBRTapeJob names its kind Type and its
-# switch Enabled. Retention, move and copy settings don't apply.
+# Listing jobs), so only Get-VBRTapeJob lists it. Type and Enabled as the VBRTapeJob docs name
+# them (TBC: no lab run yet, #22). Retention, move and copy settings don't apply.
 $null = Add-MockTypedJob 'Get-VBRTapeJob' ([pscustomobject][ordered]@{ Id = [guid]$ids.JobTape; Name = 'Tape-Weekly'; Type = 'BackupToTape'; Enabled = $true })
