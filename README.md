@@ -72,7 +72,7 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
 | `Jobs_*.csv` | Every job and whether it's enabled. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
-| `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. |
+| `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
 | `Log_*.txt` | Progress and warnings, including any backup that couldn't be read. |
 
 > The output contains server, job, workload and repository names. Treat it as customer data.
