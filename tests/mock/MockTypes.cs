@@ -1,0 +1,59 @@
+// Fake Veeam SDK classes for tests/Test-Collector.ps1: only the static members the collector
+// calls. Instance objects (jobs, backups, points, storages) are PowerShell objects built by
+// tests/mock/data; these classes only hand them back from MockVbr.Store, which the mock data
+// fills. A type can't be redefined in a session, so each scenario runs in a fresh process.
+//
+// Must compile with Windows PowerShell 5.1's C# 5 compiler: no string interpolation, no
+// expression-bodied members, no auto-property initializers, no out variables.
+using System;
+using System.Collections.Generic;
+
+namespace MockVbr
+{
+    public static class Store
+    {
+        // Returned by CBackupJob.GetAll(), in this order.
+        public static List<object> Jobs = new List<object>();
+        // Lowercase job Id -> job, for CBackupJob.Get(Guid). Holds jobs GetAll() doesn't return too.
+        public static Dictionary<string, object> JobById = new Dictionary<string, object>();
+        // "<original storage id>|<capacity extent id>" (lowercase) -> shadow storage.
+        public static Dictionary<string, object> ShadowStorages = new Dictionary<string, object>();
+        // Static calls made, "Type::Method", for assertions.
+        public static List<string> Calls = new List<string>();
+
+        public static string ShadowKey(Guid storageId, Guid extentId)
+        {
+            return (storageId.ToString() + "|" + extentId.ToString()).ToLowerInvariant();
+        }
+    }
+}
+
+namespace Veeam.Backup.Core
+{
+    public class CBackupJob
+    {
+        public static object[] GetAll()
+        {
+            MockVbr.Store.Calls.Add("CBackupJob::GetAll");
+            return MockVbr.Store.Jobs.ToArray();
+        }
+
+        // Returns null when no job has this Id, like the SDK does for a deleted job.
+        public static object Get(Guid id)
+        {
+            MockVbr.Store.Calls.Add("CBackupJob::Get");
+            object job;
+            return MockVbr.Store.JobById.TryGetValue(id.ToString().ToLowerInvariant(), out job) ? job : null;
+        }
+    }
+
+    public class CStorage
+    {
+        public static object FindShadowStorageByOriginalStorageId(Guid storageId, Guid capacityExtentId)
+        {
+            MockVbr.Store.Calls.Add("CStorage::FindShadowStorageByOriginalStorageId");
+            object shadow;
+            return MockVbr.Store.ShadowStorages.TryGetValue(MockVbr.Store.ShadowKey(storageId, capacityExtentId), out shadow) ? shadow : null;
+        }
+    }
+}

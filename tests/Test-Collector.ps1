@@ -1,0 +1,160 @@
+<#
+.SYNOPSIS
+    Runs the unchanged collector against a mock VBR and checks the CSVs it writes, then runs
+    the offline scripts on that output and on the old-format fixture.
+
+.DESCRIPTION
+    No VBR server needed: runs on macOS pwsh, and in CI on Windows PowerShell 5.1 and
+    PowerShell 7.
+
+      1. Surface check: every *-VBR* cmdlet the collector calls has a stub in the mock
+         Veeam.Backup.PowerShell module, and every [Veeam...] type and static method it
+         names exists in the fake SDK classes (tests/mock/MockTypes.cs).
+      2. Each scenario runs in a fresh child process (Add-Type classes can't be redefined in
+         a session): tests/mock/Invoke-MockRun.ps1 loads the fake classes and the mock data
+         (tests/mock/data/*.ps1), puts the mock module on PSModulePath and runs the collector.
+      3. The assertion files (tests/mock/asserts/*.ps1), one per output area, check the files
+         the run wrote. The log may hold only the warnings a scenario expects, and no command
+         may be missing: the collector's Get-Safe helper swallows errors, so a missing stub or
+         property otherwise passes silently as an empty cell.
+      4. Compare-VBRBackupInventory and Measure-VBRSizingInput run on the mock output and on
+         tests/fixtures/old-format, an export from the collector before issue #27. Every
+         column of the old-format files must still be in the new files, in the same order.
+
+    Exits 1 and lists every failure, or exits 0.
+
+.PARAMETER KeepOutput
+    Keep the temporary folder with the run's output (its path is printed).
+
+.EXAMPLE
+    pwsh -NoProfile -File tests/Test-Collector.ps1
+#>
+[CmdletBinding()]
+param(
+    [switch]$KeepOutput
+)
+
+$ErrorActionPreference = 'Stop'
+$root      = Split-Path -Parent $PSScriptRoot
+$mockDir   = Join-Path $PSScriptRoot 'mock'
+$collector = Join-Path (Join-Path $root 'scripts') 'Get-VBRBackupInventory.ps1'
+$shell     = (Get-Process -Id $PID).Path
+$work      = Join-Path ([System.IO.Path]::GetTempPath()) ('vbr-mock-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+. (Join-Path $mockDir 'Assert.ps1')
+. (Join-Path $mockDir 'MockIds.ps1')   # $ids: names and IDs shared with the mock data
+
+# Runs a script in a fresh process of this same shell (powershell.exe or pwsh), all output to
+# $LogPath, and returns its exit code. ErrorActionPreference is relaxed here because Windows
+# PowerShell 5.1 turns a child's stderr line into a terminating error under 'Stop'.
+function Invoke-ChildScript {
+    param([string]$File, [object[]]$Arguments, [string]$LogPath)
+    $ErrorActionPreference = 'Continue'
+    & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $File @Arguments *> $LogPath
+    return $LASTEXITCODE
+}
+
+# Scenarios: each runs in its own child process. 'default' is the world built by
+# tests/mock/data/*.ps1; another scenario adds tests/mock/scenarios/<name>.ps1 on top and
+# lists the assertion files that apply to it.
+$scenarios = @(
+    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'Log') }
+)
+
+#region 1. Surface check
+Start-AssertGroup 'Surface'
+$tokens = $null; $errs = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($collector, [ref]$tokens, [ref]$errs)
+$psm1 = Join-Path $mockDir 'modules/Veeam.Backup.PowerShell/Veeam.Backup.PowerShell.psm1'
+$stubAst = [System.Management.Automation.Language.Parser]::ParseFile($psm1, [ref]$tokens, [ref]$errs)
+$stubs = @($stubAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+$vbrCmds = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+    ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^\w+-VBR\w*$' } | Sort-Object -Unique)
+Assert-True ($vbrCmds.Count -gt 10) "collector calls more than 10 VBR cmdlets (found $($vbrCmds.Count))"
+foreach ($c in $vbrCmds) { Assert-True ($stubs -contains $c) "mock module stubs $c" }
+
+Add-Type -Path (Join-Path $mockDir 'MockTypes.cs')
+$typeRefs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TypeExpressionAst] -or $n -is [System.Management.Automation.Language.TypeConstraintAst] }, $true) |
+    ForEach-Object { $_.TypeName.FullName } | Where-Object { $_ -like 'Veeam.*' } | Sort-Object -Unique)
+Assert-True ($typeRefs.Count -gt 0) 'collector names at least one Veeam SDK type'
+foreach ($t in $typeRefs) { Assert-True ($null -ne ($t -as [type])) "fake SDK class $t exists" }
+$staticCalls = @($ast.FindAll({ param($n)
+        $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and
+        $n.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and $n.Expression.TypeName.FullName -like 'Veeam.*' }, $true) |
+    ForEach-Object { '{0}::{1}' -f $_.Expression.TypeName.FullName, $_.Member.Value } | Sort-Object -Unique)
+foreach ($s in $staticCalls) {
+    $tn, $mn = $s -split '::'
+    $ty = $tn -as [type]
+    Assert-True ($null -ne $ty -and $null -ne $ty.GetMethod($mn)) "fake SDK static method $s exists"
+}
+#endregion
+
+#region 2-3. Scenarios
+foreach ($sc in $scenarios) {
+    $out = Join-Path $work $sc.Name
+    New-Item -ItemType Directory -Path $out -Force | Out-Null
+    $console = Join-Path $work "$($sc.Name).console.txt"
+    $exit = Invoke-ChildScript (Join-Path $mockDir 'Invoke-MockRun.ps1') @('-OutputFolder', $out, '-Scenario', $sc.Name) $console
+
+    Start-AssertGroup "$($sc.Name): run"
+    Assert-Equal 0 $exit 'collector run exits 0'
+    $run = Get-MockRun -Folder $out
+    Assert-Equal @() @($run.Missing) 'no command the collector called was missing'
+    if ($exit -ne 0 -or -not $run.Files.Rp) {
+        Write-Host "---- console output of scenario '$($sc.Name)'"
+        Get-Content $console | Write-Host
+    }
+    foreach ($a in $sc.Asserts) {
+        Start-AssertGroup "$($sc.Name): $a"
+        . (Join-Path $mockDir "asserts/$a.ps1")
+    }
+}
+#endregion
+
+#region 4. Offline scripts and old-format compatibility
+$fixture = Join-Path $PSScriptRoot 'fixtures/old-format'
+$defaultOut = Join-Path $work 'default'
+foreach ($set in @(@{ Name = 'mock output'; Path = $defaultOut }, @{ Name = 'old-format fixture'; Path = $fixture })) {
+    Start-AssertGroup "Offline scripts on $($set.Name)"
+    $cmpOut = Join-Path $work ('compare-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    $exit = Invoke-ChildScript (Join-Path $root 'scripts/Compare-VBRBackupInventory.ps1') @('-InventoryPath', $set.Path,
+        '-SourceRepository', 'SOBR-Main', '-TargetRepository', 'Repo-Copy-01', '-OutputFolder', $cmpOut) (Join-Path $work 'compare.console.txt')
+    Assert-Equal 0 $exit 'Compare-VBRBackupInventory exits 0'
+    $detail = @(Get-ChildItem -Path $cmpOut -Filter 'Comparison_Detail_*.csv' -ErrorAction SilentlyContinue)
+    Assert-Equal 1 $detail.Count 'Compare-VBRBackupInventory writes Comparison_Detail'
+    if ($detail.Count -eq 1) {
+        $d = @(Import-Csv $detail[0].FullName)
+        Assert-Equal 'Exact' (@($d | Where-Object { $_.SourceRestorePointId -eq $ids.PointAppFull })[0].Coverage) 'the copied full reads Coverage Exact'
+    } else { Get-Content (Join-Path $work 'compare.console.txt') | Write-Host }
+
+    $sizeOut = Join-Path $work ('sizing-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    $exit = Invoke-ChildScript (Join-Path $root 'scripts/Measure-VBRSizingInput.ps1') @('-InventoryPath', $set.Path,
+        '-Repository', 'SOBR-Main', '-OutputFolder', $sizeOut) (Join-Path $work 'sizing.console.txt')
+    Assert-Equal 0 $exit 'Measure-VBRSizingInput exits 0'
+    $sizing = @(Get-ChildItem -Path $sizeOut -Filter 'Sizing_ByJob_*.csv' -ErrorAction SilentlyContinue)
+    Assert-Equal 1 $sizing.Count 'Measure-VBRSizingInput writes Sizing_ByJob'
+    if ($sizing.Count -eq 1) {
+        $s = @(Import-Csv $sizing[0].FullName)
+        Assert-Equal @('Job-VM-Daily', 'Total') @($s | ForEach-Object Job) 'Sizing_ByJob has the SOBR job and a Total row'
+    } else { Get-Content (Join-Path $work 'sizing.console.txt') | Write-Host }
+}
+
+Start-AssertGroup 'Columns are a contract'
+$fixtureCsvs = @(Get-ChildItem -Path $fixture -Filter '*.csv')
+Assert-True ($fixtureCsvs.Count -ge 4) 'old-format fixture holds the collector CSVs'
+foreach ($f in $fixtureCsvs) {
+    $prefix = $f.Name -replace '_.*$', ''
+    $new = @(Get-ChildItem -Path $defaultOut -Filter "${prefix}_*.csv")
+    Assert-Equal 1 $new.Count "the mock run writes $prefix"
+    if ($new.Count -ne 1) { continue }
+    $oldCols = @(Get-CsvHeader $f.FullName)
+    $newCols = @(Get-CsvHeader $new[0].FullName)
+    Assert-Equal $oldCols @($newCols | Select-Object -First $oldCols.Count) "$prefix keeps every old column, in order"
+}
+#endregion
+
+$failed = Complete-Asserts
+if ($KeepOutput) { Write-Host "Output kept in $work" } else { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
+if ($failed) { exit 1 }
+exit 0

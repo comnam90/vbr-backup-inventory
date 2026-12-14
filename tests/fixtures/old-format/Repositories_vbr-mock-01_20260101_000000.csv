@@ -1,0 +1,7 @@
+"Kind","Name","Id","Type","Sobr"
+"Repository","Repo-Local-01","a1000000-0000-0000-0000-000000000001","WinLocal",
+"Repository","Repo-Copy-01","a1000000-0000-0000-0000-000000000002","LinuxHardened",
+"SOBR","SOBR-Main","a1000000-0000-0000-0000-000000000010","ScaleOut","SOBR-Main"
+"PerformanceExtent","Extent-Perf-01","a1000000-0000-0000-0000-000000000011","WinLocal","SOBR-Main"
+"CapacityExtent","Cap-Object-01","a1000000-0000-0000-0000-000000000013","AmazonS3","SOBR-Main"
+"ArchiveExtent","Arch-Glacier-01","a1000000-0000-0000-0000-000000000014","AmazonS3Glacier","SOBR-Main"

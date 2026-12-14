@@ -1,0 +1,63 @@
+# Names and IDs of the mock VBR world, shared by the mock data (tests/mock/data, loaded in the
+# child process) and the assertions (tests/mock/asserts, run by tests/Test-Collector.ps1).
+# All synthetic. IDs follow a readable pattern: the first block names the kind of object.
+#   a1...  repositories and extents     b1...  backups      c1...  jobs
+#   d1...  restore points               e1...  storages     f1...  workloads (ObjectId)
+$ids = @{
+    Server          = 'vbr-mock-01'
+    Build           = '13.2.0.193'
+
+    # Repositories
+    RepoLocal       = 'a1000000-0000-0000-0000-000000000001'   # Repo-Local-01, simple repository
+    RepoCopy        = 'a1000000-0000-0000-0000-000000000002'   # Repo-Copy-01, backup copy target
+    Sobr            = 'a1000000-0000-0000-0000-000000000010'   # SOBR-Main
+    PerfExtent      = 'a1000000-0000-0000-0000-000000000011'   # performance extent entry
+    PerfExtentRepo  = 'a1000000-0000-0000-0000-000000000012'   # Extent-Perf-01, its repository
+    CapExtent       = 'a1000000-0000-0000-0000-000000000013'   # Cap-Object-01 (extent Id = repository Id)
+    ArchExtent      = 'a1000000-0000-0000-0000-000000000014'   # Arch-Glacier-01 (extent Id = repository Id)
+
+    # Jobs
+    JobVm           = 'c1000000-0000-0000-0000-000000000001'   # Job-VM-Daily (CBackupJob, also Get-VBRJob)
+    JobCopy         = 'c1000000-0000-0000-0000-000000000002'   # Job-Copy-01, disabled
+    JobAhv          = 'c1000000-0000-0000-0000-000000000003'   # Job-AHV-01, hypervisor plug-in
+    JobAgent        = 'c1000000-0000-0000-0000-000000000004'   # Job-Agent-01 (Get-VBRComputerBackupJob)
+    JobSqlPolicy    = 'c1000000-0000-0000-0000-000000000005'   # Policy-SQL-01 (Get-VBRApplicationBackupJob)
+    JobSqlHost      = 'c1000000-0000-0000-0000-000000000006'   # per-host plug-in job of Policy-SQL-01
+    JobDeleted      = 'c1000000-0000-0000-0000-0000000000ff'   # named by the orphaned backup; no such job
+
+    # Backups
+    BackupVm        = 'b1000000-0000-0000-0000-000000000001'   # Job-VM-Daily, per-machine parent on SOBR-Main
+    BackupVmApp     = 'b1000000-0000-0000-0000-000000000002'   # its child for vm-app-01
+    BackupVmDb      = 'b1000000-0000-0000-0000-000000000003'   # its child for vm-db-01
+    BackupCopy      = 'b1000000-0000-0000-0000-000000000004'   # Job-Copy-01 on Repo-Copy-01
+    BackupImported  = 'b1000000-0000-0000-0000-000000000005'   # imported agent backup
+    BackupOrphan    = 'b1000000-0000-0000-0000-000000000006'   # orphaned, its job deleted
+    BackupSql       = 'b1000000-0000-0000-0000-000000000007'   # SQL plug-in backup, points refused
+    BackupTape      = 'b1000000-0000-0000-0000-000000000008'   # tape backup, skipped
+    BackupObjStore  = 'b1000000-0000-0000-0000-000000000009'   # Get-VBRSOBRObjectStorageBackup entry
+
+    # Workloads (ObjectId)
+    WlApp           = 'f1000000-0000-0000-0000-000000000001'   # vm-app-01
+    WlDb            = 'f1000000-0000-0000-0000-000000000002'   # vm-db-01
+    WlAgent         = 'f1000000-0000-0000-0000-000000000003'   # host-agent-01
+    WlOld           = 'f1000000-0000-0000-0000-000000000004'   # vm-old-01
+
+    # Restore points
+    PointAppYearly  = 'd1000000-0000-0000-0000-000000000001'   # vm-app-01 yearly full, archive tier only
+    PointAppFull    = 'd1000000-0000-0000-0000-000000000002'   # vm-app-01 full, performance + capacity
+    PointAppInc1    = 'd1000000-0000-0000-0000-000000000003'
+    PointAppInc2    = 'd1000000-0000-0000-0000-000000000004'
+    PointDbFull     = 'd1000000-0000-0000-0000-000000000005'
+    PointDbInc1     = 'd1000000-0000-0000-0000-000000000006'
+    PointCopyFull   = 'd1000000-0000-0000-0000-000000000007'   # copy of PointAppFull on Repo-Copy-01
+    PointCopyMonth  = 'd1000000-0000-0000-0000-000000000008'   # monthly GFS copy, no source point
+    PointImported   = 'd1000000-0000-0000-0000-000000000009'
+    PointOrphan     = 'd1000000-0000-0000-0000-00000000000a'   # immutable until 2099
+    OsPointCap      = 'd1000000-0000-0000-0000-0000000000c1'   # object storage copy of PointAppFull
+    OsPointArch     = 'd1000000-0000-0000-0000-0000000000a1'   # object storage copy of PointAppYearly
+
+    # Storages (one per restore point, same suffix), plus the shadow copy and SQL files
+    StorageShadow   = 'e1000000-0000-0000-0000-0000000000c2'   # capacity-tier shadow of the app full
+    StorageSqlFull  = 'e1000000-0000-0000-0000-000000000101'
+    StorageSqlLog   = 'e1000000-0000-0000-0000-000000000102'
+}

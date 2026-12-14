@@ -1,0 +1,226 @@
+# Builders for the mock VBR world, used by tests/mock/data/*.ps1 in the child process that
+# runs the collector. Objects are [pscustomobject]s with the properties the collector reads,
+# named as on a real server (docs/vbr-sdk-notes.md). Methods are ScriptMethods that look the
+# answer up in $global:MockVbr when called, so data files can be loaded in any order.
+
+# The store every stub and fake class reads. Lists are filled by the data files.
+$global:MockVbr = @{
+    Connected            = $false        # Get-VBRServerSession returns nothing until Connect-VBRServer
+    Session              = $null
+    ServerInfo           = $null
+    Servers              = (New-Object System.Collections.Generic.List[object])
+    Localhost            = $null
+    Repositories         = (New-Object System.Collections.Generic.List[object])
+    ScaleOut             = (New-Object System.Collections.Generic.List[object])
+    CapacityExtents      = @{}           # SOBR Id -> capacity extents
+    ArchiveExtents       = @{}           # SOBR Id -> archive extents
+    TypedJobs            = @{}           # cmdlet name -> jobs it returns
+    LegacyCopySources    = @{}           # copy job Id -> source jobs
+    Backups              = (New-Object System.Collections.Generic.List[object])   # what Get-VBRBackup lists
+    AllBackups           = (New-Object System.Collections.Generic.List[object])   # listed and child backups
+    RefusedBackups       = @{}           # backup Id -> message Get-VBRRestorePoint throws
+    Points               = (New-Object System.Collections.Generic.List[object])
+    Storages             = @{}           # storage Id -> storage
+    StoragesByBackup     = @{}           # backup Id -> its storages, for GetAllStorages()
+    ObjectStorageBackups = (New-Object System.Collections.Generic.List[object])
+    ObjectStoragePoints  = (New-Object System.Collections.Generic.List[object])
+    UnstructuredBackups  = (New-Object System.Collections.Generic.List[object])
+    EncryptedBackups     = (New-Object System.Collections.Generic.List[object])
+    Calls                = (New-Object System.Collections.Generic.List[string])
+}
+foreach ($c in 'Get-VBRJob', 'Get-VBRBackupCopyJob', 'Get-VBRComputerBackupJob', 'Get-VBRComputerBackupCopyJob',
+    'Get-VBRUnstructuredBackupJob', 'Get-VBRNASBackupCopyJob', 'Get-VBRPluginJob', 'Get-VBRApplicationBackupJob') {
+    $global:MockVbr.TypedJobs[$c] = (New-Object System.Collections.Generic.List[object])
+}
+
+function Add-MockMethod {
+    param($Object, [string]$Name, [scriptblock]$Script)
+    $Object | Add-Member -MemberType ScriptMethod -Name $Name -Value $Script -Force
+}
+
+# A UTC DateTime from an ISO string ('2026-11-01T22:00:00Z').
+function ConvertTo-MockUtc {
+    param([string]$When)
+    if (-not $When) { return $null }
+    [datetime]::SpecifyKind([datetime]::Parse($When.TrimEnd('Z'), [System.Globalization.CultureInfo]::InvariantCulture), [System.DateTimeKind]::Utc)
+}
+
+function Get-MockBackupById {
+    param([string]$Id)
+    @($global:MockVbr.AllBackups | Where-Object { [string]$_.Id -eq $Id }) | Select-Object -First 1
+}
+
+# A CBackupJob, returned by [Veeam.Backup.Core.CBackupJob]::GetAll() unless -NotInGetAll
+# (Get(Id) still finds it). -Typed adds it to a typed cmdlet's list as well.
+function Add-MockJob {
+    param([Parameter(Mandatory = $true)]$Job, [switch]$NotInGetAll, [string[]]$Typed)
+    if (-not $NotInGetAll) { [void][MockVbr.Store]::Jobs.Add($Job) }
+    [MockVbr.Store]::JobById[([string]$Job.Id).ToLowerInvariant()] = $Job
+    foreach ($t in $Typed) { $global:MockVbr.TypedJobs[$t].Add($Job) }
+    $Job
+}
+
+# A typed-cmdlet job object (VBRComputerBackupJob, VBRApplicationBackupJob, ...), returned
+# only by that cmdlet.
+function Add-MockTypedJob {
+    param([Parameter(Mandatory = $true)][string]$Cmdlet, [Parameter(Mandatory = $true)]$Job)
+    $global:MockVbr.TypedJobs[$Cmdlet].Add($Job)
+    $Job
+}
+
+# A CBackup. -Listed: Get-VBRBackup returns it (children usually aren't). Methods follow the
+# SDK: GetParentOrThis, FindChildBackups, GetAllChildBackupsIncludingThis, GetAllStorages,
+# GetAllChildrenStorages, GetJob (throws when the job doesn't exist), GetLastOibs, GetPerVmState.
+function New-MockBackup {
+    param(
+        [Parameter(Mandatory = $true)][string]$Id,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$JobType,
+        [string]$JobId = [string][guid]::Empty,
+        [string]$JobName,
+        [string]$RepositoryId,
+        [string]$ParentBackupId = [string][guid]::Empty,
+        [string]$BackupPolicyTag = [string][guid]::Empty,
+        [bool]$IsImported = $false,
+        [bool]$IsTruePerVmContainer = $false,
+        [bool]$IsTapeBackup = $false,
+        [string]$TypeToString,
+        [hashtable]$Extra,
+        [switch]$Listed,
+        [string]$RefuseMessage
+    )
+    $b = [pscustomobject][ordered]@{
+        Id                   = [guid]$Id
+        Name                 = $Name
+        JobId                = [guid]$JobId
+        JobName              = if ($JobName) { $JobName } else { $Name }
+        JobType              = $JobType
+        TypeToString         = if ($TypeToString) { $TypeToString } else { $JobType }
+        RepositoryId         = if ($RepositoryId) { [guid]$RepositoryId } else { [guid]::Empty }
+        ParentBackupId       = [guid]$ParentBackupId
+        IsChildBackup        = ($ParentBackupId -ne [string][guid]::Empty)
+        BackupPolicyTag      = [guid]$BackupPolicyTag
+        IsImported           = $IsImported
+        IsTruePerVmContainer = $IsTruePerVmContainer
+        IsTapeBackup         = $IsTapeBackup
+        EncryptionState      = 'Unencrypted'
+        VmCount              = 0
+    }
+    if ($Extra) { foreach ($k in $Extra.Keys) { $b | Add-Member -NotePropertyName $k -NotePropertyValue $Extra[$k] -Force } }
+    Add-MockMethod $b 'GetParentOrThis' {
+        if ($this.ParentBackupId -ne [guid]::Empty) { $p = Get-MockBackupById ([string]$this.ParentBackupId); if ($p) { return $p } }
+        $this
+    }
+    Add-MockMethod $b 'FindChildBackups' { $id = [string]$this.Id; @($global:MockVbr.AllBackups | Where-Object { [string]$_.ParentBackupId -eq $id }) }
+    Add-MockMethod $b 'GetAllChildBackupsIncludingThis' { @($this) + @($this.FindChildBackups()) }
+    Add-MockMethod $b 'GetAllStorages' { $id = [string]$this.Id; if ($global:MockVbr.StoragesByBackup.ContainsKey($id)) { @($global:MockVbr.StoragesByBackup[$id]) } else { @() } }
+    Add-MockMethod $b 'GetAllChildrenStorages' { @($this.FindChildBackups() | ForEach-Object { $_.GetAllStorages() }) }
+    Add-MockMethod $b 'GetJob' {
+        $j = [Veeam.Backup.Core.CBackupJob]::Get($this.JobId)
+        if ($null -eq $j) { throw 'Unable to get job for backup' }
+        $j
+    }
+    Add-MockMethod $b 'GetLastOibs' { @() }
+    Add-MockMethod $b 'GetPerVmState' {
+        $state = if ($this.IsTruePerVmContainer) { 'TruePerVm (JobLvl backup and all child is TruePerVm)' } else { 'Legacy (JobLvl backup is not TruePerVm container)' }
+        [pscustomobject]@{ PerVmState = $state }
+    }
+    $global:MockVbr.AllBackups.Add($b)
+    if ($Listed) { $global:MockVbr.Backups.Add($b) }
+    if ($RefuseMessage) { $global:MockVbr.RefusedBackups[$Id] = $RefuseMessage }
+    $b
+}
+
+# A CStorage (backup file). Tier flags as on a real server: IsContentInternal = performance,
+# IsContentExternal = capacity, IsContentFrozen = archive. -ShadowOn adds a capacity-tier
+# shadow copy on that capacity extent, found through CStorage.FindShadowStorageByOriginalStorageId.
+function New-MockStorage {
+    param(
+        [Parameter(Mandatory = $true)][string]$Id,
+        [Parameter(Mandatory = $true)][string]$BackupId,
+        [Parameter(Mandatory = $true)][string]$CreationUtc,
+        [string]$FilePath,
+        [bool]$Internal = $true,
+        [bool]$External = $false,
+        [bool]$Frozen = $false,
+        [string]$GfsPeriod = 'None',
+        [int64]$BackupSize = 0,
+        [int64]$DataSize = 0,
+        [int]$DedupRatio = 0,
+        [int]$CompressRatio = 0,
+        [bool]$IsEncrypted = $false,
+        [bool]$IsAvailable = $true,
+        [string]$ShadowOn,
+        [string]$ShadowId
+    )
+    $s = [pscustomobject][ordered]@{
+        Id                = [guid]$Id
+        BackupId          = [guid]$BackupId
+        FilePath          = $FilePath
+        CreationTime      = ConvertTo-MockUtc $CreationUtc
+        IsContentInternal = $Internal
+        IsContentExternal = $External
+        IsContentFrozen   = $Frozen
+        GfsPeriod         = $GfsPeriod
+        GfsDates          = @()
+        IsAvailable       = $IsAvailable
+        IsEncrypted       = $IsEncrypted
+        IsImmutable       = $false
+        Stats             = [pscustomobject]@{ BackupSize = $BackupSize; DataSize = $DataSize; DedupRatio = $DedupRatio; CompressRatio = $CompressRatio }
+    }
+    Add-MockMethod $s 'FindStorageGfsDates' { [pscustomobject]@{ IsEmpty = $true } }
+    Add-MockMethod $s 'FindRetentionHold' { $null }
+    $global:MockVbr.Storages[$Id] = $s
+    if (-not $global:MockVbr.StoragesByBackup.ContainsKey($BackupId)) { $global:MockVbr.StoragesByBackup[$BackupId] = New-Object System.Collections.Generic.List[object] }
+    $global:MockVbr.StoragesByBackup[$BackupId].Add($s)
+    if ($ShadowOn) {
+        $shadow = [pscustomobject][ordered]@{
+            Id = [guid]$ShadowId; BackupId = [guid]$BackupId; CreationTime = $s.CreationTime
+            IsContentInternal = $false; IsContentExternal = $true; IsContentFrozen = $false; IsEncrypted = $IsEncrypted
+        }
+        [MockVbr.Store]::ShadowStorages[[MockVbr.Store]::ShadowKey([guid]$Id, [guid]$ShadowOn)] = $shadow
+    }
+    $s
+}
+
+# A COib (restore point) whose file is the storage -StorageId. CreationTime (server local
+# time) is CreationTimeUtc shifted by -LocalOffsetHours, with an Unspecified kind as VBR
+# returns it.
+function New-MockPoint {
+    param(
+        [Parameter(Mandatory = $true)][string]$Id,
+        [Parameter(Mandatory = $true)][string]$BackupId,
+        [Parameter(Mandatory = $true)][string]$StorageId,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$ObjectId,
+        [Parameter(Mandatory = $true)][string]$CreationUtc,
+        [string]$Type = 'Increment',
+        [string]$OriginalOibId,
+        [int]$LocalOffsetHours = 10,
+        [string]$ImmutableTillUtc,
+        [int64]$ApproxSize = 0,
+        [bool]$IsCorrupted = $false
+    )
+    $utc = ConvertTo-MockUtc $CreationUtc
+    $p = [pscustomobject][ordered]@{
+        Id                  = [guid]$Id
+        BackupId            = [guid]$BackupId
+        Name                = $Name
+        ObjectId            = [guid]$ObjectId
+        OriginalOibId       = if ($OriginalOibId) { [guid]$OriginalOibId } else { [guid]$Id }
+        CreationTimeUtc     = $utc
+        CreationTime        = [datetime]::SpecifyKind($utc.AddHours($LocalOffsetHours), [System.DateTimeKind]::Unspecified)
+        Type                = $Type
+        IsShadowArchiveTier = $false
+        ImmutableTillUtc    = ConvertTo-MockUtc $ImmutableTillUtc
+        IsCorrupted         = $IsCorrupted
+        IsConsistent        = $true
+        HealthStatus        = 'Ok'
+        ApproxSize          = $ApproxSize
+        StorageId           = [guid]$StorageId
+    }
+    Add-MockMethod $p 'GetStorage' { $global:MockVbr.Storages[[string]$this.StorageId] }
+    Add-MockMethod $p 'GetBackup' { Get-MockBackupById ([string]$this.BackupId) }
+    $global:MockVbr.Points.Add($p)
+    $p
+}

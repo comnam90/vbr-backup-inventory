@@ -23,3 +23,5 @@ jobs:
       - uses: actions/checkout@v7
       - name: Check hard rules
         run: ./tests/Test-ScriptRules.ps1
+      - name: Collector against a mock VBR
+        run: ./tests/Test-Collector.ps1
