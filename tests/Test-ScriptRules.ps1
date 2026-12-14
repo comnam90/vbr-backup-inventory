@@ -3,16 +3,20 @@
     Checks the mechanical hard rules from CLAUDE.md against scripts/*.ps1.
 
 .DESCRIPTION
-    Every script:
+    Every script under scripts/ and tools/:
       - parses without errors (run under both Windows PowerShell 5.1 and PowerShell 7 in CI)
       - is pure ASCII
 
     The collector (Get-VBRBackupInventory.ps1) only:
       - calls VBR cmdlets with the Get- verb, plus Connect-VBRServer
+      - calls no method whose name reads as a write (Set..., Update..., Delete..., ...);
+        a method named at run time is allowed only inside the $probeCall query helper
+      - formats objects with Format-List only inside Format-ProbeDump, which drops
+        sensitive properties (credentials, hardware ids, AuxData) from probe dumps
       - imports no module other than Veeam.Backup.PowerShell
       - has no dot-sourcing, no 'using module' and no $script: variables
 
-    Judgement rules (state-changing method calls, Get-Safe coverage, the column
+    Judgement rules (property writes on SDK objects, Get-Safe coverage, the column
     contract) are for review: see CODING_STANDARDS.md.
 
     Exits 1 and lists every violation, or exits 0.
@@ -30,15 +34,35 @@ $scriptsDir = Join-Path $Root 'scripts'
 $collectorName = 'Get-VBRBackupInventory.ps1'
 $allowedVbrCmdlets = @('Connect-VBRServer')
 $allowedModules = @('Veeam.Backup.PowerShell')
+# A method whose name starts with one of these verbs (then an upper-case letter or the end)
+# may change VBR state. Matched case-sensitively, so StartsWith and CopyTo don't trip it.
+$writeVerbPattern = '^(Set|Update|Delete|Remove|Start|Stop|Save|Create|Add|Clear|Import|Export|Rescan|Sync|Resync|Enable|Disable|Reset|Retry|Run|Move|Copy|Apply|Commit|Write|Mark|Rename|Attach|Detach|Mount|Unmount|Upgrade|Install|Uninstall|Cancel|Abort|Purge|Clean|Change|Register|Unregister|Lock|Unlock|Encrypt|Decrypt|Restore|Repair|Rebuild|Insert|Execute|Invoke|Send|Edit|Modify|Assign|Release|Truncate|Compact|Merge|Transform|Offload|Evacuate|Seal|Unseal|Rotate|Upload|Download)([A-Z_]|$)'
+# Housekeeping on the collector's own List, Hashtable, StringBuilder and array objects.
+$collectionMethods = @('Add', 'Clear', 'Remove', 'CopyTo')
+$dynamicCallHelper = 'probeCall'
+$dumpHelper = 'Format-ProbeDump'
 
-$files = Get-ChildItem -Path $scriptsDir -Filter '*.ps1' -File
+# Walks up from an AST node; returns $true when $Test matches any ancestor.
+function Test-AstAncestor {
+    param($Node, [scriptblock]$Test)
+    $p = $Node.Parent
+    while ($null -ne $p) {
+        if (& $Test $p) { return $true }
+        $p = $p.Parent
+    }
+    return $false
+}
+
+$files = @(Get-ChildItem -Path $scriptsDir -Filter '*.ps1' -File)
+$toolsDir = Join-Path $Root 'tools'
+if (Test-Path $toolsDir) { $files += @(Get-ChildItem -Path $toolsDir -Filter '*.ps1' -File) }
 if (-not $files) {
     Write-Error "No scripts found under $scriptsDir"
     exit 1
 }
 
 foreach ($file in $files) {
-    $rel = 'scripts/' + $file.Name
+    $rel = (Split-Path -Leaf (Split-Path -Parent $file.FullName)) + '/' + $file.Name
 
     # Pure ASCII
     $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
@@ -82,12 +106,37 @@ foreach ($file in $files) {
             $violations.Add("${rel}:${ln}: '$name' may change VBR state; the collector may only call Get- VBR cmdlets")
         }
 
+        # Probe dumps: only Format-ProbeDump may list every property of an object.
+        if (@('Format-List', 'Format-Custom') -contains $name) {
+            $inHelper = Test-AstAncestor $c { param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $dumpHelper }
+            if (-not $inHelper) {
+                $violations.Add("${rel}:${ln}: '$name' outside $dumpHelper; pipe the object to $dumpHelper so sensitive properties are dropped")
+            }
+        }
+
         if ($name -eq 'Import-Module') {
             $args1 = @($c.CommandElements | Select-Object -Skip 1 |
                 Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
             $modName = if ($args1.Count -gt 0) { $args1[0].Extent.Text.Trim('''"') } else { '' }
             if ($allowedModules -notcontains $modName) {
                 $violations.Add("${rel}:${ln}: Import-Module '$modName'; only $($allowedModules -join ', ') is allowed")
+            }
+        }
+    }
+
+    # Read-only: no method whose name reads as a write.
+    $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)
+    foreach ($m in $calls) {
+        $ln = $m.Extent.StartLineNumber
+        if ($m.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+            $mName = $m.Member.Value
+            if ($mName -cmatch $writeVerbPattern -and $collectionMethods -cnotcontains $mName) {
+                $violations.Add("${rel}:${ln}: method '$mName' may change VBR state; the collector may only read")
+            }
+        } else {
+            $inHelper = Test-AstAncestor $m { param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and $a.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $a.Left.VariablePath.UserPath -eq $dynamicCallHelper }
+            if (-not $inHelper) {
+                $violations.Add("${rel}:${ln}: method named at run time ($($m.Member.Extent.Text)); call it through `$$dynamicCallHelper, which only calls Is/Get/Find/Has methods")
             }
         }
     }

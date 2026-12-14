@@ -11,6 +11,9 @@ Sizing_*.csv
 output/
 out/
 
+# Lab-run zips from the collector, read with tools/Read-ProbeRun.ps1.
+lab-runs/
+
 # Anything else dropped in for local analysis.
 *.csv
 *.zip
