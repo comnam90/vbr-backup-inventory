@@ -33,6 +33,16 @@ foreach ($c in 'Get-VBRJob', 'Get-VBRBackupCopyJob', 'Get-VBRComputerBackupJob',
     $global:MockVbr.TypedJobs[$c] = (New-Object System.Collections.Generic.List[object])
 }
 
+# A mock object with a .NET base type, so a lone one still reads .Count = 1 on Windows
+# PowerShell 5.1, as a real VBR object does. Use it for objects the collector unrolls from a
+# one-item array and then counts (scale-out extents); [pscustomobject] reads $null there.
+function New-MockObject {
+    param([Parameter(Mandatory = $true)][System.Collections.IDictionary]$Property)
+    $o = New-Object MockVbr.MockObject
+    foreach ($k in $Property.Keys) { Add-Member -InputObject $o -MemberType NoteProperty -Name $k -Value $Property[$k] }
+    $o
+}
+
 function Add-MockMethod {
     param($Object, [string]$Name, [scriptblock]$Script)
     $Object | Add-Member -MemberType ScriptMethod -Name $Name -Value $Script -Force
@@ -113,7 +123,9 @@ function New-MockBackup {
     }
     Add-MockMethod $b 'FindChildBackups' { $id = [string]$this.Id; @($global:MockVbr.AllBackups | Where-Object { [string]$_.ParentBackupId -eq $id }) }
     Add-MockMethod $b 'GetAllChildBackupsIncludingThis' { @($this) + @($this.FindChildBackups()) }
-    Add-MockMethod $b 'GetAllStorages' { $id = [string]$this.Id; if ($global:MockVbr.StoragesByBackup.ContainsKey($id)) { @($global:MockVbr.StoragesByBackup[$id]) } else { @() } }
+    # Emit items one by one: returning @(<List[object]>) from a script method throws "Argument
+    # types do not match", which Get-Safe would swallow.
+    Add-MockMethod $b 'GetAllStorages' { $id = [string]$this.Id; if ($global:MockVbr.StoragesByBackup.ContainsKey($id)) { foreach ($s in $global:MockVbr.StoragesByBackup[$id]) { $s } } }
     Add-MockMethod $b 'GetAllChildrenStorages' { @($this.FindChildBackups() | ForEach-Object { $_.GetAllStorages() }) }
     Add-MockMethod $b 'GetJob' {
         $j = [Veeam.Backup.Core.CBackupJob]::Get($this.JobId)
