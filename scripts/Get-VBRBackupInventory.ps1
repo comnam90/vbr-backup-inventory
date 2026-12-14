@@ -303,9 +303,10 @@ $archiveExtentsBySobr  = @{}
 #   SizeLimitEnabled is True, unconverted (GiB, #22); empty when there's no limit. SizeLimit and
 #   SizeLimitEnabled sit on the capacity extent's Repository (12.3.2.3617, 13.1.2.57, 13.2.0.193).
 # - IsVault is on every row: True when Type is VeeamVault (a Vault as a repository or
-#   performance extent), DataCloudVault (the same Vault as a capacity extent) or
-#   VeeamVaultAzureArchive (a Vault Archive repository, 13.2.0.193) or VeeamVaultAws (a Vault on
-#   AWS, 13.1.2.57). Same notes.
+#   performance extent), DataCloudVault (the same Vault as a capacity extent),
+#   VeeamVaultAzureArchive (a Vault Archive repository, 13.2.0.193), VeeamVaultAws (a Vault on
+#   AWS, 13.1.2.57) or VeeamVaultAzureExternal (a Vault on Azure as an external repository, where
+#   Azure IaaS backups live, 13.1.2.57). Same notes.
 # - StandaloneEncryptionEnabled is on Repository and SOBR rows: "Encrypt standalone application
 #   backups stored in this repository" from Get-VBREPPermission's IsEncryptionEnabled. On a SOBR
 #   the cmdlet returns it without error (False, 13.1.2.57 and 13.2.0.193); a True value is not yet
@@ -336,7 +337,7 @@ function New-RepoRow {
     $row = [ordered]@{}
     foreach ($c in $repoColumns) { $row[$c] = $Values[$c] }
     # Empty when the type couldn't be read.
-    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'VeeamVaultAws', 'DataCloudVault', 'VeeamVaultAzureArchive') -contains [string]$row.Type } else { $null }
+    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'VeeamVaultAws', 'DataCloudVault', 'VeeamVaultAzureArchive', 'VeeamVaultAzureExternal') -contains [string]$row.Type } else { $null }
     [pscustomobject]$row
 }
 
@@ -555,18 +556,25 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
         New-ExtentRow $a 'ArchiveExtent' $sobr $sobrId -TypeProperty 'ArchiveType'
     }
 }
-# External repositories (Azure, AWS, Google; Get-VBRExternalRepository, VBR 13 docs): where a
-# public cloud backup's files live (an Azure IaaS backup's RepositoryId is in no other listing and
-# CBackupRepository.Get doesn't find it, 13.1.2.57). Each gets a row of Kind ExternalRepository and a
-# $repoById entry, so a backup on it resolves to it. The cmdlet has never run in a lab (mock-tested
-# only): Name, Id and Type are read where they exist, anything unreadable stays empty. A missing
-# cmdlet or an error adds no rows.
-$extRepos = @()
-$extReposError = $null   # the error message, for the probe; $null when the cmdlet ran
-try { $extRepos = @(Get-VBRExternalRepository -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
-catch {
-    $extReposError = $_.Exception.Message
-    Write-Log "External repositories not listed (Get-VBRExternalRepository): $extReposError"
+# External repositories (Azure, AWS, Google): where a public cloud backup's files live (an Azure
+# IaaS backup's RepositoryId is in no other listing and CBackupRepository.Get doesn't find it,
+# 13.1.2.57). Each gets a row of Kind ExternalRepository and a $repoById entry, so a backup on it
+# resolves to it. Listed by the static CExternalRepository.GetAll(): on 13.1.2.57 it returned the
+# Vault on Azure repositories (Type VeeamVaultAzureExternal, Group ExternalRepository) while
+# Get-VBRExternalRepository threw ("The specified external repository type is invalid"). The
+# cmdlet is a fallback when GetAll() fails or returns nothing. Name, Id and Type are read where
+# they exist; space columns are whatever Get-RepoSpaceColumns reads, anything unreadable stays
+# empty. Both failing adds no rows.
+$extRepos = @(Get-Safe { [Veeam.Backup.ExternalRepository.CExternalRepository]::GetAll() } | Where-Object { $null -ne $_ })
+$extReposSource = 'CExternalRepository.GetAll'   # which source listed them, for the probe
+$extReposError = $null   # the cmdlet's error message, for the probe; $null when it ran or wasn't needed
+if ($extRepos.Count -eq 0) {
+    $extReposSource = 'Get-VBRExternalRepository'
+    try { $extRepos = @(Get-VBRExternalRepository -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
+    catch {
+        $extReposError = $_.Exception.Message
+        Write-Log "External repositories not listed (Get-VBRExternalRepository): $extReposError"
+    }
 }
 foreach ($er in $extRepos) {
     $erId = Get-Safe { $v = [string]$er.Id; if ($v -and $v -ne [string][guid]::Empty) { $v } else { $null } }
@@ -575,14 +583,16 @@ foreach ($er in $extRepos) {
     $repoRows.Add((New-RepoRow $values))
     if ($erId) { $repoById[$erId] = [pscustomobject]@{ Name = $values.Name; Kind = 'ExternalRepository'; Sobr = $null } }
 }
-if ($extRepos.Count -gt 0) { Write-Log "Found $($extRepos.Count) external repositories." }
+if ($extRepos.Count -gt 0) { Write-Log "Found $($extRepos.Count) external repositories ($extReposSource)." }
 
 # A repository Id that no listing above holds: looked up with CBackupRepository.Get and added
 # to Repositories. A Veeam Data Cloud Vault Archive repository a NAS job backs up to directly is
 # such a repository: Get-VBRBackupRepository, Get-VBRObjectStorageRepository and
 # Get-VBRArchiveObjectStorageRepository all leave it out, but Get(Id) returns it with Type
 # VeeamVaultAzureArchive and Group ArchiveRepository (13.2.0.193). Its Kind is ArchiveRepository
-# when Group says so, else Repository. An Id it can't find is remembered and not asked again.
+# when Group says so, else Repository. An Id CBackupRepository.Get misses is tried with
+# CExternalRepository.Get (an external repository GetAll didn't list, 13.1.2.57): Kind
+# ExternalRepository. An Id neither finds is remembered and not asked again.
 # Repositories_*.csv is written after the sections that call this (region Repositories CSV).
 $repoLookupMisses = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 function Resolve-RepositoryById {
@@ -591,12 +601,19 @@ function Resolve-RepositoryById {
     if ($repoById.ContainsKey($Id)) { return $repoById[$Id] }
     if ($repoLookupMisses.Contains($Id)) { return $null }
     $repo = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid]$Id) }
+    $source = 'CBackupRepository.Get'
+    if ($null -eq $repo) {
+        $repo = Get-Safe { [Veeam.Backup.ExternalRepository.CExternalRepository]::Get([guid]$Id) }
+        $source = 'CExternalRepository.Get'
+    }
     if ($null -eq $repo) { [void]$repoLookupMisses.Add($Id); return $null }
-    $kind = if ((Get-Safe { [string]$repo.Group }) -eq 'ArchiveRepository') { 'ArchiveRepository' } else { 'Repository' }
+    $kind = if ($source -eq 'CExternalRepository.Get') { 'ExternalRepository' }
+            elseif ((Get-Safe { [string]$repo.Group }) -eq 'ArchiveRepository') { 'ArchiveRepository' }
+            else { 'Repository' }
     $values = Get-RepoRowValues $repo $kind $Id $null
     $repoRows.Add((New-RepoRow $values))
     $repoById[$Id] = [pscustomobject]@{ Name = $values.Name; Kind = $kind; Sobr = $null }
-    Write-Log "Repository '$($values.Name)' [$Id] ($($values.Type)) is listed by no cmdlet: added from CBackupRepository.Get."
+    Write-Log "Repository '$($values.Name)' [$Id] ($($values.Type)) is listed by no cmdlet: added from $source."
     return $repoById[$Id]
 }
 #endregion
@@ -3069,13 +3086,14 @@ Invoke-ProbeSection 'Application Backup Repository (ABR)' {
 }
 
 Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
-    # Get-VBRExternalRepository has never run in a lab: its objects, the repository Ids no listing
-    # or CBackupRepository.Get resolved (and whether an external repository has that Id), and the
+    # The external repositories and the source that listed them (CExternalRepository.GetAll, else
+    # Get-VBRExternalRepository), the repository Ids no listing, CBackupRepository.Get or
+    # CExternalRepository.Get resolved (and whether an external repository has that Id), and the
     # raw job objects LinkedByPolicyTag and LinkedByName backups were matched to, to confirm what links them.
     # The list read for Repositories_*.csv (region Repository map), not a second call.
     $extList = @($extRepos)
-    if ($extReposError) { [void]$probe.AppendLine("==== External repositories: Get-VBRExternalRepository unreadable: $extReposError") }
-    else { [void]$probe.AppendLine("==== External repositories: Get-VBRExternalRepository returned $($extList.Count)") }
+    if ($extReposError) { [void]$probe.AppendLine("==== External repositories: CExternalRepository.GetAll returned none; Get-VBRExternalRepository unreadable: $extReposError") }
+    else { [void]$probe.AppendLine("==== External repositories: $extReposSource returned $($extList.Count)") }
     foreach ($x in ($extList | Select-Object -First 3)) {
         [void]$probe.AppendLine("-- type $(Get-Safe { $x.GetType().FullName })")
         [void]$probe.AppendLine((Get-Safe { $x | Format-ProbeDump }))

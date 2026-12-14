@@ -90,6 +90,20 @@ function Add-MockTypedJob {
     $Job
 }
 
+# A CExternalRepository, returned by [Veeam.Backup.ExternalRepository.CExternalRepository]::GetAll()
+# unless -NotInGetAll (Get(Id) and Find(Id) still find it). Shape as on 13.1.2.57: Id, Name,
+# Description, Type, Group ExternalRepository, Path/FriendlyPath, ObjectLockEnabled, IsReadOnly.
+function Add-MockExternalRepository {
+    param([Parameter(Mandatory = $true)][string]$Id, [Parameter(Mandatory = $true)][string]$Name,
+        [string]$Type = 'VeeamVaultAzureExternal', [switch]$NotInGetAll)
+    $path = 'azureBlob://vault-mock/' + $Name.ToLowerInvariant()
+    $repo = New-MockObject ([ordered]@{ Id = [guid]$Id; Name = $Name; Description = ''; Type = $Type; Group = 'ExternalRepository'
+        Path = $path; FriendlyPath = $path; ObjectLockEnabled = $true; IsReadOnly = $true })
+    if (-not $NotInGetAll) { [void][MockVbr.Store]::ExternalRepos.Add($repo) }
+    [MockVbr.Store]::ExternalRepoById[$Id.ToLowerInvariant()] = $repo
+    $repo
+}
+
 # A CBackup. -Listed: Get-VBRBackup returns it (children usually aren't). Methods follow the
 # SDK: GetParentOrThis, FindChildBackups, GetAllChildBackupsIncludingThis, GetAllStorages,
 # GetAllChildrenStorages, GetJob (throws when the job doesn't exist), GetLastOibs, GetPerVmState,

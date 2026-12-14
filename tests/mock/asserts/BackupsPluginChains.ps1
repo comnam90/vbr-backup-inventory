@@ -43,14 +43,19 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureDup) ([ordered]@{
     JobLinkState = 'NoJob'; JobExists = 'False'; JobEnabled = $null; RetentionSource = 'None'
 }) 'Azure IaaS backup with an ambiguous name'
 
-# ---- External repository: a Repositories row, and backups on it resolve to it.
+# ---- External repositories: listed by CExternalRepository.GetAll while Get-VBRExternalRepository
+# would throw (13.1.2.57), or found by CExternalRepository.Get; a Repositories row each, and
+# backups on them resolve to them.
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternal) ([ordered]@{
-    Kind = 'ExternalRepository'; Name = 'External-Azure-01'; Type = 'AzureBlob'; Sobr = $null }) 'external repository row'
+    Kind = 'ExternalRepository'; Name = 'External-Azure-01'; Type = 'VeeamVaultAzureExternal'; Sobr = $null; IsVault = 'True' }) 'external repository row'
 Assert-Equal 1 @($run.Repo | Where-Object { $_.Id -eq $ids.RepoExternal }).Count 'external repository listed once'
-Assert-Equal 1 @($run.Calls | Where-Object { $_ -eq 'Get-VBRExternalRepository' }).Count 'Get-VBRExternalRepository called once'
+Assert-Equal 0 @($run.Calls | Where-Object { $_ -eq 'Get-VBRExternalRepository' }).Count 'cmdlet not called when the class lists them'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalGet) ([ordered]@{
+    Kind = 'ExternalRepository'; Name = 'External-Azure-02'; Type = 'VeeamVaultAzureExternal'; Sobr = $null; IsVault = 'True' }) 'external repository found by Get'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureDup) ([ordered]@{ RepositoryName = 'External-Azure-02'; RepositoryIsSobr = 'False' }) 'backup on an external repository found by Get'
 
 # ---- Probe section.
-Assert-True ($run.Probe -match '==== External repositories: Get-VBRExternalRepository returned 1') 'probe dumps the external repositories'
+Assert-True ($run.Probe -match '==== External repositories: CExternalRepository.GetAll returned 1') 'probe dumps the external repositories and their source'
 Assert-True ($run.Probe -match "==== LinkedByPolicyTag: 'Azure-IaaS-01'") 'probe dumps the job a backup is linked to by policy tag'
 Assert-True ($run.Probe -match "==== LinkedByName: 'Azure-IaaS-03'") 'probe dumps the job a backup is linked to by name'
 Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'

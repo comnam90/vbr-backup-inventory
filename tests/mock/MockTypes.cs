@@ -39,6 +39,13 @@ namespace MockVbr
         public static Dictionary<string, long> BackupsSizeById = new Dictionary<string, long>();
         // "<original storage id>|<capacity extent id>" (lowercase) -> shadow storage.
         public static Dictionary<string, object> ShadowStorages = new Dictionary<string, object>();
+        // Returned by CExternalRepository.GetAll(), in this order.
+        public static List<object> ExternalRepos = new List<object>();
+        // Lowercase Id -> external repository, for CExternalRepository.Get/Find(Guid). Holds ones
+        // GetAll() doesn't return too.
+        public static Dictionary<string, object> ExternalRepoById = new Dictionary<string, object>();
+        // CExternalRepository.GetAll() throws (scenario).
+        public static bool ExternalReposGetAllThrows = false;
         // Static calls made, "Type::Method", for assertions.
         public static List<string> Calls = new List<string>();
 
@@ -96,6 +103,40 @@ namespace Veeam.Backup.Core
             MockVbr.Store.Calls.Add("CStorage::FindShadowStorageByOriginalStorageId");
             object shadow;
             return MockVbr.Store.ShadowStorages.TryGetValue(MockVbr.Store.ShadowKey(storageId, capacityExtentId), out shadow) ? shadow : null;
+        }
+    }
+}
+
+namespace Veeam.Backup.ExternalRepository
+{
+    // External repositories (a Veeam Data Cloud Vault on Azure, 13.1.2.57): listed here where
+    // Get-VBRExternalRepository throws.
+    public class CExternalRepository
+    {
+        public static object[] GetAll()
+        {
+            MockVbr.Store.Calls.Add("CExternalRepository::GetAll");
+            if (MockVbr.Store.ExternalReposGetAllThrows) { throw new InvalidOperationException("mock: external repositories could not be listed"); }
+            return MockVbr.Store.ExternalRepos.ToArray();
+        }
+
+        // Returns null when no external repository has this Id.
+        public static object Get(Guid id)
+        {
+            MockVbr.Store.Calls.Add("CExternalRepository::Get");
+            return Lookup(id);
+        }
+
+        public static object Find(Guid id)
+        {
+            MockVbr.Store.Calls.Add("CExternalRepository::Find");
+            return Lookup(id);
+        }
+
+        private static object Lookup(Guid id)
+        {
+            object repo;
+            return MockVbr.Store.ExternalRepoById.TryGetValue(id.ToString().ToLowerInvariant(), out repo) ? repo : null;
         }
     }
 }

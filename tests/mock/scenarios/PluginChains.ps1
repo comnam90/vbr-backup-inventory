@@ -56,8 +56,11 @@ $null = New-MockBackup -Id $ids.BackupMixCopyVm2 -Name 'Copy-Mixed-01 - 2' -JobT
 $null = New-MockBackup -Listed -Id $ids.BackupVmbNoPlat -Name 'Job-Vmb-Unknown-01' -JobType 'VmbApiPolicyTempJob' `
     -JobId $ids.JobProxmox -RepositoryId $ids.RepoLocal
 
-# External repository (Get-VBRExternalRepository): never run in a lab, so this shape is synthetic.
-$global:MockVbr.ExternalRepositories.Add((New-MockObject ([ordered]@{ Id = [guid]$ids.RepoExternal; Name = 'External-Azure-01'; Type = 'AzureBlob' })))
+# External repositories (13.1.2.57): Get-VBRExternalRepository throws, CExternalRepository.GetAll
+# lists the first, and only CExternalRepository.Get finds the second.
+$global:MockVbr.ExternalRepositoriesThrow = $true
+$null = Add-MockExternalRepository $ids.RepoExternal 'External-Azure-01'
+$null = Add-MockExternalRepository $ids.RepoExternalGet 'External-Azure-02' -NotInGetAll
 
 # Azure IaaS backup: imported, JobId all zeros, a policy tag that is no job's Id, platform False,
 # its repository known only to Get-VBRExternalRepository. Its job (JobType VmbApiPolicyTempJob)
@@ -76,7 +79,7 @@ foreach ($jid in @($ids.JobAzureDup1, $ids.JobAzureDup2)) {
     $null = Add-MockJob (New-MockCBackupJob $jid 'Azure-IaaS-02' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup' })
 }
 $null = New-MockBackup -Listed -Id $ids.BackupAzureDup -Name 'Azure-IaaS-02' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
-    -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
+    -RepositoryId $ids.RepoExternalGet -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
 
 # A job with no BackupPolicyTag: its backup still links by name, the one job of that name and JobType.
 $null = Add-MockJob (New-MockCBackupJob $ids.JobAzureName 'Azure-IaaS-03' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup' } `
