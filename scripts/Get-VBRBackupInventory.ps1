@@ -34,7 +34,9 @@
     points for directly, are read through their per-VM child backups: BackupId names the
     parent, PointBackupId the child. Application plug-in backups (SQL, SAP HANA, Oracle RMAN)
     and plug-in backup copies have no readable points: they are logged, read PointsRead =
-    RefusedPlugin in Backups, and their files are listed in StorageFiles.
+    RefusedPlugin in Backups, and their files are listed in StorageFiles. Imported encrypted
+    backups still locked without their password (Get-VBREncryptedBackup) get a Backups row
+    with PointsRead = Locked and little else: which fields VBR gives for them isn't known yet.
 
     Tier columns are not exclusive: with capacity-tier copy mode a point is on both
     the performance and the capacity tier, so each tier has its own True/False column.
@@ -1482,6 +1484,26 @@ foreach ($bkId in @($bkById.Keys)) {
 
     $backupRows.Add([pscustomobject]$bkRow)
 }
+
+# ---- #43 locked imported backups: imported encrypted backups still locked without their
+# password. Get-VBREncryptedBackup returns only these, and Get-VBRBackup never does (13.1.2.57,
+# 13.2.0.193). One row each, PointsRead Locked. Its VBRImportedEncryptedBackup documents only
+# Path, which read empty on one lab and a name-like value on another; which fields it gives is
+# open (#22), so Path isn't mapped to a column and no Id, name, repository or storage file is
+# read. Known cells: BackupIsImported True (the cmdlet returns imported backups only) and
+# RetentionSource None (imported, as Get-BackupRetention). Every other cell is empty (unknown).
+# No StorageFiles rows: there is no known way to list their files. The cmdlet missing or
+# throwing adds no rows. Mock-tested only (no lab run yet).
+foreach ($lk in @(Get-Safe { Get-VBREncryptedBackup -WarningAction SilentlyContinue })) {
+    if ($null -eq $lk) { continue }
+    $lkRow = [ordered]@{}
+    foreach ($c in $backupHeader) { $lkRow[$c] = $null }
+    $lkRow.VbrServer        = $serverName
+    $lkRow.BackupIsImported = $true
+    $lkRow.PointsRead       = 'Locked'
+    $lkRow.RetentionSource  = 'None'
+    $backupRows.Add([pscustomobject]$lkRow)
+}
 Export-InventoryCsv $backupRows $outFiles.Backups $backupHeader
 Write-Log "Exported $($backupRows.Count) backups to $($outFiles.Backups)"
 #endregion
@@ -1915,6 +1937,15 @@ Invoke-ProbeSection 'Encryption (#6)' {
     $encImported = @(Get-Safe { Get-VBREncryptedBackup -WarningAction SilentlyContinue })
     [void]$probe.AppendLine("==== Get-VBREncryptedBackup : $($encImported.Count) backups")
     foreach ($x in ($encImported | Select-Object -First 5)) { [void]$probe.AppendLine("  $(Get-Safe { $x.Path })") }
+    # Which fields a locked backup gives (#22, #43): type, every property, and every member, of the
+    # first two. Backups_*.csv fills only PointsRead/BackupIsImported/RetentionSource until known.
+    foreach ($x in ($encImported | Select-Object -First 2)) {
+        [void]$probe.AppendLine("-- Locked backup type $(Get-Safe { $x.GetType().FullName })")
+        [void]$probe.AppendLine((Get-Safe { $x | Format-ProbeDump }))
+        foreach ($m in @(Get-Safe { $x | Get-Member })) {
+            [void]$probe.AppendLine(('   {0} {1}' -f $m.MemberType, $m.Definition))
+        }
+    }
 }
 Invoke-ProbeSection 'Chain format (#7)' {
     # Chain format candidates (ticket #7). One sample per JobType, IsTruePerVmContainer value

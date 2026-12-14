@@ -136,6 +136,7 @@ function Get-VBRUnstructuredBackup {
 function Get-VBREncryptedBackup {
     [CmdletBinding()] param()
     Add-MockCall 'Get-VBREncryptedBackup'
+    if ($global:MockVbr.EncryptedBackupsThrow) { throw 'Mock: encrypted backups could not be listed.' }
     Get-MockList 'EncryptedBackups'
 }
 #endregion

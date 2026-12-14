@@ -67,3 +67,7 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPlugCopyWk) ([ordered]@{
     ParentBackupId = $ids.BackupPlugCopy; PointsRead = 'RefusedPlugin'
     StorageFileCount = '4'; BackupSizeBytes = $null; FullFileCount = '2'; WorkloadCount = $null
 }) 'plug-in backup copy worker child'
+
+# Locked imported backups (#43): no known way to list their files yet (#22), so they add no
+# rows, and every row keeps its BackupId key.
+Assert-Equal 0 @($run.StorageFiles | Where-Object { -not $_.BackupId }).Count 'no storage file row without a BackupId'
