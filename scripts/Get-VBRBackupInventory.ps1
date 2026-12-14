@@ -318,13 +318,18 @@ $archiveExtentsBySobr  = @{}
 #   N/A, or where VBR caches -1 (an unlimited Vault, Vault Archive or ABR, 13.1.2.57 and
 #   13.2.0.193). Capacity minus free is the space used on disk, other data on a shared device
 #   included. Sizes read InBytes (verified 13.1.2.57, 13.2.0.193).
+# - UsedBytes is the console's Used Space in bytes: the size of the backups on the repository, from
+#   the static CBackupRepository.GetRepositoryBackupsSize(<repository Id>). It matched the console for
+#   a Data Domain and an HPE StoreOnce (13.2.0.193), where it is several times capacity minus free.
+#   Read for the repository's own Id (an extent's repository), even with no size limit. Empty on SOBR
+#   rows and when it can't be read.
 $repoColumns = @('Kind', 'Name', 'Id', 'Type', 'Sobr',
     'CapacityTierEnabled', 'CapacityTierCopy', 'CapacityTierMove', 'OperationalRestoreDays',
     'CapacityOverrideEnabled', 'CapacityOverrideThresholdPct', 'ArchiveTierEnabled', 'ArchiveTierCopy',
     'ArchiveTierMove', 'ArchiveOlderThanDays', 'CostOptimizedArchive', 'ArchiveFullBackupMode',
     'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled',
     'ImmutabilityEnabled', 'ImmutabilityDays', 'ImmutabilityMode', 'ExtentStatus', 'SizeLimitGB',
-    'IsVault', 'StandaloneEncryptionEnabled', 'CapacityBytes', 'FreeBytes')
+    'IsVault', 'StandaloneEncryptionEnabled', 'CapacityBytes', 'FreeBytes', 'UsedBytes')
 
 function New-RepoRow {
     param([hashtable]$Values)
@@ -412,11 +417,15 @@ function Get-SizeLimitGB {
     Get-Safe { $Repo.SizeLimit }
 }
 
-# CapacityBytes and FreeBytes (see $repoColumns). A size reads InBytes, else InGigabytes x 1 GiB.
+# CapacityBytes, FreeBytes and UsedBytes (see $repoColumns). A size reads InBytes, else InGigabytes x 1 GiB.
 function Get-RepoSpaceColumns {
     param($Repo)
-    $out = @{ CapacityBytes = $null; FreeBytes = $null }
+    $out = @{ CapacityBytes = $null; FreeBytes = $null; UsedBytes = $null }
     if ($null -eq $Repo) { return $out }
+    $out.UsedBytes = Get-Safe {
+        $used = [Veeam.Backup.Core.CBackupRepository]::GetRepositoryBackupsSize([guid][string]$Repo.Id)
+        if ($null -ne $used -and [long]$used -ge 0) { [long]$used } else { $null }
+    }
     if ((Get-SafeBool $Repo 'SizeLimitEnabled') -eq $false) { return $out }
     # Get-VBRCapacityExtent's Repository is a PowerShell info object with no GetContainer()
     # (13.1.2.57): read the core object CBackupRepository.Get returns for its Id instead.

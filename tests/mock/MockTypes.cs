@@ -33,6 +33,8 @@ namespace MockVbr
         // Lowercase repository Id -> repository, for CBackupRepository.Get(Guid): repositories no
         // cmdlet lists (a Veeam Data Cloud Vault Archive repository, 13.2.0.193).
         public static Dictionary<string, object> RepoById = new Dictionary<string, object>();
+        // Lowercase repository Id -> bytes, for CBackupRepository.GetRepositoryBackupsSize(Guid).
+        public static Dictionary<string, long> BackupsSizeById = new Dictionary<string, long>();
         // "<original storage id>|<capacity extent id>" (lowercase) -> shadow storage.
         public static Dictionary<string, object> ShadowStorages = new Dictionary<string, object>();
         // Static calls made, "Type::Method", for assertions.
@@ -72,6 +74,15 @@ namespace Veeam.Backup.Core
             MockVbr.Store.Calls.Add("CBackupRepository::Get");
             object repo;
             return MockVbr.Store.RepoById.TryGetValue(id.ToString().ToLowerInvariant(), out repo) ? repo : null;
+        }
+
+        // The console's Used Space (13.2.0.193). Throws for an Id with no entry, as an unreadable source.
+        public static long GetRepositoryBackupsSize(Guid id)
+        {
+            MockVbr.Store.Calls.Add("CBackupRepository::GetRepositoryBackupsSize");
+            long size;
+            if (MockVbr.Store.BackupsSizeById.TryGetValue(id.ToString().ToLowerInvariant(), out size)) { return size; }
+            throw new InvalidOperationException("mock: no backups size for " + id.ToString());
         }
     }
 

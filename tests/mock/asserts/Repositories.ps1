@@ -7,7 +7,7 @@ Assert-HeaderStartsWith $run.Files.Repo @('Kind', 'Name', 'Id', 'Type', 'Sobr',
     'ArchiveTierMove', 'ArchiveOlderThanDays', 'CostOptimizedArchive', 'ArchiveFullBackupMode',
     'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled',
     'ImmutabilityEnabled', 'ImmutabilityDays', 'ImmutabilityMode', 'ExtentStatus', 'SizeLimitGB',
-    'IsVault', 'StandaloneEncryptionEnabled', 'CapacityBytes', 'FreeBytes') 'Repositories'
+    'IsVault', 'StandaloneEncryptionEnabled', 'CapacityBytes', 'FreeBytes', 'UsedBytes') 'Repositories'
 # Access permission users, types and keys are never collected.
 $repoHeader = @(Get-CsvHeader $run.Files.Repo)
 foreach ($c in 'Users', 'PermissionType', 'EncryptionKey') { Assert-True (-not ($repoHeader -contains $c)) "Repositories has no $c column" }
@@ -83,3 +83,8 @@ Assert-True ($run.Probe -match "==== Space: 'Repo-Copy-01' Type LinuxHardened") 
 Assert-True ($run.Probe -match 'CachedTotalSpace') 'probe dumps the container sizes'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'unlimited Vault: -1 reads empty'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultAwsRepo) ([ordered]@{ Type = 'VeeamVaultAws'; IsVault = 'True' }) 'Vault on AWS is a Vault'
+# UsedBytes: the console's Used Space, read for the repository's own Id (an extent's repository).
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoCopy) ([ordered]@{ UsedBytes = '3298534883328' }) 'repository used space'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) ([ordered]@{ CapacityBytes = $null; UsedBytes = '22763326259' }) 'unlimited Vault extent: used space without capacity'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoLocal) ([ordered]@{ UsedBytes = $null }) 'unreadable used space: empty'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) ([ordered]@{ UsedBytes = $null }) 'SOBR row: no used space'

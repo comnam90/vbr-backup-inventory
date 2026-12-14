@@ -128,3 +128,9 @@ $vaultCapRepo = New-MockRepository $ids.VaultCapExtent 'Vault-Cap-01' 'DataCloud
 # No size limit: the console shows N/A, so the container's figures are not exported.
 Add-MockContainer $vaultCapRepo 0 0
 $global:MockVbr.CapacityExtents[$ids.SobrVault] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.VaultCapExtent; Repository = $vaultCapRepo; Status = 'Normal' }))
+
+# The console's Used Space, from CBackupRepository.GetRepositoryBackupsSize(<repository Id>).
+# Repo-Copy-01: 3 TiB of backups on 768 GiB of disk (a dedupe appliance's shape).
+# Vault-Perf-01: unlimited Vault, still has a used figure. Others have no entry and throw.
+[MockVbr.Store]::BackupsSizeById[$ids.RepoCopy] = 3298534883328
+[MockVbr.Store]::BackupsSizeById[$ids.VaultPerfRepo] = 22763326259
