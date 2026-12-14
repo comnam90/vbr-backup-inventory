@@ -20,7 +20,6 @@ $tierEmpty = [ordered]@{
     ArchiveTierMove = $null; ArchiveOlderThanDays = $null; CostOptimizedArchive = $null; ArchiveFullBackupMode = $null
     CapacityTierEncryptionEnabled = $null; ArchiveTierEncryptionEnabled = $null
 }
-function Join-Expected { param($A, $B) $o = [ordered]@{}; foreach ($k in $A.Keys) { $o[$k] = $A[$k] }; foreach ($k in $B.Keys) { $o[$k] = $B[$k] }; $o }
 
 # Immutability, status, size limit and standalone encryption by row (#35).
 # Repo-Local-01: immutability settings and access permissions both throw (unreadable: empty).
