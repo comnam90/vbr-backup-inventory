@@ -27,6 +27,7 @@ $ids = @{
     JobAgentManaged = 'c1000000-0000-0000-0000-000000000008'   # Job-Agent-Managed-01: GetAll + Get-VBRComputerBackupJob
     JobReplica      = 'c1000000-0000-0000-0000-000000000009'   # Job-Replica-01 (retention doesn't apply)
     JobNasMissing   = 'c1000000-0000-0000-0000-00000000000a'   # Job-NAS-02: GetAll only, NAS cmdlet doesn't return it
+    JobNasOnly      = 'c1000000-0000-0000-0000-00000000000b'   # Job-NAS-03: only Get-VBRUnstructuredBackupJob, long-term off
     JobDeleted      = 'c1000000-0000-0000-0000-0000000000ff'   # named by the orphaned backup; no such job
 
     # Backups

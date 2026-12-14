@@ -65,6 +65,12 @@ $null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' ([pscustomobject][ordere
     ShortTermRetentionType = 'Daily'; ShortTermRetentionPeriod = 28
     LongTermRetentionPeriodEnabled = $true; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3
 })
+# NAS job only the NAS cmdlet lists, long-term off: its type and period are filler (Yearly, 3).
+$null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' (New-MockObject ([ordered]@{
+    Id = [guid]$ids.JobNasOnly; Name = 'Job-NAS-03'
+    ShortTermRetentionType = 'Daily'; ShortTermRetentionPeriod = 60
+    LongTermRetentionPeriodEnabled = $false; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3
+}))
 # NAS job the NAS cmdlet doesn't return: its retention can't be read (the option tree is wrong).
 $null = Add-MockJob (New-MockCBackupJob $ids.JobNasMissing 'Job-NAS-02' 'NasBackup' -Options (New-MockOptionTree -Days 7 -Cycles 7))
 

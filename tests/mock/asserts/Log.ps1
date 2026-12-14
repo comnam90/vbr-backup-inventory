@@ -18,7 +18,7 @@ foreach ($p in $expectedWarnings) {
     Assert-True (@($problems | Where-Object { ($_ -replace '^\S+ \[\w+\] ', '') -match $p }).Count -eq 1) "expected warning logged once: $p"
 }
 Assert-True (@($run.Log | Where-Object { $_ -match "\[INFO\] Connected to vbr-mock-01 \(files named 'vbr-mock-01'\)\. VBR build: 13\.2\.0\.193$" }).Count -eq 1) 'log names the server and build'
-Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Found 10 jobs \(CBackupJob\.GetAll=7, Get-VBRJob=1, Get-VBRBackupCopyJob=0, Get-VBRComputerBackupJob=2, Get-VBRComputerBackupCopyJob=0, Get-VBRUnstructuredBackupJob=1, ' }).Count -eq 1) 'log counts the jobs per source'
+Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Found 11 jobs \(CBackupJob\.GetAll=7, Get-VBRJob=1, Get-VBRBackupCopyJob=0, Get-VBRComputerBackupJob=2, Get-VBRComputerBackupCopyJob=0, Get-VBRUnstructuredBackupJob=2, ' }).Count -eq 1) 'log counts the jobs per source'
 Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Exported 10 restore points to ' }).Count -eq 1) 'log counts the restore points'
 Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Done\.' }).Count -eq 1) 'log ends with Done'
 
