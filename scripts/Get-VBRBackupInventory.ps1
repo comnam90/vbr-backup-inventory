@@ -304,7 +304,8 @@ $archiveExtentsBySobr  = @{}
 #   SizeLimitEnabled sit on the capacity extent's Repository (12.3.2.3617, 13.1.2.57, 13.2.0.193).
 # - IsVault is on every row: True when Type is VeeamVault (a Vault as a repository or
 #   performance extent), DataCloudVault (the same Vault as a capacity extent) or
-#   VeeamVaultAzureArchive (a Vault Archive repository, 13.2.0.193). Same notes.
+#   VeeamVaultAzureArchive (a Vault Archive repository, 13.2.0.193) or VeeamVaultAws (a Vault on
+#   AWS, 13.1.2.57). Same notes.
 # - StandaloneEncryptionEnabled is on Repository and SOBR rows: "Encrypt standalone application
 #   backups stored in this repository" from Get-VBREPPermission's IsEncryptionEnabled. On a SOBR
 #   the cmdlet returns it without error (False, 13.1.2.57 and 13.2.0.193); a True value is not yet
@@ -314,7 +315,9 @@ $archiveExtentsBySobr  = @{}
 #   GetContainer().CachedTotalSpace and CachedFreeSpace (the figures VBR last cached; vHC reads the
 #   same). On Repository, ArchiveRepository and extent rows; empty on SOBR rows, when the container
 #   can't be read, and on an object repository with SizeLimitEnabled False, where the console shows
-#   N/A. Capacity minus free is the space used on disk, other data on a shared device included.
+#   N/A, or where VBR caches -1 (an unlimited Vault, Vault Archive or ABR, 13.1.2.57 and
+#   13.2.0.193). Capacity minus free is the space used on disk, other data on a shared device
+#   included. Sizes read InBytes (verified 13.1.2.57, 13.2.0.193).
 $repoColumns = @('Kind', 'Name', 'Id', 'Type', 'Sobr',
     'CapacityTierEnabled', 'CapacityTierCopy', 'CapacityTierMove', 'OperationalRestoreDays',
     'CapacityOverrideEnabled', 'CapacityOverrideThresholdPct', 'ArchiveTierEnabled', 'ArchiveTierCopy',
@@ -328,7 +331,7 @@ function New-RepoRow {
     $row = [ordered]@{}
     foreach ($c in $repoColumns) { $row[$c] = $Values[$c] }
     # Empty when the type couldn't be read.
-    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'DataCloudVault', 'VeeamVaultAzureArchive') -contains [string]$row.Type } else { $null }
+    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'VeeamVaultAws', 'DataCloudVault', 'VeeamVaultAzureArchive') -contains [string]$row.Type } else { $null }
     [pscustomobject]$row
 }
 
@@ -415,7 +418,13 @@ function Get-RepoSpaceColumns {
     $out = @{ CapacityBytes = $null; FreeBytes = $null }
     if ($null -eq $Repo) { return $out }
     if ((Get-SafeBool $Repo 'SizeLimitEnabled') -eq $false) { return $out }
-    $container = Get-Safe { $Repo.GetContainer() }
+    # Get-VBRCapacityExtent's Repository is a PowerShell info object with no GetContainer()
+    # (13.1.2.57): read the core object CBackupRepository.Get returns for its Id instead.
+    $source = $Repo
+    if (-not (Get-Safe { [bool]$Repo.PSObject.Methods['GetContainer'] })) {
+        $source = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$Repo.Id) }
+    }
+    $container = Get-Safe { $source.GetContainer() }
     if ($null -eq $container) { return $out }
     foreach ($pair in @(@('CapacityBytes', 'CachedTotalSpace'), @('FreeBytes', 'CachedFreeSpace'))) {
         $size = Get-Safe { $container.($pair[1]) }
@@ -425,6 +434,8 @@ function Get-RepoSpaceColumns {
             elseif ($null -ne $size.InGigabytes) { [long]([double]$size.InGigabytes * 1GB) }
             else { $null }
         }
+        # VBR caches -1 when there is no limit to measure against (13.1.2.57, 13.2.0.193).
+        if ($null -ne $out[$pair[0]] -and $out[$pair[0]] -lt 0) { $out[$pair[0]] = $null }
     }
     $out
 }
@@ -2933,7 +2944,8 @@ Invoke-ProbeSection 'Repository space and used space' {
             foreach ($p in @(Get-Safe { $src[1].PSObject.Properties } | Where-Object { $_.Name -match $pattern })) {
                 [void]$probe.AppendLine(("  {0}.{1} = {2}" -f $src[0], $p.Name, (Get-Safe { [string]$p.Value })))
             }
-            $methods = @(Get-Safe { $src[1].GetType().GetMethods() } | Where-Object { $_.Name -match $pattern } | ForEach-Object { $_.Name } | Sort-Object -Unique)
+            # Signatures, not calls: UpdateUsedSpace and UpdateSpaceInfo change state.
+            $methods = @(Get-Safe { $src[1].GetType().GetMethods() } | Where-Object { $_.Name -match $pattern -and $_.Name -notlike 'get_*' } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
             if ($methods.Count) { [void]$probe.AppendLine("  $($src[0]) methods: $($methods -join ', ')") }
         }
         $container = Get-Safe { $sr.GetContainer() }
@@ -2944,6 +2956,8 @@ Invoke-ProbeSection 'Repository space and used space' {
                 [void]$probe.AppendLine("-- $sz")
                 [void]$probe.AppendLine((Get-Safe { $container.$sz | Format-ProbeDump }))
             }
+            [void]$probe.AppendLine("-- container Info ($(Get-Safe { $container.Info.GetType().FullName }))")
+            [void]$probe.AppendLine((Get-Safe { $container.Info | Format-ProbeDump }))
             $cMethods = @(Get-Safe { $container.GetType().GetMethods() } | Where-Object { $_.Name -match $pattern } | ForEach-Object { $_.Name } | Sort-Object -Unique)
             if ($cMethods.Count) { [void]$probe.AppendLine("  container methods: $($cMethods -join ', ')") }
         }

@@ -32,6 +32,9 @@ function Add-MockContainer {
     Add-MockMethod $Repo 'GetContainer' { $this.MockContainer }
 }
 
+# Vault-Aws-01: a Veeam Data Cloud Vault on AWS (Type VeeamVaultAws, 13.1.2.57).
+$global:MockVbr.Repositories.Add((New-MockRepository $ids.VaultAwsRepo 'Vault-Aws-01' 'VeeamVaultAws'))
+
 # Repo-Local-01: immutability settings and access permissions can't be read (both throw).
 $repoLocal = New-MockRepository $ids.RepoLocal 'Repo-Local-01' 'WinLocal'
 Add-MockMethod $repoLocal 'GetImmutabilitySettings' { throw 'mock: immutability settings unreadable' }
@@ -79,8 +82,12 @@ $global:MockVbr.ScaleOut.Add($sobr)
 # Object repositories with an explicit immutability flag. Archive: flag False with a period set.
 $capRepo = New-MockRepository $ids.CapExtent 'Cap-Object-01' 'AmazonS3' -NoImmutabilitySettings -Extra @{
     BackupImmutabilityEnabled = $true; ImmutabilityPeriod = 30; ImmutabilityMode = 'RepositoryRetention'; SizeLimitEnabled = $true; SizeLimit = 2048 }
+# Get-VBRCapacityExtent's Repository is a PowerShell info object with no GetContainer() (13.1.2.57);
+# the collector reads the space from the core object CBackupRepository.Get returns for its Id.
 # Size limit set: capacity and free read (2048 GiB, 1536 GiB free).
-Add-MockContainer $capRepo 2199023255552 1649267441664
+$capCore = New-MockObject ([ordered]@{ Id = [guid]$ids.CapExtent; Name = 'Cap-Object-01'; Type = 'AmazonS3' })
+Add-MockContainer $capCore 2199023255552 1649267441664
+[MockVbr.Store]::RepoById[$ids.CapExtent] = $capCore
 $global:MockVbr.CapacityExtents[$ids.Sobr] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.CapExtent; Repository = $capRepo; Status = 'Normal' }))
 
 $archRepo = New-MockRepository $ids.ArchExtent 'Arch-Glacier-01' 'AmazonS3Glacier' -NoImmutabilitySettings -Extra @{
@@ -91,6 +98,8 @@ $global:MockVbr.ArchiveExtents[$ids.Sobr] = @(New-MockObject ([ordered]@{ Id = [
 # extent (Type DataCloudVault). Both tiers are off but VBR leaves every copy/move flag True and
 # ArchivePeriod at 90. OverrideSpaceThreshold throws when read (an unreadable source).
 $vaultPerfRepo = New-MockRepository $ids.VaultPerfRepo 'Vault-Perf-01' 'VeeamVault' -Immutability ([ordered]@{ IsEnabled = $true; IntervalDays = 7; ImmutabilityMode = 'ByRepositorySettings' })
+# No size limit: VBR caches -1 for capacity and free (13.1.2.57, 13.2.0.193).
+Add-MockContainer $vaultPerfRepo -1 -1
 $vaultPerfExtent = New-MockObject ([ordered]@{ Id = [guid]$ids.VaultPerfExtent; Name = 'Vault-Perf-01'; Repository = $vaultPerfRepo; Status = 'Normal' })
 $sobrVault = [pscustomobject][ordered]@{
     Id                            = [guid]$ids.SobrVault

@@ -11,7 +11,7 @@ Assert-HeaderStartsWith $run.Files.Repo @('Kind', 'Name', 'Id', 'Type', 'Sobr',
 # Access permission users, types and keys are never collected.
 $repoHeader = @(Get-CsvHeader $run.Files.Repo)
 foreach ($c in 'Users', 'PermissionType', 'EncryptionKey') { Assert-True (-not ($repoHeader -contains $c)) "Repositories has no $c column" }
-Assert-Equal 9 $run.Repo.Count 'Repositories row count'
+Assert-Equal 10 $run.Repo.Count 'Repositories row count'
 
 # SOBR tier columns, empty on every row that isn't a SOBR.
 $tierEmpty = [ordered]@{
@@ -81,3 +81,5 @@ Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) ([ordered]@{ CapacityBytes = $nul
 # The probe dumps one repository of each Type for the console's Used Space source.
 Assert-True ($run.Probe -match "==== Space: 'Repo-Copy-01' Type LinuxHardened") 'probe dumps repository space'
 Assert-True ($run.Probe -match 'CachedTotalSpace') 'probe dumps the container sizes'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'unlimited Vault: -1 reads empty'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultAwsRepo) ([ordered]@{ Type = 'VeeamVaultAws'; IsVault = 'True' }) 'Vault on AWS is a Vault'

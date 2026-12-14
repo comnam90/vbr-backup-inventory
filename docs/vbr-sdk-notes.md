@@ -145,9 +145,11 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 
 ## Repository Space
 
-- **Capacity and free space come from `GetContainer()`** on the repository object (`Get-VBRBackupRepository`, an extent's `.Repository`, or `CBackupRepository.Get`): `CachedTotalSpace` and `CachedFreeSpace`, each a size with `InGigabytes`. This is what vHC reads. `InBytes` is expected but not yet seen in a lab; the collector falls back to `InGigabytes`. Not yet verified on a lab run.
-- **An object repository with no size limit shows N/A capacity and free space in the console**, but still shows used space (user-confirmed in the console). The collector leaves capacity and free empty when `SizeLimitEnabled` is False.
-- **The console's Used Space is not capacity minus free.** A Data Domain and an HPE StoreOnce show used space several times larger than the space taken on disk, and unlimited object repositories show used space with no capacity. Its SDK source is not yet known: the probe section "Repository space and used space" dumps the candidates.
+- **Capacity and free space come from `GetContainer()`** (13.1.2.57, 13.2.0.193): `CachedTotalSpace` and `CachedFreeSpace`, each a size with `InBytes` (also `InGigabytes` and others). This is what vHC reads. They match the console's Capacity and Free columns for Data Domain, HPE StoreOnce, Linux, Windows, hardened, S3 and Vault repositories with a size limit.
+- **`GetContainer()` is on the core repository object**: `Get-VBRBackupRepository` returns one (`CBackupRepository`, or an adapter such as `CAzureRepositoryAdapter` for object storage), and so does a performance extent's `.Repository`. `Get-VBRCapacityExtent` and `Get-VBRArchiveExtent` return PowerShell info objects (`VBRDataCloudVaultRepository`, `VBRAzureArchiveRepository`) with no `GetContainer()`; the collector reads `CBackupRepository.Get(<Id>)` for those (not yet verified).
+- **No size limit reads -1**: an unlimited Vault, a Vault Archive repository and an ABR's `AbrVirtual` repository cache -1 for both. The console shows N/A there; the collector leaves both empty.
+- **A Vault on AWS reads Type `VeeamVaultAws`** (13.1.2.57).
+- **The console's Used Space is not capacity minus free, and has no source yet.** A Data Domain shows about 7 times more used than it holds on disk, and unlimited object repositories show used space with no capacity. Neither the repository, its `Info` nor its container has a used-space property. Candidates: `GetRepositoryBackupsSize` on block repositories (`CBackupRepository`; not on object storage adapters) and `GetAllocatedSpace` on a Cloud Connect repository (`CCloudRepository`). The probe lists their signatures but doesn't call them. `UpdateUsedSpace` and `UpdateSpaceInfo` change state: never call them.
 
 ## Scale-Out Tiers
 
