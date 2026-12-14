@@ -1,10 +1,10 @@
 # Coding Standards
 
-Rules for reviewing a diff to `scripts/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, Get-only VBR cmdlets, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
+Rules for reviewing a diff to `scripts/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, Get-only VBR cmdlets, no write-named methods, probe dumps only through `Format-ProbeDump`, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
 
 ## Collector (`Get-VBRBackupInventory.ps1`)
 
-- **Read-only goes beyond cmdlets.** The check only sees `*-VBR*` cmdlets. Flag any method call that could change VBR state (`.Delete()`, `.Start()`, `.Update()`, `.Save()`, setting a property on an SDK object), and any non-VBR cmdlet that writes anywhere other than the output folder.
+- **Read-only goes beyond what the check sees.** The check catches write-named methods (`Set...`, `Update...`, `Delete...`) but not a write hidden behind a read-sounding name, a bare `.Add()`, `.Clear()` or `.Remove()` on an SDK object, or setting a property on an SDK object. Flag those, and any non-VBR cmdlet that writes anywhere other than the output folder.
 - **One bad object mustn't stop the collection.** Every SDK property read goes through `Get-Safe { }`, and each skipped backup or point logs a warning. A customer run that throws halfway through means another round trip.
 - **Describe the VBR server from the session, not the local machine.** No local registry or file system reads, and no `$env:COMPUTERNAME`, except as a last resort for output file names. `Get-VBRServerSession` is reused before `Connect-VBRServer`.
 
