@@ -159,6 +159,11 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **Extent `Status` `Maintenance` was seen** on a performance extent (12.3.2.3617).
 - **The same Vault reports two types:** `Type` VeeamVault as a performance extent or repository, and DataCloudVault as a capacity extent. (13.1.2.57, 13.2.0.193)
 - **A capacity or archive extent's `Id` equals its repository's `Id`.** (13.1.2.57, 13.2.0.193)
+- **An Application Backup Repository (ABR) shows as a backup and a virtual repository.** (13.2.0.193)
+  - `Get-VBRBackup` doesn't list its backup; the unscoped `Get-VBRRestorePoint` reaches it. The backup is named after the ABR, with JobType `ABRRescan` and no job (`Get-VBRApplicationBackupJob` returned nothing).
+  - Its restore points are the ABR's ZFS snapshots, one per `Get-VBRApplicationBackupSnapshot` entry, and read `BackupSize` and `DataSize` 0.
+  - The backup's repository has `Type` AbrVirtual. No cmdlet lists it; `CBackupRepository.Get(<Id>)` returns it.
+  - `Get-VBRApplicationBackupRepository` returns the ABR itself (server, ZFS pool, mount path, `RetentionDays`) with a different `Id`, which the snapshots' `RepositoryId` matches. The probe file dumps both cmdlets and the ABR backup to work out how to link them.
 - **No cmdlet lists a Veeam Data Cloud Vault Archive repository that a NAS job backs up to directly.** `Get-VBRBackupRepository`, `Get-VBRObjectStorageRepository` and `Get-VBRArchiveObjectStorageRepository` all leave it out. `[Veeam.Backup.Core.CBackupRepository]::Get(<Id>)` returns it, as does the NAS job's `ShortTermBackupRepository`: `Type` VeeamVaultAzureArchive, `Group` ArchiveRepository, `ObjectLockEnabled` True, `IsObjectStorageRepository` False. The job's `Info.TargetRepositoryId` is that repository's `Id`. (13.2.0.193)
 - **On VBR 12.3:**
   - These are absent: `ArchiveTierCopyPolicyEnabled` and `ArchiveTierMovePolicyEnabled` on the SOBR, and `ImmutabilityMode` on capacity and archive repositories.

@@ -136,6 +136,18 @@ function Get-VBRRestorePoint {
     if ($global:MockVbr.ForeignPoints.ContainsKey($bid)) { foreach ($p in $global:MockVbr.ForeignPoints[$bid]) { $p } }
 }
 
+# Application Backup Repository (ABR): none in the default world.
+function Get-VBRApplicationBackupRepository {
+    [CmdletBinding()] param()
+    Add-MockCall 'Get-VBRApplicationBackupRepository'
+    Get-MockList 'AbrRepositories'
+}
+function Get-VBRApplicationBackupSnapshot {
+    [CmdletBinding()] param()
+    Add-MockCall 'Get-VBRApplicationBackupSnapshot'
+    Get-MockList 'AbrSnapshots'
+}
+
 # Tape-held parent backups (obsolete on 13.1: it may disappear, so a scenario makes it throw).
 function Get-VBRTapeBackup {
     [CmdletBinding()] param()

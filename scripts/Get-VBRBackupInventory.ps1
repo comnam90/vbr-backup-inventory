@@ -2842,6 +2842,29 @@ Invoke-ProbeSection 'Child backup parent links (#22)' {
     }
 }
 
+Invoke-ProbeSection 'Application Backup Repository (ABR)' {
+    # An ABR (a ZFS store VBR snapshots) shows as a backup with JobType ABRRescan and no job, on a
+    # repository of Type AbrVirtual that only CBackupRepository.Get finds; its restore points are
+    # the snapshots and read size 0 (13.2.0.193). Its own repository Id, from
+    # Get-VBRApplicationBackupRepository, differs from the AbrVirtual one: the snapshots' RepositoryId
+    # is the ABR's. Dumped here to see whether ABR data needs sizing and how to link the two.
+    $abrRepos = @(Get-Safe { Get-VBRApplicationBackupRepository -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+    [void]$probe.AppendLine("==== ABR: Get-VBRApplicationBackupRepository returned $($abrRepos.Count)")
+    foreach ($ar in ($abrRepos | Select-Object -First 3)) { [void]$probe.AppendLine((Get-Safe { $ar | Format-ProbeDump })) }
+    $abrSnaps = @(Get-Safe { Get-VBRApplicationBackupSnapshot -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+    [void]$probe.AppendLine("==== ABR: Get-VBRApplicationBackupSnapshot returned $($abrSnaps.Count)")
+    foreach ($sn in ($abrSnaps | Select-Object -First 3)) { [void]$probe.AppendLine((Get-Safe { $sn | Format-ProbeDump })) }
+    $abrBackups = @($allBackups | Where-Object { (Get-Safe { [string]$_.JobType }) -eq 'ABRRescan' } | Select-Object -First 2)
+    $abrBackups += @($pointBackupsById.Values | Where-Object { (Get-Safe { [string]$_.JobType }) -eq 'ABRRescan' } | Select-Object -First 2)
+    [void]$probe.AppendLine("==== ABR: backups with JobType ABRRescan: $($abrBackups.Count)")
+    foreach ($ab in ($abrBackups | Select-Object -First 2)) {
+        [void]$probe.AppendLine((Get-Safe { $ab | Format-ProbeDump }))
+        $abRepo = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$ab.RepositoryId) }
+        [void]$probe.AppendLine("-- its repository ($(Get-Safe { $abRepo.GetType().FullName }))")
+        if ($null -ne $abRepo) { [void]$probe.AppendLine((Get-Safe { $abRepo | Format-ProbeDump })) }
+    }
+}
+
 Invoke-ProbeSection 'Backup server OS (#24)' {
     # Find the backup server's own host record and read its OS through GetPhysicalHost().
     # Its Type is Local on Windows but Linux on the appliance, so try every lookup and compare.
