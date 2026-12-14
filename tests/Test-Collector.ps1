@@ -155,6 +155,13 @@ foreach ($f in $fixtureCsvs) {
 #endregion
 
 $failed = Complete-Asserts
+if ($failed) {
+    # Caught errors are the usual cause of an unexpected empty cell; show them.
+    foreach ($errFile in @(Get-ChildItem -Path $work -Filter '*.errors.txt' -ErrorAction SilentlyContinue)) {
+        Write-Host "---- errors the collector caught ($($errFile.Name))"
+        Get-Content $errFile.FullName | Select-Object -Unique | Write-Host
+    }
+}
 if ($KeepOutput) { Write-Host "Output kept in $work" } else { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
 if ($failed) { exit 1 }
 exit 0

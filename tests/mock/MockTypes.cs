@@ -10,6 +10,13 @@ using System.Collections.Generic;
 
 namespace MockVbr
 {
+    // Base for mock objects the collector may count on its own: on Windows PowerShell 5.1 a
+    // lone [pscustomobject] has no .Count (it reads $null), but a real VBR object, like any
+    // other .NET object, reads 1. New-MockObject adds note properties onto one of these.
+    public class MockObject
+    {
+    }
+
     public static class Store
     {
         // Returned by CBackupJob.GetAll(), in this order.

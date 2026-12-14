@@ -25,7 +25,7 @@ $sobr = [pscustomobject][ordered]@{
 $global:MockVbr.ScaleOut.Add($sobr)
 
 $capRepo = New-MockRepository $ids.CapExtent 'Cap-Object-01' 'AmazonS3'
-$global:MockVbr.CapacityExtents[$ids.Sobr] = @([pscustomobject][ordered]@{ Id = [guid]$ids.CapExtent; Repository = $capRepo; Status = 'Normal' })
+$global:MockVbr.CapacityExtents[$ids.Sobr] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.CapExtent; Repository = $capRepo; Status = 'Normal' }))
 
 $archRepo = New-MockRepository $ids.ArchExtent 'Arch-Glacier-01' 'AmazonS3Glacier' @{ ArchiveType = 'AmazonS3Glacier' }
-$global:MockVbr.ArchiveExtents[$ids.Sobr] = @([pscustomobject][ordered]@{ Id = [guid]$ids.ArchExtent; Repository = $archRepo; Status = 'Normal' })
+$global:MockVbr.ArchiveExtents[$ids.Sobr] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.ArchExtent; Repository = $archRepo; Status = 'Normal' }))
