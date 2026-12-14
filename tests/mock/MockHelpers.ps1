@@ -170,7 +170,11 @@ function New-MockStorage {
         # CStorage.IsFull: True on .vbk files, False on .vib and plug-in .vab files (lab probes).
         $IsFull = $null,
         [string]$ShadowOn,
-        [string]$ShadowId
+        [string]$ShadowId,
+        # CStorage.ImmutableTillUtc (the file's lock date) and CStorage.ObjectId, all zeros on
+        # plug-in .vab files (13.2.0.193 lab probe).
+        [string]$ImmutableTillUtc,
+        [string]$ObjectId = [string][guid]::Empty
     )
     $s = [pscustomobject][ordered]@{
         Id                = [guid]$Id
@@ -186,6 +190,8 @@ function New-MockStorage {
         IsFull            = if ($null -ne $IsFull) { [bool]$IsFull } else { [bool]($FilePath -like '*.vbk') }
         IsEncrypted       = $IsEncrypted
         IsImmutable       = $false
+        ImmutableTillUtc  = ConvertTo-MockUtc $ImmutableTillUtc
+        ObjectId          = [guid]$ObjectId
         Stats             = [pscustomobject]@{ BackupSize = $BackupSize; DataSize = $DataSize; DedupRatio = $DedupRatio; CompressRatio = $CompressRatio }
     }
     Add-MockMethod $s 'FindStorageGfsDates' { [pscustomobject]@{ IsEmpty = $true } }

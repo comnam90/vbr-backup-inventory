@@ -18,6 +18,9 @@
       <OutputFolder>\BackupServer_<server>_<timestamp>.csv    build and platform of the server
       <OutputFolder>\Backups_<server>_<timestamp>.csv         one row per backup object,
                                                               parents and children
+      <OutputFolder>\StorageFiles_<server>_<timestamp>.csv    one row per storage file of
+                                                              backups whose restore points
+                                                              weren't read (plug-in backups)
       <OutputFolder>\ObjectStorageRestorePoints_<server>_<timestamp>.csv
                                                               capacity/archive tier points
       <OutputFolder>\Probe_<server>_<timestamp>.txt           raw object dumps of a few
@@ -30,7 +33,8 @@
     Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME), which VBR refuses to list
     points for directly, are read through their per-VM child backups: BackupId names the
     parent, PointBackupId the child. Application plug-in backups (SQL, SAP HANA, Oracle RMAN)
-    have no readable points; they are logged and skipped.
+    and plug-in backup copies have no readable points: they are logged, read PointsRead =
+    RefusedPlugin in Backups, and their files are listed in StorageFiles.
 
     Tier columns are not exclusive: with capacity-tier copy mode a point is on both
     the performance and the capacity tier, so each tier has its own True/False column.
@@ -88,6 +92,7 @@ function Set-OutputNames {
     $outFiles.Rp    = Join-Path $OutputFolder "RestorePoints_${safe}_$stamp.csv"
     $outFiles.Repo  = Join-Path $OutputFolder "Repositories_${safe}_$stamp.csv"
     $outFiles.Backups = Join-Path $OutputFolder "Backups_${safe}_$stamp.csv"
+    $outFiles.StorageFiles = Join-Path $OutputFolder "StorageFiles_${safe}_$stamp.csv"
     $outFiles.BackupServer = Join-Path $OutputFolder "BackupServer_${safe}_$stamp.csv"
     $outFiles.Probe = Join-Path $OutputFolder "Probe_${safe}_$stamp.txt"
     $outFiles.Log   = Join-Path $OutputFolder "Log_${safe}_$stamp.txt"
@@ -791,8 +796,9 @@ function Resolve-BackupContext {
 }
 $contextByBackupId = @{}
 # Backup Id -> PointsRead for each backup enumerated below, for Backups_*.csv: Yes (read, possibly
-# zero points) or Error (the read threw); hypervisor plug-in children read one by one get their
-# own value. An application plug-in refusal gets no entry yet (#41: RefusedPlugin).
+# zero points), RefusedPlugin (refused as an application plug-in backup or plug-in backup copy)
+# or Error (the read threw for another reason); hypervisor plug-in children read one by one get
+# their own value.
 $pointsReadById = @{}
 $backupSamples = @{}   # JobType|JobLinkState -> backup object, dumped to the probe file
 # Collection-gap probes (wayfinder map, issue #3). Probe file only, no CSV columns yet.
@@ -826,7 +832,10 @@ foreach ($backup in $backups) {
         # these, so it isn't used.
         if ((Get-Safe { [string]$backup.JobType }) -ne 'VmbApiPolicyTempJob') {
             Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read: $refusedMessage" 'WARNING'
-            if ($refusedMessage -notmatch 'enterprise application plug-in') { $pointsReadById[[string]$backup.Id] = 'Error' }
+            # RefusedPlugin: application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) and
+            # plug-in backup copies, whose points VBR won't list; their files go to StorageFiles.
+            # Decided on the refusal message (13.2.0.193 lab: every refused backup of these types).
+            $pointsReadById[[string]$backup.Id] = if ($refusedMessage -match 'enterprise application plug-in') { 'RefusedPlugin' } else { 'Error' }
             continue
         }
         # Children from both SDK calls, minus the backup itself, de-duplicated by Id. IsChildBackup
@@ -1231,7 +1240,9 @@ $backupHeader = @(
     # #38 encryption rollup
     'EncryptionRollup', 'EncryptedFileCount',
     # #39 chain format
-    'ChainFormat', 'PerVmStateRaw'
+    'ChainFormat', 'PerVmStateRaw',
+    # #41 workload count (last block)
+    'WorkloadCount'
 )
 foreach ($bkId in @($bkById.Keys)) {
     $bk = $bkById[$bkId]
@@ -1290,7 +1301,9 @@ foreach ($bkId in @($bkById.Keys)) {
         $bkSize = [int64]0; $bkFull = 0
         foreach ($st in $bkFiles) {
             # Stats.BackupSize is the size of the file (docs/vbr-sdk-notes.md, Sizes).
-            $sz = Get-Safe { [int64]$st.Stats.BackupSize }
+            # A getter that fails can read $null rather than throw: cast only a value, so an
+            # unreadable size empties the total instead of adding 0.
+            $sz = Get-Safe { $v = $st.Stats.BackupSize; if ($null -ne $v) { [int64]$v } }
             if ($null -eq $sz -or $null -eq $bkSize) { $bkSize = $null } else { $bkSize += $sz }
             # CStorage.IsFull: True on .vbk, False on .vib (13.1.2.57) and on plug-in .vab files
             # (13.2.0.193), so plug-in backups can read 0 here.
@@ -1342,10 +1355,98 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.ChainFormat      = $bkChain.ChainFormat
     $bkRow.PerVmStateRaw    = $bkChain.PerVmStateRaw
 
+    # ---- #41 workload count: how many workloads the backup holds. Empty on a backup whose
+    # restore points couldn't be read (spec #27). Its source on readable backups isn't decided
+    # yet (CBackup.VmCount, or distinct ObjectIds of its points), so it is empty on every row for
+    # now. Mock-tested only (no lab run yet).
+    $bkRow.WorkloadCount    = $null
+
     $backupRows.Add([pscustomobject]$bkRow)
 }
 Export-InventoryCsv $backupRows $outFiles.Backups $backupHeader
 Write-Log "Exported $($backupRows.Count) backups to $($outFiles.Backups)"
+#endregion
+
+#region StorageFiles CSV
+# One row per storage file of each backup whose PointsRead isn't Yes (spec #27, ticket #41): the
+# restore point level for backups whose points VBR won't list (application plug-in backups and
+# plug-in backup copies), or couldn't be read. Keyed on BackupId + StorageId. Each file appears
+# once, under the backup that holds it (CStorage.BackupId), even when its parent's
+# GetAllStorages() lists it too. Columns reuse the RestorePoints names and derivations.
+# Mock-tested only (no lab run yet).
+$sfHeader = @('VbrServer', 'BackupId', 'StorageId', 'StorageCreationUtc', 'IsFull', 'GfsPeriod',
+    'OnPerformanceTier', 'OnCapacityTier', 'OnArchiveTier', 'IsEncrypted', 'IsImmutable', 'ImmutableTillUtc',
+    'BackupSizeBytes', 'DataSizeBytes', 'ObjectId')
+$sfPointsRead = @{}
+foreach ($r in $backupRows) { $sfPointsRead[[string]$r.BackupId] = $r.PointsRead }
+$sfRows = [System.Collections.Generic.List[object]]::new()
+$sfSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($bkId in @($bkById.Keys)) {
+    if ($sfPointsRead[$bkId] -eq 'Yes') { continue }
+    $own = $bkOwnFiles[$bkId]
+    if ($null -eq $own) { continue }   # files couldn't be listed (logged above)
+    foreach ($st in $own) {
+        $sid = Get-Safe { [string]$st.Id }
+        if ($sid -and -not $sfSeen.Add($sid)) { continue }
+        # The backup holding the file: its own BackupId when that is one of the backups, else
+        # the backup that listed it. A file held by a backup whose points were read is skipped.
+        $owner = Get-Safe { [string]$st.BackupId }
+        if (-not $owner -or -not $bkById.Contains($owner)) { $owner = $bkId }
+        if ($sfPointsRead[$owner] -eq 'Yes') { continue }
+        $ownerCtx = $contextByBackupId[$owner]
+        $capExtents = if ($ownerCtx) { @($ownerCtx.CapExtents) } else { @() }
+
+        # Tier placement as in RestorePoints: IsContentInternal = performance tier,
+        # IsContentFrozen = archive tier; capacity tier when a shadow copy is on a capacity extent
+        # (copy mode) or the content is held externally.
+        $onPerf     = Get-SafeBool $st 'IsContentInternal'
+        $isExternal = Get-SafeBool $st 'IsContentExternal'
+        $onArchive  = Get-SafeBool $st 'IsContentFrozen'
+        $onCapacity = $false
+        foreach ($ct in $capExtents) {
+            $sh = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($st.Id, $ct.Id) }
+            if ($sh -and (Get-Safe { $sh.IsContentExternal })) { $onCapacity = $true; break }
+        }
+        if (-not $onCapacity -and $isExternal -and -not $onArchive) { $onCapacity = $true }
+
+        # The file's own lock date, CStorage.ImmutableTillUtc. Set on a locked plug-in file
+        # (13.2.0.193) but empty on files whose restore points had a future lock date (13.1.2.57
+        # and 13.2.0.193, VM, agent and Vault files), so no date doesn't mean no lock.
+        # IsImmutable: True for a future date, False for a passed one, empty with no date (can't
+        # tell). Never from CStorage.IsImmutable, which is unreliable.
+        $lockTill = Get-Safe { $st.ImmutableTillUtc }
+        $isImmutable = if ($null -ne $lockTill) { Get-Safe { ([datetime]$lockTill).ToUniversalTime() -gt [datetime]::UtcNow } } else { $null }
+
+        # CStorage.ObjectId often reads all zeros (application plug-in, agent, MongoDB and backup
+        # copy files, 13.2.0.193), which names no workload: empty then.
+        $objectId = Get-Safe { [string]$st.ObjectId }
+        if ($objectId -eq [string][guid]::Empty) { $objectId = $null }
+
+        $sfRows.Add([pscustomobject][ordered]@{
+            VbrServer          = $serverName
+            BackupId           = $owner
+            StorageId          = $sid
+            # When this file was written (as RestorePoints.StorageCreationUtc).
+            StorageCreationUtc = ConvertTo-UtcString (Get-Safe { $st.CreationTime })
+            # CStorage.IsFull: plug-in .vab files read False (13.2.0.193).
+            IsFull             = Get-SafeBool $st 'IsFull'
+            GfsPeriod          = Get-Safe { [string]$st.GfsPeriod }
+            OnPerformanceTier  = $onPerf
+            OnCapacityTier     = $onCapacity
+            OnArchiveTier      = $onArchive
+            # CStorage.IsEncrypted: the per-file flag (docs/vbr-sdk-notes.md, Encryption).
+            IsEncrypted        = Get-SafeBool $st 'IsEncrypted'
+            IsImmutable        = $isImmutable
+            ImmutableTillUtc   = ConvertTo-UtcString $lockTill
+            # Stats.BackupSize is the size of the file; empty, not 0, when it can't be read.
+            BackupSizeBytes    = Get-Safe { $v = $st.Stats.BackupSize; if ($null -ne $v) { [int64]$v } }
+            DataSizeBytes      = Get-Safe { $v = $st.Stats.DataSize; if ($null -ne $v) { [int64]$v } }
+            ObjectId           = $objectId
+        })
+    }
+}
+Export-InventoryCsv $sfRows $outFiles.StorageFiles $sfHeader
+Write-Log "Exported $($sfRows.Count) storage files to $($outFiles.StorageFiles)"
 #endregion
 
 #region Capacity/archive tier points (documented cmdlet, independent of the storage flags above)

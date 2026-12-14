@@ -34,6 +34,8 @@ Several of these contradict the obvious reading, or go beyond what the documenta
 - The capacity-tier shadow copy is found with `[Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId(storageId, capacityExtentId)`.
 - **`Get-VBRSOBRObjectStorageRestorePoint`** exposes more than the documentation lists: `Id`, `CreationTime`, `Type` and `Name`. But its `BackupId` doesn't resolve through `Get-VBRSOBRObjectStorageBackup`, whose `JobId` is all zeros. Match those points back on `ObjectId` + `CreationTimeUtc`.
 - **`storage.IsImmutable` is unreliable.** It read False on a point that had a future lock date, so derive immutability from `$rp.ImmutableTillUtc`.
+- **`CStorage.ImmutableTillUtc` is unreliable too.** It was set on a locked application plug-in file (with `IsImmutable` True, 13.2.0.193) but empty on agent, VM and Vault files whose restore points had a future lock date (13.1.2.57, 13.2.0.193). So an empty file lock date doesn't mean the file isn't locked; `StorageFiles` leaves `IsImmutable` empty then.
+- **`CStorage.ObjectId` often reads all zeros:** on application plug-in (`.vab`), agent, MongoDB and backup copy files; a per-VM Hyper-V file had its workload's `ObjectId` (13.2.0.193). `StorageFiles` leaves an all-zero value empty.
 
 ## Sizes
 

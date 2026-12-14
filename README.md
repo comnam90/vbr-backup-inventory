@@ -68,10 +68,11 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 
 | File | Contents |
 |---|---|
-| `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, encryption, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). `BackupId` is the top-level backup and `PointBackupId` the backup holding the point (a per-VM child for per-machine chains). AHV, Proxmox and HPE Morpheus VME backups are read through their per-VM child backups, so they have rows like VMware and Hyper-V backups. Application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) have no rows. |
+| `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, encryption, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). `BackupId` is the top-level backup and `PointBackupId` the backup holding the point (a per-VM child for per-machine chains). AHV, Proxmox and HPE Morpheus VME backups are read through their per-VM child backups, so they have rows like VMware and Hyper-V backups. Application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) and plug-in backup copies have no rows; their files are in `StorageFiles_*.csv`. |
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
 | `Jobs_*.csv` | Every job, whether it's enabled, its retention settings, and the settings that block a Move to object storage (encryption, backup method, synthetic and compact full). |
 | `Backups_*.csv` | One row per backup object, parents and children: job link, parent, whether its restore points could be read, and a summary of its storage files, including how many are encrypted. Columns below. |
+| `StorageFiles_*.csv` | One row per storage file of each backup whose restore points weren't read (`PointsRead` isn't `Yes`), mainly application plug-in backups and plug-in backup copies: when it was written, full or not, GFS period, tier, encryption, immutability and size. Columns below. Header only when there are none. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
@@ -147,7 +148,7 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `BackupName`, `BackupId` | The row's own backup. Restore points join on `RestorePoints.PointBackupId` = `BackupId` (`RestorePoints.BackupId` is the top-level backup). |
 | `ParentBackupId` | The parent backup's Id. Empty on a top-level backup. Levels come from this, not from VBR's child flag, which can read False on a real child. |
 | `ParentJobName`, `ParentJobId` | The parent backup's job name and Id. Empty on a top-level backup. |
-| `PointsRead` | `Yes`: restore points read (there may be none). `Error`: reading them failed; the log says why. A hypervisor plug-in backup (AHV, Proxmox, HPE Morpheus VME) reads `Yes` and each of its children has its own value. Any other child takes its parent's value. Empty: not read yet (application plug-in backups, until `RefusedPlugin` is added). |
+| `PointsRead` | `Yes`: restore points read (there may be none). `RefusedPlugin`: VBR won't list the restore points of an application plug-in backup (SQL Server, SAP HANA, Oracle RMAN) or a plug-in backup copy; its files are in `StorageFiles_*.csv`. `Error`: reading them failed for another reason; the log says why. A hypervisor plug-in backup (AHV, Proxmox, HPE Morpheus VME) is refused too but read through its children, so it reads `Yes` and each of its children has its own value. Any other child takes its parent's value. Empty: the backup wasn't read (a hypervisor plug-in backup with no child backups). |
 | `RetentionType`, `RetentionValue`, `GfsWeekly`, `GfsMonthly`, `GfsYearly`, `DeletedItemsRetentionEnabled`, `DeletedItemsRetentionDays`, `LongTermRetentionType`, `LongTermRetentionValue` | The retention that applies to the backup, with the same values as in `Jobs_*.csv`: its job's (`RetentionSource` `Job`) or its former job's (`FormerJob`). A child takes its parent's values. Empty under `None` and `Unknown`, and where the job's own value is empty in `Jobs_*.csv`. |
 | `RetentionSource` | Where the retention came from. `Job`: the backup's job. Includes hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME) whose job was found. `FormerJob`: a detached backup whose job still exists, found through `BackupPolicyTag`; the job's current settings, which may have changed since the backup was detached. `None`: an imported backup, which background retention never removes. `Unknown`: an orphaned backup (its job was deleted), a backup with no job Id and no policy tag, a hypervisor plug-in backup with no job Id (seen on AHV), or a plug-in backup copy whose job wasn't found. A child takes its parent's value. Empty: application plug-in backups (not decided yet), or the job list or the imported flag couldn't be read. |
 | `StorageFileCount` | Storage files under this backup: its own and its children's, each file once. Empty if any of them couldn't be listed. |
@@ -158,6 +159,7 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `EncryptedFileCount` | How many of those files are encrypted. `0` when there are no files; empty when any file or its flag couldn't be read. |
 | `ChainFormat` | How the backup's files are laid out, which decides whether it can be moved to object storage. `PerMachine`: per-machine, separate metadata files. `PerMachineSingleMetadata`: per-machine, one metadata file (provisional until a lab confirms it). `SingleFile`: one file for all machines. `Mixed`: VBR reports a mix of per-machine and single-file. Read on the top-level backup; children take its value. Empty for anything other than VM backup and backup copy jobs (agent, plug-in, NAS, replica), and when the format can't be read or isn't recognised (see `PerVmStateRaw`). |
 | `PerVmStateRaw` | VBR's own per-VM state text, `<PerVmState>; <SplitState>`, such as `Legacy (JobLvl backup is not TruePerVm container); SingleStorage (SplitState by actual backup)`. For diagnosis, not for sizing. Empty where `ChainFormat` doesn't apply, or the state couldn't be read. |
+| `WorkloadCount` | How many workloads the backup holds. Empty on backups whose restore points weren't read (`PointsRead` isn't `Yes`). Not collected yet on other backups either: empty on every row until its source is confirmed. |
 
 > **To total sizes, filter to rows with an empty `ParentBackupId`.** A parent's storage summary already includes its children's files, so adding child rows counts them twice.
 
@@ -168,6 +170,24 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `IsEncrypted` | `True` when the job encrypted this point's own backup file, else `False`. Empty when the file or its flag couldn't be read. |
 
 > **Read `IsEncrypted` together with the capacity tier's encryption.** A point copied or moved to the capacity tier keeps the job's value: an unencrypted backup offloaded to an encrypted capacity tier reads `False`. Check `CapacityTierEncryptionEnabled` on the SOBR row in `Repositories_*.csv`.
+
+**`StorageFiles_*.csv`** has one row per storage file of each backup whose `PointsRead` isn't `Yes`: the restore point level for backups that have no `RestorePoints` rows. Each file appears once, under the backup that holds it (a plug-in backup copy's files are under its child), so `BackupId` + `StorageId` is the key and `BackupId` joins to `Backups.BackupId`. A backup whose files couldn't be listed has no rows; the log names it. Columns named as in `RestorePoints_*.csv` mean the same there.
+
+| Column | Meaning | Empty when |
+|---|---|---|
+| `VbrServer` | The VBR server's name, as in the file names. | Never. |
+| `BackupId` | The backup holding the file. | Never. |
+| `StorageId` | The file's Id. | It couldn't be read. |
+| `StorageCreationUtc` | When the file was written (UTC). | It couldn't be read. |
+| `IsFull` | `True` for a full backup file. Application plug-in files (`.vab`) read `False`. | It couldn't be read. |
+| `GfsPeriod` | The file's GFS flag as VBR names it (`None`, `Weekly`, `Monthly`, `Yearly`). | It couldn't be read. |
+| `OnPerformanceTier`, `OnCapacityTier`, `OnArchiveTier` | Where the file's content is: `True` or `False` for each tier. A file copied to the capacity tier reads `True` on both the performance and capacity tiers. | Performance and archive: it couldn't be read. |
+| `IsEncrypted` | `True` when the file is encrypted (the job's encryption, not the capacity tier's). | It couldn't be read. |
+| `IsImmutable` | `True` when the file's lock date (`ImmutableTillUtc`) is in the future, `False` when it has passed. | The file has no lock date. VBR leaves a file's own lock date empty on many locked files (their restore points carry it instead), so empty means "can't tell", not "not immutable". |
+| `ImmutableTillUtc` | The file's lock date (UTC). | VBR reports none for the file, or it couldn't be read. |
+| `BackupSizeBytes` | Size of the file on disk. | It couldn't be read. |
+| `DataSizeBytes` | Data read before compression and dedupe. | It couldn't be read. |
+| `ObjectId` | The workload the file holds. | VBR reports none (all zeros, as it does on application plug-in files and on many others), or it couldn't be read. |
 
 ## Comparing two repositories
 

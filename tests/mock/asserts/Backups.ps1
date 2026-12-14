@@ -11,7 +11,9 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     # #38 encryption rollup
     'EncryptionRollup', 'EncryptedFileCount',
     # #39 chain format
-    'ChainFormat', 'PerVmStateRaw') 'Backups'
+    'ChainFormat', 'PerVmStateRaw',
+    # #41 workload count
+    'WorkloadCount') 'Backups'
 
 # Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken, AHV parent
 # (the tape backup is skipped). Found through FindChildBackups: the two per-VM children and the
@@ -73,10 +75,10 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupOrphan) ([ordered]@{
     PointsRead = 'Yes'; StorageFileCount = '1'; BackupSizeBytes = '5368709120'; FullFileCount = '1'
 }) 'orphaned backup'
 
-# SQL plug-in backup: Get-VBRRestorePoint refuses it. PointsRead stays empty until RefusedPlugin
-# (#41); its files are still summarised.
+# SQL plug-in backup: Get-VBRRestorePoint refuses it, so PointsRead reads RefusedPlugin and
+# WorkloadCount stays empty (#41); its files are still summarised.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupSql) ([ordered]@{
-    JobType = 'MSSQLPluginBackup'; PointsRead = $null
+    JobType = 'MSSQLPluginBackup'; PointsRead = 'RefusedPlugin'; WorkloadCount = $null
     StorageFileCount = '2'; BackupSizeBytes = '13958643712'; FullFileCount = '1'
     OldestFileTime = '2026-11-01T23:00:00Z'; NewestFileTime = '2026-11-02T23:00:00Z'
 }) 'SQL plug-in backup'

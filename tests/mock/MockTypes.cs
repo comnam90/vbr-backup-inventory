@@ -17,6 +17,13 @@ namespace MockVbr
     {
     }
 
+    // Backup stats whose sizes can't be read: each getter throws, as a real SDK property can.
+    public class ThrowingStats
+    {
+        public long BackupSize { get { throw new InvalidOperationException("Mock stats unavailable."); } }
+        public long DataSize { get { throw new InvalidOperationException("Mock stats unavailable."); } }
+    }
+
     public static class Store
     {
         // Returned by CBackupJob.GetAll(), in this order.
