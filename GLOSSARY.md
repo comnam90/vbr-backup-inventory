@@ -130,3 +130,9 @@ The object storage of a scale-out repository that older GFS backups are archived
 **Effective tier policy**:
 A tier's copy or move policy, counted only when the tier itself is on.
 _Avoid_: Tier setting
+
+### Backup server
+
+**Platform**:
+Whether the backup server runs on Windows or on the Veeam Software Appliance. Some Move rules apply only to Windows backup servers.
+_Avoid_: Backup server OS, Linux server
