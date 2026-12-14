@@ -216,7 +216,8 @@ function New-RepoRow {
     param([hashtable]$Values)
     $row = [ordered]@{}
     foreach ($c in $repoColumns) { $row[$c] = $Values[$c] }
-    $row.IsVault = @('VeeamVault', 'DataCloudVault') -contains [string]$row.Type
+    # Empty when the type couldn't be read.
+    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'DataCloudVault') -contains [string]$row.Type } else { $null }
     [pscustomobject]$row
 }
 

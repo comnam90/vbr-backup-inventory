@@ -95,8 +95,8 @@ One row per repository, scale-out repository (SOBR) and SOBR extent (performance
 | `ArchiveTierCopy`, `ArchiveTierMove` | SOBR | As for the capacity tier: `False` whenever the archive tier is off. Empty on VBR 12, which doesn't report them. |
 | `ArchiveOlderThanDays` | SOBR | GFS backups older than this many days go to the archive tier. Empty when the archive tier is off. |
 | `CostOptimizedArchive`, `ArchiveFullBackupMode` | SOBR | The archive tier's cost-optimised storage and full-backup-only settings. |
-| `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Whether each tier encrypts the data it offloads, on top of any job encryption. |
-| `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows. |
+| `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Each tier's own encryption setting. |
+| `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows; empty when the type couldn't be read. |
 
 ## Comparing two repositories
 
