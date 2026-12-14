@@ -25,6 +25,11 @@
                                                               plug-in properties (for review)
       <OutputFolder>\Log_<server>_<timestamp>.txt             warnings and progress
 
+    Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME), which VBR refuses to list
+    points for directly, are read through their per-VM child backups: BackupId names the
+    parent, PointBackupId the child. Application plug-in backups (SQL, SAP HANA, Oracle RMAN)
+    have no readable points; they are logged and skipped.
+
     Tier columns are not exclusive: with capacity-tier copy mode a point is on both
     the performance and the capacity tier, so each tier has its own True/False column.
 
@@ -528,12 +533,52 @@ foreach ($backup in $backups) {
     $enumCtx = Resolve-BackupContext $backup
 
     $points = $null
+    $refusedMessage = $null
     try {
         $points = @(Get-VBRRestorePoint -Backup $backup -WarningAction SilentlyContinue)
     } catch {
-        Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read: $($_.Exception.Message)" 'WARNING'
-        if ([string]$_.Exception.Message -match 'enterprise application plug-in') { $pluginBackups.Add($backup) }
-        continue
+        $refusedMessage = [string]$_.Exception.Message
+    }
+    if ($null -ne $refusedMessage) {
+        if ($refusedMessage -match 'enterprise application plug-in') { $pluginBackups.Add($backup) }
+
+        # Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME; JobType VmbApiPolicyTempJob)
+        # are refused like application plug-ins, with the same message, but each per-VM child
+        # reads normally and returns ordinary points with BackupId = the child. Decided on the
+        # parent's JobType, not the message: application plug-ins have no readable children.
+        # Verified: Proxmox 13.1.2.57, Morpheus 13.2.0.193 (child BackupSize sum matches the
+        # points' sum de-duplicated on StorageId); AHV with data TBC. IsPluginBackup is False on
+        # these, so it isn't used.
+        if ((Get-Safe { [string]$backup.JobType }) -ne 'VmbApiPolicyTempJob') {
+            Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read: $refusedMessage" 'WARNING'
+            continue
+        }
+        # Children from both SDK calls, minus the backup itself, de-duplicated by Id. IsChildBackup
+        # can read False on a real child, so it isn't used as a filter.
+        $selfId = Get-Safe { [string]$backup.Id }
+        $childMap = [ordered]@{}
+        foreach ($c in @(@(Get-Safe { $backup.GetAllChildBackupsIncludingThis() }) + @(Get-Safe { $backup.FindChildBackups() }))) {
+            if ($null -eq $c) { continue }
+            $cid = Get-Safe { [string]$c.Id }
+            if ($cid -and $cid -ne $selfId -and -not $childMap.Contains($cid)) { $childMap[$cid] = $c }
+        }
+        if ($childMap.Count -eq 0) {
+            Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read and it has no child backups: $refusedMessage" 'WARNING'
+            continue
+        }
+        Write-Log "Backup '$($backup.Name)' [$($backup.Id)] is a hypervisor plug-in backup: reading its restore points through $($childMap.Count) child backups."
+        $childPoints = [System.Collections.Generic.List[object]]::new()
+        foreach ($child in $childMap.Values) {
+            # Each child in its own try: one unreadable child never stops the run or its siblings.
+            try {
+                foreach ($cp in @(Get-VBRRestorePoint -Backup $child -WarningAction SilentlyContinue)) { if ($null -ne $cp) { $childPoints.Add($cp) } }
+            } catch {
+                Write-Log "Child backup '$(Get-Safe { [string]$child.Name })' [$(Get-Safe { [string]$child.Id })] of '$($backup.Name)' skipped, restore points could not be read: $($_.Exception.Message)" 'WARNING'
+            }
+        }
+        # The points' BackupId is the child, so the loop below labels them from the child's
+        # context, whose GetParentOrThis() gives BackupId = parent and the parent's job.
+        $points = @($childPoints)
     }
 
     foreach ($rp in $points) {

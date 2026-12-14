@@ -11,9 +11,9 @@ Assert-HeaderStartsWith $run.Files.Rp @(
     'OnArchiveTier', 'ArchiveExtent', 'IsAvailable', 'IsCorrupted', 'IsConsistent', 'HealthStatus', 'StorageId',
     'BackupSizeBytes', 'DataSizeBytes', 'DedupRatio', 'CompressRatio', 'SourceSizeBytes', 'StorageFile') 'RestorePoints'
 
-# 4 vm-app-01 + 2 vm-db-01 + 2 copies + 1 imported + 1 orphaned. The SQL plug-in backup is
-# refused and the tape backup skipped, so neither has rows.
-Assert-Equal 10 $run.Rp.Count 'RestorePoints row count'
+# 4 vm-app-01 + 2 vm-db-01 + 2 copies + 1 imported + 1 orphaned + 2 ahv-vm-01. The SQL plug-in
+# backup is refused and the tape backup skipped, so neither has rows.
+Assert-Equal 12 $run.Rp.Count 'RestorePoints row count'
 Assert-Equal @() @($run.Rp | Where-Object { $_.BackupId -eq $ids.BackupSql -or $_.BackupId -eq $ids.BackupTape }) 'no rows for the refused plug-in backup or the tape backup'
 Assert-Equal @($run.Rp | ForEach-Object RestorePointId | Sort-Object -Unique).Count $run.Rp.Count 'each restore point appears once'
 
@@ -64,6 +64,23 @@ Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointOrphan) ([ordered]@{
     JobId = $ids.JobDeleted; JobLinkState = 'JobNotFound'; JobExists = 'False'; BackupIsImported = 'False'; PolicyTagJobName = $null
     IsImmutable = 'True'; ImmutableTillUtc = '2099-01-01T00:00:00Z'; RepositoryName = 'Repo-Local-01'
 }) 'orphaned backup'
+
+# Hypervisor plug-in backup (#40): the parent is refused directly, so its points come from its
+# per-VM children. BackupId names the parent, PointBackupId the child; the job is the parent's.
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAhvFull) ([ordered]@{
+    JobName = 'Job-AHV-01'; JobType = 'VmbApiPolicyTempJob'; JobId = $ids.JobAhv; JobLinkState = 'Linked'; JobExists = 'True'
+    BackupName = 'Job-AHV-01'; BackupId = $ids.BackupAhv; PointBackupId = $ids.BackupAhvVm1; EnumeratedBackup = 'Job-AHV-01'
+    RepositoryName = 'Repo-Local-01'; RepositoryIsSobr = 'False'; WorkloadName = 'ahv-vm-01'; ObjectId = $ids.WlAhv1
+    CreationTimeUtc = '2026-11-05T21:00:00Z'; PointType = 'Full'; OnPerformanceTier = 'True'
+    StorageId = 'e1000000-0000-0000-0000-000000000041'; BackupSizeBytes = '12884901888'; DataSizeBytes = '32212254720'
+    SourceSizeBytes = '85899345920'; StorageFile = 'ahv-vm-01D2026-11-05T210000_AHV1.vbk'
+}) 'AHV child point (parent refused)'
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAhvInc) ([ordered]@{
+    BackupId = $ids.BackupAhv; PointBackupId = $ids.BackupAhvVm1; PointType = 'Increment'; BackupSizeBytes = '1073741824'
+}) 'AHV child increment'
+# The second child's read fails: no rows from it, and the run still completes (Log.ps1).
+Assert-Equal 2 @($run.Rp | Where-Object { $_.BackupId -eq $ids.BackupAhv }).Count 'AHV rows come only from the readable child'
+Assert-Equal @() @($run.Rp | Where-Object { $_.PointBackupId -eq $ids.BackupAhvVm2 }) 'no rows from the failing AHV child'
 
 # ObjectStorageRestorePoints_*.csv
 Assert-HeaderStartsWith $run.Files.ObjectStore @('VbrServer', 'Tier', 'JobName', 'JobId', 'RepositoryName', 'SobrName',

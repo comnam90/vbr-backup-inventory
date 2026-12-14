@@ -70,4 +70,12 @@ $ids = @{
     HostBackupServer = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'   # the backup server's fixed host Id
     HostOther        = 'ab000000-0000-0000-0000-000000000001'   # a backup server host with another Id
     HostProxy        = 'ab000000-0000-0000-0000-000000000002'   # a Linux proxy, listed first
+    # Hypervisor plug-in backup (ticket #40): Get-VBRRestorePoint refuses the parent; its
+    # points are read through one child backup per VM.
+    BackupAhv       = 'b1000000-0000-0000-0000-000000000040'   # Job-AHV-01 parent, refused directly
+    BackupAhvVm1    = 'b1000000-0000-0000-0000-000000000041'   # child for ahv-vm-01, readable
+    BackupAhvVm2    = 'b1000000-0000-0000-0000-000000000042'   # child for ahv-vm-02, its read fails
+    WlAhv1          = 'f1000000-0000-0000-0000-000000000040'   # ahv-vm-01
+    PointAhvFull    = 'd1000000-0000-0000-0000-000000000041'   # ahv-vm-01 full
+    PointAhvInc     = 'd1000000-0000-0000-0000-000000000042'   # ahv-vm-01 increment
 }

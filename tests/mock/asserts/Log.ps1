@@ -5,7 +5,9 @@
 
 $expectedWarnings = @(
     # The SQL plug-in backup is refused by Get-VBRRestorePoint (Backups.ps1).
-    "^Backup 'Policy-SQL-01\\host-sql-01 db backup \(Repo-Local-01\)' \[$($ids.BackupSql)\] skipped, restore points could not be read: .*enterprise application plug-in"
+    "^Backup 'Policy-SQL-01\\host-sql-01 db backup \(Repo-Local-01\)' \[$($ids.BackupSql)\] skipped, restore points could not be read: .*enterprise application plug-in",
+    # One child of the AHV backup fails to read (RestorePoints.ps1); the other child is still read.
+    "^Child backup 'Job-AHV-01 - ahv-vm-02' \[$($ids.BackupAhvVm2)\] of 'Job-AHV-01' skipped, restore points could not be read: Mock child read failure\.$"
 )
 
 Assert-True ($run.Log.Count -gt 0) 'log written'
@@ -19,7 +21,8 @@ foreach ($p in $expectedWarnings) {
 }
 Assert-True (@($run.Log | Where-Object { $_ -match "\[INFO\] Connected to vbr-mock-01 \(files named 'vbr-mock-01'\)\. VBR build: 13\.2\.0\.193$" }).Count -eq 1) 'log names the server and build'
 Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Found 6 jobs \(CBackupJob\.GetAll=3, Get-VBRJob=1, ' }).Count -eq 1) 'log counts the jobs per source'
-Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Exported 10 restore points to ' }).Count -eq 1) 'log counts the restore points'
+Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Exported 12 restore points to ' }).Count -eq 1) 'log counts the restore points'
+Assert-True (@($run.Log | Where-Object { $_ -match "\[INFO\] Backup 'Job-AHV-01' \[$($ids.BackupAhv)\] is a hypervisor plug-in backup: reading its restore points through 2 child backups\.$" }).Count -eq 1) 'log notes the hypervisor plug-in child route'
 Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Done\.' }).Count -eq 1) 'log ends with Done'
 
 # The collector connected through Connect-VBRServer with -Server (the session wasn't open).
