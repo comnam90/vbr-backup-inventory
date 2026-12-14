@@ -60,4 +60,13 @@ $ids = @{
     StorageShadow   = 'e1000000-0000-0000-0000-0000000000c2'   # capacity-tier shadow of the app full
     StorageSqlFull  = 'e1000000-0000-0000-0000-000000000101'
     StorageSqlLog   = 'e1000000-0000-0000-0000-000000000102'
+
+    # Hypervisor plug-in backup (ticket #40): Get-VBRRestorePoint refuses the parent; its
+    # points are read through one child backup per VM.
+    BackupAhv       = 'b1000000-0000-0000-0000-000000000040'   # Job-AHV-01 parent, refused directly
+    BackupAhvVm1    = 'b1000000-0000-0000-0000-000000000041'   # child for ahv-vm-01, readable
+    BackupAhvVm2    = 'b1000000-0000-0000-0000-000000000042'   # child for ahv-vm-02, its read fails
+    WlAhv1          = 'f1000000-0000-0000-0000-000000000040'   # ahv-vm-01
+    PointAhvFull    = 'd1000000-0000-0000-0000-000000000041'   # ahv-vm-01 full
+    PointAhvInc     = 'd1000000-0000-0000-0000-000000000042'   # ahv-vm-01 increment
 }

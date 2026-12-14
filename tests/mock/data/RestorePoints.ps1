@@ -72,3 +72,23 @@ $global:MockVbr.ObjectStoragePoints.Add([pscustomobject][ordered]@{
 $global:MockVbr.ObjectStoragePoints.Add([pscustomobject][ordered]@{
     Id = [guid]$ids.OsPointArch; BackupId = [guid]$ids.BackupObjStore; Name = 'vm-app-01'; ObjectId = [guid]$ids.WlApp
     CreationTime = ConvertTo-MockUtc '2026-01-01T22:00:00Z'; Type = 'Full'; IsCapacity = $false; IsArchive = $true; IsCorrupted = $false })
+
+# Hypervisor plug-in backup (ticket #40, AHV): Get-VBRRestorePoint refuses the parent with the
+# same message as an application plug-in, but each per-VM child reads normally. The second
+# child's read fails, so the run must log it and carry on.
+$null = New-MockBackup -Listed -Id $ids.BackupAhv -Name 'Job-AHV-01' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Nutanix AHV Backup' `
+    -JobId $ids.JobAhv -RepositoryId $ids.RepoLocal `
+    -RefuseMessage 'Unable to get restore points: the backup is encrypted or created by an enterprise application plug-in.'
+$null = New-MockBackup -Id $ids.BackupAhvVm1 -Name 'Job-AHV-01 - ahv-vm-01' -JobType 'VmbApiPolicyTempJob' -JobId $ids.JobAhv `
+    -RepositoryId $ids.RepoLocal -ParentBackupId $ids.BackupAhv
+$null = New-MockBackup -Id $ids.BackupAhvVm2 -Name 'Job-AHV-01 - ahv-vm-02' -JobType 'VmbApiPolicyTempJob' -JobId $ids.JobAhv `
+    -RepositoryId $ids.RepoLocal -ParentBackupId $ids.BackupAhv -RefuseMessage 'Mock child read failure.'
+
+$null = New-MockStorage -Id (Get-MockStorageId $ids.PointAhvFull) -BackupId $ids.BackupAhvVm1 -CreationUtc '2026-11-05T21:05:00Z' `
+    -FilePath 'ahv-vm-01D2026-11-05T210000_AHV1.vbk' -BackupSize (12 * $GB) -DataSize (30 * $GB) -DedupRatio 60 -CompressRatio 70
+$null = New-MockPoint -Id $ids.PointAhvFull -BackupId $ids.BackupAhvVm1 -StorageId (Get-MockStorageId $ids.PointAhvFull) `
+    -Name 'ahv-vm-01' -ObjectId $ids.WlAhv1 -CreationUtc '2026-11-05T21:00:00Z' -Type 'Full' -ApproxSize (80 * $GB)
+$null = New-MockStorage -Id (Get-MockStorageId $ids.PointAhvInc) -BackupId $ids.BackupAhvVm1 -CreationUtc '2026-11-06T21:05:00Z' `
+    -FilePath 'ahv-vm-01D2026-11-06T210000_AHV2.vib' -BackupSize (1 * $GB) -DataSize (3 * $GB) -DedupRatio 90 -CompressRatio 60
+$null = New-MockPoint -Id $ids.PointAhvInc -BackupId $ids.BackupAhvVm1 -StorageId (Get-MockStorageId $ids.PointAhvInc) `
+    -Name 'ahv-vm-01' -ObjectId $ids.WlAhv1 -CreationUtc '2026-11-06T21:00:00Z' -ApproxSize (80 * $GB)
