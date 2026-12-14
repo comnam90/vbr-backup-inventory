@@ -30,6 +30,8 @@ namespace MockVbr
         public static List<object> Jobs = new List<object>();
         // Lowercase job Id -> job, for CBackupJob.Get(Guid). Holds jobs GetAll() doesn't return too.
         public static Dictionary<string, object> JobById = new Dictionary<string, object>();
+        // Lowercase job Ids for which CBackupJob.Get(Guid) throws, as an unreadable SDK call.
+        public static HashSet<string> JobGetThrows = new HashSet<string>();
         // Lowercase repository Id -> repository, for CBackupRepository.Get(Guid): repositories no
         // cmdlet lists (a Veeam Data Cloud Vault Archive repository, 13.2.0.193).
         public static Dictionary<string, object> RepoById = new Dictionary<string, object>();
@@ -61,6 +63,7 @@ namespace Veeam.Backup.Core
         public static object Get(Guid id)
         {
             MockVbr.Store.Calls.Add("CBackupJob::Get");
+            if (MockVbr.Store.JobGetThrows.Contains(id.ToString().ToLowerInvariant())) { throw new InvalidOperationException("mock: job could not be read " + id.ToString()); }
             object job;
             return MockVbr.Store.JobById.TryGetValue(id.ToString().ToLowerInvariant(), out job) ? job : null;
         }

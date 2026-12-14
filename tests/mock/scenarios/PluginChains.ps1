@@ -24,10 +24,17 @@ $pxCopy = New-MockBackup -Listed -Id $ids.BackupPxCopy -Name 'Copy-Proxmox-01' -
 Add-MockMethod $pxCopy 'GetPerVmState' $pcLegacyWorker
 # As on 13.1.2.57, neither child call reaches the workers: they are found only through their points.
 Add-MockMethod $pxCopy 'FindChildBackups' { @() }
+# Each child carries a hidden per-VM copy worker job's Id (13.1.2.57): GetAll leaves the worker
+# out, CBackupJob::Get returns it with ParentJobId = the listed ParentWorker job. Get throws for
+# the second child's worker.
+$null = Add-MockJob -NotInGetAll (New-MockCBackupJob $ids.JobPxCopyVm1 'Copy-Proxmox-01\Job-Proxmox-02 VM 1' 'SimpleBackupCopyWorker' $true `
+    @{ ParentJobId = [guid]$ids.JobPxCopyWorker; IsWorkerJob = $true; IsChildWorkerJob = $true })
+[void][MockVbr.Store]::JobGetThrows.Add($ids.JobPxCopyVm2)
 $n = 0
 foreach ($kid in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
     $n++
-    $null = New-MockBackup -Id $kid -Name "Copy-Proxmox-01 - $kid" -JobType 'SimpleBackupCopyPolicy' -JobId $ids.JobPxCopyWorker `
+    $kidJob = if ($n -eq 1) { $ids.JobPxCopyVm1 } else { $ids.JobPxCopyVm2 }
+    $null = New-MockBackup -Id $kid -Name "Copy-Proxmox-01 - $kid" -JobType 'SimpleBackupCopyPolicy' -JobId $kidJob `
         -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupPxCopy -VmbApiPlatform $true
     $sid = 'c1000000-0000-0000-0000-00000000081' + $n
     $null = New-MockStorage -Id $sid -BackupId $kid -CreationUtc '2026-11-05T04:00:00Z' -FilePath "px-copy-$n.vbk" -BackupSize (1 * $GB) -DataSize (2 * $GB)

@@ -54,7 +54,15 @@ Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe sect
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxPlatVm1) ([ordered]@{ JobId = $ids.JobProxmox; OwnJobId = $ids.JobPxVm1 }) 'per-VM child: own job Id'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxPlatVm2) ([ordered]@{ JobId = $ids.JobProxmox; OwnJobId = $ids.JobProxmox }) 'child sharing the parent job'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxPlat) ([ordered]@{ OwnJobId = $ids.JobProxmox }) 'parent: its own job'
-foreach ($b in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
-    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ OwnJobId = $ids.JobPxCopyWorker }) "copy worker: own job Id $b"
-}
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxCopyVm1) ([ordered]@{ OwnJobId = $ids.JobPxCopyVm1 }) 'copy worker: own job Id'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxCopyVm2) ([ordered]@{ OwnJobId = $ids.JobPxCopyVm2 }) 'copy worker whose job Get throws: own job Id'
+
+# ---- OwnParentJobId: the parent job of a hidden worker job (OwnJobId not in Jobs), read with
+# CBackupJob::Get. Empty when OwnJobId is a listed job, is empty, or Get throws.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxCopyVm1) ([ordered]@{ OwnParentJobId = $ids.JobPxCopyWorker }) 'hidden copy worker: its listed parent worker job'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxCopyVm2) ([ordered]@{ OwnParentJobId = $null }) 'hidden worker Get throws: empty'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxPlatVm1) ([ordered]@{ OwnParentJobId = $null }) 'own job listed: empty'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxCopy) ([ordered]@{ OwnJobId = $null; OwnParentJobId = $null }) 'no own job: empty'
+Assert-Equal 1 @($run.Jobs | Where-Object { $_.JobId -eq $ids.JobPxCopyWorker }).Count 'parent worker job is in Jobs'
+Assert-Equal 0 @($run.Jobs | Where-Object { $_.JobId -eq $ids.JobPxCopyVm1 }).Count 'hidden worker job is not in Jobs'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzure) ([ordered]@{ JobId = $zero; OwnJobId = $null }) 'all-zero job Id: OwnJobId empty'

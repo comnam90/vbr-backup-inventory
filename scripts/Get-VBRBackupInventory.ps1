@@ -1908,8 +1908,12 @@ $backupHeader = @(
     # #41 workload count
     'WorkloadCount',
     # The row's own backup's job (last block): JobId describes the top-level backup's job
-    'OwnJobId'
+    'OwnJobId',
+    # The parent job of a hidden worker job (OwnJobId not in Jobs_*.csv)
+    'OwnParentJobId'
 )
+# OwnJobId -> its job's ParentJobId ($null when unreadable), read once per Id (OwnParentJobId).
+$ownParentJobIdCache = @{}
 foreach ($bkId in @($bkById.Keys)) {
     $bk = $bkById[$bkId]
     if (-not $contextByBackupId.ContainsKey($bkId) -or $null -eq $contextByBackupId[$bkId]) { $contextByBackupId[$bkId] = Resolve-BackupContext $bk }
@@ -2034,6 +2038,21 @@ foreach ($bkId in @($bkById.Keys)) {
     # Empty for all zeros.
     $ownJob = Get-Safe { [string]$bk.JobId }
     $bkRow.OwnJobId         = if ($ownJob -and $ownJob -ne [string][guid]::Empty) { $ownJob } else { $null }
+    # A backup copy's per-VM child carries the Id of a hidden per-VM worker job (JobType
+    # SimpleBackupCopyWorker, IsChildWorkerJob True) that CBackupJob.GetAll leaves out of Jobs_*.csv;
+    # CBackupJob.Get(Id) returns it, and its ParentJobId is the listed SimpleBackupCopyParentWorker
+    # job (13.1.2.57). OwnParentJobId is that ParentJobId, so the ParentWorker job joins to its
+    # backups. Empty when OwnJobId is empty or already a listed job, and when Get or ParentJobId
+    # can't be read or reads all zeros.
+    $bkRow.OwnParentJobId   = $null
+    if ($bkRow.OwnJobId -and -not $jobById.ContainsKey($bkRow.OwnJobId)) {
+        if (-not $ownParentJobIdCache.ContainsKey($bkRow.OwnJobId)) {
+            $ownWorker = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$bkRow.OwnJobId) }
+            $ownParent = if ($null -ne $ownWorker) { Get-Safe { $v = $ownWorker.ParentJobId; if ($null -ne $v) { [string]$v } else { $null } } } else { $null }
+            $ownParentJobIdCache[$bkRow.OwnJobId] = if ($ownParent -and $ownParent -ne [string][guid]::Empty) { $ownParent } else { $null }
+        }
+        $bkRow.OwnParentJobId = $ownParentJobIdCache[$bkRow.OwnJobId]
+    }
 
     $backupRows.Add([pscustomobject]$bkRow)
 }
