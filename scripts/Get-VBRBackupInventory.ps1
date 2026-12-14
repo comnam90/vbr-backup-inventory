@@ -1837,7 +1837,15 @@ function Get-BackupChainFormat {
     $pluginChain = $false
     if ($isVmbApi) { $pluginChain = (Get-VmbApiPlatformFlag $Parent) -eq $true }
     elseif ($jobCopyTypes -contains $JobType) {
-        $kids = @((Get-ChildBackupMap $Parent).Values)
+        # Children from both child calls, plus every collected backup whose parent is this one:
+        # a linked SimpleBackupCopyPolicy's workers were reached by neither call (13.1.2.57).
+        $kidMap = Get-ChildBackupMap $Parent
+        if ($key) {
+            foreach ($bid in @($bkById.Keys)) {
+                if (-not $kidMap.Contains($bid) -and $bid -ne $key -and (Get-BackupParentId $bkById[$bid]) -eq $key) { $kidMap[$bid] = $bkById[$bid] }
+            }
+        }
+        $kids = @($kidMap.Values)
         $pluginChain = $kids.Count -gt 0 -and @($kids | Where-Object { (Get-VmbApiPlatformFlag $_) -ne $true }).Count -eq 0
     }
     if ($isVmbApi -and -not $pluginChain) {

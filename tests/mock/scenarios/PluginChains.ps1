@@ -18,9 +18,17 @@ foreach ($kid in @($ids.BackupPxPlatVm1, $ids.BackupPxPlatVm2)) {
 $pxCopy = New-MockBackup -Listed -Id $ids.BackupPxCopy -Name 'Copy-Proxmox-01' -JobType 'SimpleBackupCopyPolicy' `
     -RepositoryId $ids.RepoCopy -VmbApiPlatform $false
 Add-MockMethod $pxCopy 'GetPerVmState' $pcLegacyWorker
+# As on 13.1.2.57, neither child call reaches the workers: they are found only through their points.
+Add-MockMethod $pxCopy 'FindChildBackups' { @() }
+$n = 0
 foreach ($kid in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
+    $n++
     $null = New-MockBackup -Id $kid -Name "Copy-Proxmox-01 - $kid" -JobType 'SimpleBackupCopyPolicy' `
         -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupPxCopy -VmbApiPlatform $true
+    $sid = 'c1000000-0000-0000-0000-00000000081' + $n
+    $null = New-MockStorage -Id $sid -BackupId $kid -CreationUtc '2026-11-05T04:00:00Z' -FilePath "px-copy-$n.vbk" -BackupSize (1 * $GB) -DataSize (2 * $GB)
+    $null = New-MockPoint -Id ('d1000000-0000-0000-0000-00000000081' + $n) -BackupId $kid -StorageId $sid `
+        -Name "px-vm-$n" -ObjectId ('e1000000-0000-0000-0000-00000000081' + $n) -CreationUtc '2026-11-05T04:00:00Z' -Type 'Full'
 }
 
 # Backup copy whose children don't all read True (one True, one with no BackupPlatform): the
