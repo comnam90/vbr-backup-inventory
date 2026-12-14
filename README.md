@@ -77,6 +77,27 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 
 > The output contains server, job, workload and repository names. Treat it as customer data.
 
+### `Repositories_*.csv` columns
+
+One row per repository, scale-out repository (SOBR) and SOBR extent (performance, capacity and archive). Every row has every column. An empty cell means the column doesn't apply to that row or the value couldn't be read; a setting that is off reads `False`.
+
+| Column | Rows | Values |
+|---|---|---|
+| `Kind` | All | `Repository`, `SOBR`, `PerformanceExtent`, `CapacityExtent`, `ArchiveExtent`. |
+| `Name`, `Id` | All | The repository's name and ID. A capacity or archive extent has the same ID as its repository. |
+| `Type` | All | As VBR reports it. `ScaleOut` on SOBR rows; the archive type on archive extent rows. |
+| `Sobr` | SOBR and extents | The SOBR's name. |
+| `CapacityTierEnabled` | SOBR | `True` when the capacity tier is on. |
+| `CapacityTierCopy`, `CapacityTierMove` | SOBR | Whether the capacity tier copies or moves backups, as it takes effect: `False` whenever the capacity tier is off, even though VBR keeps the setting. |
+| `OperationalRestoreDays` | SOBR | Days a backup stays on the performance tier before it is moved. |
+| `CapacityOverrideEnabled`, `CapacityOverrideThresholdPct` | SOBR | Whether older backups are moved early once the performance tier is this percentage full. |
+| `ArchiveTierEnabled` | SOBR | `True` when the archive tier is on. |
+| `ArchiveTierCopy`, `ArchiveTierMove` | SOBR | As for the capacity tier: `False` whenever the archive tier is off. Empty on VBR 12, which doesn't report them. |
+| `ArchiveOlderThanDays` | SOBR | GFS backups older than this many days go to the archive tier. Empty when the archive tier is off. |
+| `CostOptimizedArchive`, `ArchiveFullBackupMode` | SOBR | The archive tier's cost-optimised storage and full-backup-only settings. |
+| `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Whether each tier encrypts the data it offloads, on top of any job encryption. |
+| `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows. |
+
 ## Comparing two repositories
 
 ```powershell

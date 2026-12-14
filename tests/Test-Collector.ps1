@@ -60,6 +60,8 @@ function Invoke-ChildScript {
 # lists the assertion files that apply to it.
 $scenarios = @(
     @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'Log') }
+    # VBR 12.3 SOBR properties (tests/mock/scenarios/vbr12.ps1).
+    @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'Log') }
 )
 
 #region 1. Surface check
