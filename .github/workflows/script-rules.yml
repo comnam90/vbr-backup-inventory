@@ -20,6 +20,6 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check hard rules
         run: ./tests/Test-ScriptRules.ps1
