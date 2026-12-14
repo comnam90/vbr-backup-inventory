@@ -1409,15 +1409,16 @@ foreach ($bkId in @($bkById.Keys)) {
         }
         if (-not $onCapacity -and $isExternal -and -not $onArchive) { $onCapacity = $true }
 
-        # The file's own lock date (CStorage.ImmutableTillUtc, set on a locked plug-in file, 13.2.0.193).
-        # IsImmutable is derived from it, as in RestorePoints, never from CStorage.IsImmutable.
-        # Both empty when the property is missing.
-        $hasLock = [bool](Get-Safe { $st.PSObject.Properties['ImmutableTillUtc'] })
-        $lockTill = if ($hasLock) { Get-Safe { $st.ImmutableTillUtc } } else { $null }
-        $isImmutable = if ($hasLock) { Get-Safe { ($null -ne $lockTill) -and ([datetime]$lockTill).ToUniversalTime() -gt [datetime]::UtcNow } } else { $null }
+        # The file's own lock date, CStorage.ImmutableTillUtc. Set on a locked plug-in file
+        # (13.2.0.193) but empty on files whose restore points had a future lock date (13.1.2.57
+        # and 13.2.0.193, VM, agent and Vault files), so no date doesn't mean no lock.
+        # IsImmutable: True for a future date, False for a passed one, empty with no date (can't
+        # tell). Never from CStorage.IsImmutable, which is unreliable.
+        $lockTill = Get-Safe { $st.ImmutableTillUtc }
+        $isImmutable = if ($null -ne $lockTill) { Get-Safe { ([datetime]$lockTill).ToUniversalTime() -gt [datetime]::UtcNow } } else { $null }
 
-        # CStorage.ObjectId reads all zeros on application plug-in files (.vab, 13.2.0.193), which
-        # names no workload: empty then.
+        # CStorage.ObjectId often reads all zeros (application plug-in, agent, MongoDB and backup
+        # copy files, 13.2.0.193), which names no workload: empty then.
         $objectId = Get-Safe { [string]$st.ObjectId }
         if ($objectId -eq [string][guid]::Empty) { $objectId = $null }
 

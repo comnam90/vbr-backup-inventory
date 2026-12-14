@@ -183,11 +183,11 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `GfsPeriod` | The file's GFS flag as VBR names it (`None`, `Weekly`, `Monthly`, `Yearly`). | It couldn't be read. |
 | `OnPerformanceTier`, `OnCapacityTier`, `OnArchiveTier` | Where the file's content is: `True` or `False` for each tier. A file copied to the capacity tier reads `True` on both the performance and capacity tiers. | Performance and archive: it couldn't be read. |
 | `IsEncrypted` | `True` when the file is encrypted (the job's encryption, not the capacity tier's). | It couldn't be read. |
-| `IsImmutable` | `True` when the file's lock date (`ImmutableTillUtc`) is in the future; `False` with no lock date or a passed one. | The VBR build doesn't report a file's lock date. |
-| `ImmutableTillUtc` | The file's lock date (UTC). | No lock date, or it couldn't be read. |
+| `IsImmutable` | `True` when the file's lock date (`ImmutableTillUtc`) is in the future, `False` when it has passed. | The file has no lock date. VBR leaves a file's own lock date empty on many locked files (their restore points carry it instead), so empty means "can't tell", not "not immutable". |
+| `ImmutableTillUtc` | The file's lock date (UTC). | VBR reports none for the file, or it couldn't be read. |
 | `BackupSizeBytes` | Size of the file on disk. | It couldn't be read. |
 | `DataSizeBytes` | Data read before compression and dedupe. | It couldn't be read. |
-| `ObjectId` | The workload the file holds. | VBR reports none (all zeros, as on application plug-in files), or it couldn't be read. |
+| `ObjectId` | The workload the file holds. | VBR reports none (all zeros, as it does on application plug-in files and on many others), or it couldn't be read. |
 
 ## Comparing two repositories
 

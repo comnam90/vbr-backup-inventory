@@ -9,8 +9,9 @@ Assert-HeaderStartsWith $run.Files.StorageFiles $sfHeader 'StorageFiles'
 if ($run.Files.StorageFiles) { Assert-Equal $sfHeader @(Get-CsvHeader $run.Files.StorageFiles) 'StorageFiles header has no other columns' }
 
 # SQL plug-in backup (RefusedPlugin): both its files. The full's lock date is in the future, so
-# it reads immutable although CStorage.IsImmutable is False. The log file has no lock date and an
-# all-zero ObjectId, both empty.
+# it reads immutable although CStorage.IsImmutable is False. The log file has no lock date, so
+# IsImmutable is empty (a file's lock date can be missing on a locked file), and an all-zero
+# ObjectId, also empty.
 Assert-Row (Find-Row $run.StorageFiles 'StorageId' $ids.StorageSqlFull) ([ordered]@{
     VbrServer = 'vbr-mock-01'; BackupId = $ids.BackupSql; StorageCreationUtc = '2026-11-01T23:00:00Z'; IsFull = 'True'
     GfsPeriod = 'None'; OnPerformanceTier = 'True'; OnCapacityTier = 'False'; OnArchiveTier = 'False'
@@ -20,7 +21,7 @@ Assert-Row (Find-Row $run.StorageFiles 'StorageId' $ids.StorageSqlFull) ([ordere
 Assert-Row (Find-Row $run.StorageFiles 'StorageId' $ids.StorageSqlLog) ([ordered]@{
     VbrServer = 'vbr-mock-01'; BackupId = $ids.BackupSql; StorageCreationUtc = '2026-11-02T23:00:00Z'; IsFull = 'False'
     GfsPeriod = 'None'; OnPerformanceTier = 'True'; OnCapacityTier = 'False'; OnArchiveTier = 'False'
-    IsEncrypted = 'False'; IsImmutable = 'False'; ImmutableTillUtc = $null
+    IsEncrypted = 'False'; IsImmutable = $null; ImmutableTillUtc = $null
     BackupSizeBytes = '1073741824'; DataSizeBytes = '2147483648'; ObjectId = $null
 }) 'SQL log file'
 
@@ -40,7 +41,7 @@ Assert-Row (Find-Row $run.StorageFiles 'StorageId' $ids.StoragePcCap) ([ordered]
 Assert-Row (Find-Row $run.StorageFiles 'StorageId' $ids.StoragePcArch) ([ordered]@{
     BackupId = $ids.BackupPlugCopyWk; StorageCreationUtc = '2026-10-31T02:00:00Z'; IsFull = 'True'; GfsPeriod = 'Monthly'
     OnPerformanceTier = 'False'; OnCapacityTier = 'False'; OnArchiveTier = 'True'; IsEncrypted = 'True'
-    IsImmutable = 'False'; ImmutableTillUtc = $null
+    IsImmutable = $null; ImmutableTillUtc = $null
 }) 'copy monthly file on the archive tier, encrypted'
 # Unreadable values: sizes throw and the lock date property is missing. Empty cells, row kept.
 Assert-Row (Find-Row $run.StorageFiles 'StorageId' $ids.StoragePcBad) ([ordered]@{
