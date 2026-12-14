@@ -2922,6 +2922,48 @@ Invoke-ProbeSection 'Application Backup Repository (ABR)' {
     }
 }
 
+Invoke-ProbeSection 'Source job per restore point (vHC GetSourceJob)' {
+    # vHC asks every point for rp.GetSourceJob() (about 9 ms a call); the collector labels a point
+    # from its own backup's JobId instead. This samples up to 5 points per JobType (200 at most),
+    # calls GetSourceJob() and compares its Id with the row's JobId, to see whether the source
+    # job ever names a job the collector misses or labels differently (a copy's source job, say).
+    $rowByPointId = @{}
+    foreach ($r in $rows) { if ($r.RestorePointId) { $rowByPointId[[string]$r.RestorePointId] = $r } }
+    $perType = @{}; $results = [System.Collections.Generic.List[object]]::new()
+    $started = Get-Date
+    foreach ($pair in $pointPairs) {
+        if ($results.Count -ge 200) { break }
+        $row = $rowByPointId[[string](Get-Safe { $pair.Rp.Id })]
+        if ($null -eq $row) { continue }
+        $t = [string]$row.JobType
+        if ([int]$perType[$t] -ge 5) { continue }
+        $perType[$t] = [int]$perType[$t] + 1
+        $err = $null; $sj = $null
+        try { $sj = $pair.Rp.GetSourceJob() } catch { $err = $_.Exception.Message }
+        $sjId = if ($null -ne $sj) { Get-Safe { [string]$sj.Id } } else { $null }
+        $rowJob = [string]$row.JobId
+        $verdict = if ($err) { 'Error' }
+                   elseif (-not $sjId -and -not $rowJob) { 'BothEmpty' }
+                   elseif (-not $sjId) { 'SourceJobEmpty' }
+                   elseif (-not $rowJob) { 'RowJobEmpty' }
+                   elseif ($sjId -eq $rowJob) { 'Same' } else { 'Different' }
+        $results.Add([pscustomobject]@{ JobType = $t; Verdict = $verdict; RowJobName = $row.JobName; RowJobLinkState = $row.JobLinkState
+            SourceJobName = (Get-Safe { [string]$sj.Name }); SourceJobType = (Get-Safe { [string]$sj.JobType })
+            SourceJobClass = (Get-Safe { $sj.GetType().FullName }); Error = $err })
+    }
+    $elapsedMs = [int]((Get-Date) - $started).TotalMilliseconds
+    [void]$probe.AppendLine("==== GetSourceJob: $($results.Count) points sampled across $($perType.Count) JobTypes in $elapsedMs ms")
+    foreach ($g in ($results | Group-Object JobType | Sort-Object Name)) {
+        $counts = ($g.Group | Group-Object Verdict | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', '
+        [void]$probe.AppendLine("  $($g.Name): $counts")
+    }
+    [void]$probe.AppendLine('==== GetSourceJob: points where it differs from the row')
+    foreach ($r in @($results | Where-Object { $_.Verdict -ne 'Same' -and $_.Verdict -ne 'BothEmpty' } | Select-Object -First 25)) {
+        [void]$probe.AppendLine(("  [{0}] row: '{1}' ({2}, {3}); source job: '{4}' ({5}, {6}){7}" -f $r.Verdict, $r.RowJobName, $r.JobType,
+            $r.RowJobLinkState, $r.SourceJobName, $r.SourceJobType, $r.SourceJobClass, $(if ($r.Error) { "; error: $($r.Error)" } else { '' })))
+    }
+}
+
 Invoke-ProbeSection 'Repository space and used space' {
     # CapacityBytes and FreeBytes come from GetContainer().CachedTotalSpace/CachedFreeSpace. The
     # console's Used Space column has no known source yet: it is not capacity minus free (a dedupe

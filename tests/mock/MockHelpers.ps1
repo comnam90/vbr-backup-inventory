@@ -255,6 +255,17 @@ function New-MockPoint {
     }
     Add-MockMethod $p 'GetStorage' { $global:MockVbr.Storages[[string]$this.StorageId] }
     Add-MockMethod $p 'GetBackup' { Get-MockBackupById ([string]$this.BackupId) }
+    # vHC's per-point source job lookup. $global:MockSourceJobs[<point Id>] overrides it; by
+    # default it is the job of the point's top-level backup (Id, Name, JobType), or $null when the backup has none.
+    Add-MockMethod $p 'GetSourceJob' {
+        $key = [string]$this.Id
+        if ($global:MockSourceJobs -and $global:MockSourceJobs.ContainsKey($key)) { return $global:MockSourceJobs[$key] }
+        $b = Get-MockBackupById ([string]$this.BackupId)
+        if ($b -and $b.ParentBackupId -and [string]$b.ParentBackupId -ne [string][guid]::Empty) { $b = Get-MockBackupById ([string]$b.ParentBackupId) }
+        $jid = if ($b) { [string]$b.JobId } else { '' }
+        if (-not $jid -or $jid -eq [string][guid]::Empty) { return $null }
+        [pscustomobject]@{ Id = [guid]$jid; Name = [string]$b.JobName; JobType = [string]$b.JobType }
+    }
     $global:MockVbr.Points.Add($p)
     $p
 }
