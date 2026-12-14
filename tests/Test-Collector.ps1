@@ -74,6 +74,12 @@ $scenarios = @(
     @{ Name = 'Jobs-MoveUnmapped'; Asserts = @('JobsMoveUnmapped', 'Log') }
     # Chain format edge cases (#39): mixed, format 2, unrecognised state, unreadable state.
     @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
+    # Application policy matched by name (#42): standalone, no matching policy, case-only
+    # difference, no prefix, unreadable IsStandalone. Adds jobs, so the Log job count doesn't apply.
+    @{ Name = 'PolicyByName'; Asserts = @('BackupsPolicyByName') }
+    # The application policy list can't be read (#42): a failed match proves nothing. The probe's
+    # own policy section fails too, so Log doesn't apply.
+    @{ Name = 'PolicyList-Unreadable'; Asserts = @('BackupsPolicyListUnreadable') }
 )
 
 #region 1. Surface check

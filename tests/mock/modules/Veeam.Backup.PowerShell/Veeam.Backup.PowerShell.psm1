@@ -79,6 +79,7 @@ function Get-VBRArchiveExtent {
 function Get-MockTypedJobs {
     param([string]$Cmdlet)
     Add-MockCall $Cmdlet
+    if ($global:MockVbr.TypedJobsError.ContainsKey($Cmdlet)) { throw $global:MockVbr.TypedJobsError[$Cmdlet] }
     $global:MockVbr.TypedJobs[$Cmdlet]
 }
 function Get-VBRJob                     { [CmdletBinding()] param([string[]]$Name) Get-MockTypedJobs 'Get-VBRJob' }

@@ -1116,13 +1116,15 @@ function Get-BackupPointsRead {
     return $null
 }
 
-# Retention of one backup (#37): the Jobs retention columns plus RetentionSource. Worked out
+# Retention of one backup (#37, #42): the Jobs retention columns, RetentionSource, PolicyName and
+# PolicyId. Worked out
 # from the backup's context, which describes its top-level backup (GetParentOrThis()), so a
 # child takes its parent's retention and source. The values are the ones the Jobs retention
 # pass already worked out ($jobById), not read again. Precedence, first match wins:
 #   None       imported (BackupIsImported True): background retention never removes it, even
 #              when its policy tag still names a live job. Retention empty.
-#   (empty)    linked to a standalone or per-host plug-in job: PolicyByName/PluginSide (#42).
+#   PluginSide / PolicyByName / Unknown / (empty)
+#              linked to a Get-VBRPluginJob job (#42): see Get-PluginJobRetention.
 #   Job        linked: its job's values (hypervisor plug-in jobs included; empty cells follow Jobs).
 #   (empty)    the job list or the imported flag couldn't be read: imported, detached and
 #              orphaned can't be told apart.
@@ -1136,16 +1138,72 @@ function Get-BackupPointsRead {
 #              job, even when their tag names a live one. Retention empty.
 # Mock-tested only (no lab run yet).
 $backupRetentionCache = @{}
+
+# Application policies by exact (case-sensitive) name, for the per-host plug-in job match (#42).
+# A name held by more than one policy maps to $null: ambiguous, never guessed. $null as a whole
+# when Get-VBRApplicationBackupJob couldn't be read (a failed match then proves nothing).
+$policyLookup = @{ Built = $false; ByName = $null }
+function Get-PolicyByNameLookup {
+    if ($policyLookup.Built) { return $policyLookup.ByName }
+    $policyLookup.Built = $true
+    if (-not ($jobSources | Where-Object { $_ -like 'Get-VBRApplicationBackupJob=*' })) { return $null }
+    $byName = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
+    foreach ($jid in @($jobObjectsById.Keys)) {
+        $app = $jobObjectsById[$jid]['Get-VBRApplicationBackupJob']
+        if ($null -eq $app) { continue }
+        $n = Get-Safe { [string]$app.Name }
+        if (-not $n) { continue }
+        if ($byName.ContainsKey($n)) { $byName[$n] = $null } else { $byName[$n] = $jid }
+    }
+    $policyLookup.ByName = $byName
+    return $byName
+}
+
+# Retention of a backup linked to a Get-VBRPluginJob job (#42; spec #27, #18 resolution). Fills $R
+# (Get-BackupRetention's empty result) and returns it:
+#   PluginSide    standalone plug-in job (IsStandalone True), or a per-host job whose name has no
+#                 policy prefix: retention is set on the plug-in side (ask the DBA).
+#   PolicyByName  per-host job (IsStandalone False) named '<policy name>\<host> <workload> backup
+#                 (<repository>)': the text before the first '\' equals one application policy's
+#                 name exactly (case-sensitive). That policy's Jobs values (RetentionPolicy as Days,
+#                 GFSOptions), PolicyName and PolicyId (= its Jobs.JobId). No Id links the per-host
+#                 job to its policy (docs/vbr-sdk-notes.md, 13.2.0.193), so this is a name match.
+#   Unknown       the prefix matches no policy, or more than one: a failed match never guesses.
+#   (empty)       IsStandalone or the job name couldn't be read, or the policy list couldn't be read.
+# Mock-tested only (no lab run yet).
+function Get-PluginJobRetention {
+    param($PluginJob, $R)
+    $standalone = Get-Safe { $v = $PluginJob.IsStandalone; if ($null -ne $v) { [bool]$v } else { $null } }
+    if ($null -eq $standalone) { return $R }
+    if ($standalone) { $R.RetentionSource = 'PluginSide'; return $R }
+    $name = Get-Safe { [string]$PluginJob.Name }
+    if (-not $name) { return $R }
+    $cut = $name.IndexOf('\')
+    if ($cut -lt 0) { $R.RetentionSource = 'PluginSide'; return $R }
+    $byName = Get-PolicyByNameLookup
+    if ($null -eq $byName) { return $R }
+    $prefix = $name.Substring(0, $cut)
+    $policyId = $null
+    if (-not $byName.TryGetValue($prefix, [ref]$policyId) -or -not $policyId) { $R.RetentionSource = 'Unknown'; return $R }
+    $policy = $jobById[$policyId]
+    foreach ($c in $jobRetentionColumns) { $R[$c] = $policy.$c }
+    $R.RetentionSource = 'PolicyByName'
+    $R.PolicyName = $policy.JobName
+    $R.PolicyId = $policyId
+    return $R
+}
 function Get-BackupRetention {
     param($Context)
     $r = [ordered]@{}
     foreach ($c in $jobRetentionColumns) { $r[$c] = $null }
     $r.RetentionSource = $null
+    $r.PolicyName = $null
+    $r.PolicyId = $null
     if ($null -eq $Context) { return $r }
     if ($Context.BackupIsImported -eq $true) { $r.RetentionSource = 'None'; return $r }
     if ($Context.JobLinkState -eq 'Linked') {
         $objs = $jobObjectsById[$Context.JobId]
-        if ($objs -and $objs.Contains('Get-VBRPluginJob')) { return $r }
+        if ($objs -and $objs.Contains('Get-VBRPluginJob')) { return (Get-PluginJobRetention $objs['Get-VBRPluginJob'] $r) }
         $job = $jobById[$Context.JobId]
         foreach ($c in $jobRetentionColumns) { $r[$c] = $job.$c }
         $r.RetentionSource = 'Job'
@@ -1235,6 +1293,8 @@ $backupHeader = @(
     # #37 retention: $jobRetentionColumns, then RetentionSource
     'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
+    # #42 application policy matched by name
+    'PolicyName', 'PolicyId',
     # #36 storage summary
     'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
     # #38 encryption rollup
@@ -1286,7 +1346,8 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.PointsRead       = Get-BackupPointsRead $bkId
 
     # ---- #37 retention: the Jobs retention columns (same names and meaning) and RetentionSource
-    # (Job, FormerJob, None, Unknown; see Get-BackupRetention). Flows down: $bkCtx describes the
+    # (Job, FormerJob, PolicyByName, PluginSide, None, Unknown; see Get-BackupRetention), then
+    # #42 PolicyName and PolicyId (filled only on PolicyByName). Flows down: $bkCtx describes the
     # top-level backup, so a child reads its parent's values.
     $bkRet = Get-BackupRetention $bkCtx
     foreach ($c in $bkRet.Keys) { $bkRow[$c] = $bkRet[$c] }

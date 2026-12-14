@@ -7,6 +7,8 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
     'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
+    # #42 application policy matched by name
+    'PolicyName', 'PolicyId',
     'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
     # #38 encryption rollup
     'EncryptionRollup', 'EncryptedFileCount',
@@ -168,8 +170,19 @@ foreach ($b in @($ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2)) {
 foreach ($b in @($ids.BackupAgent, $ids.BackupAgentHost)) {
     Assert-Row (Find-Row $run.Backups 'BackupId' $b) (New-Expected 'Job' $noRetention) "agent retention unreadable $b"
 }
-# Application plug-in backup: its source is decided by #42 (PolicyByName/PluginSide); empty until then.
-Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupSql) (New-Expected $null $noRetention) 'SQL plug-in retention not set yet'
+# Managed application plug-in backup (#42): its JobId is the per-host plug-in job
+# 'Policy-SQL-01\host-sql-01 ...'; the text before the first backslash names Policy-SQL-01 exactly,
+# so it takes that policy's retention (14 days, weekly 2; the Jobs asserts' values).
+$sqlExpected = New-Expected 'PolicyByName' ([ordered]@{
+    RetentionType = 'Days'; RetentionValue = '14'; GfsWeekly = '2'; GfsMonthly = '0'; GfsYearly = '0'
+    DeletedItemsRetentionEnabled = $null; DeletedItemsRetentionDays = $null; LongTermRetentionType = $null; LongTermRetentionValue = $null })
+$sqlExpected.PolicyName = 'Policy-SQL-01'
+$sqlExpected.PolicyId = $ids.JobSqlPolicy
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupSql) $sqlExpected 'managed SQL plug-in backup: policy matched by name'
+# PolicyName and PolicyId are filled only on a policy match.
+foreach ($b in @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupCopy, $ids.BackupImported, $ids.BackupOrphan, $ids.BackupDetached, $ids.BackupAhv, $ids.BackupPluginCopy)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ PolicyName = $null; PolicyId = $null }) "no policy on backup $b"
+}
 # No job Id and no policy tag: Unknown.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) (New-Expected 'Unknown' $noRetention) 'no job link retention'
 # Unknown, not FormerJob, although each policy tag names a live job: an AHV backup with no job Id,

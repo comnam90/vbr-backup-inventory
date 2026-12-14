@@ -17,6 +17,7 @@ $global:MockVbr = @{
     ArchiveExtents       = @{}           # SOBR Id -> archive extents
     EPPermissions        = @{}           # repository Id -> Get-VBREPPermission result ('throw' to throw)
     TypedJobs            = @{}           # cmdlet name -> jobs it returns
+    TypedJobsError       = @{}           # cmdlet name -> message it throws, for a job list that can't be read
     LegacyCopySources    = @{}           # copy job Id -> source jobs
     Backups              = (New-Object System.Collections.Generic.List[object])   # what Get-VBRBackup lists
     AllBackups           = (New-Object System.Collections.Generic.List[object])   # listed and child backups
