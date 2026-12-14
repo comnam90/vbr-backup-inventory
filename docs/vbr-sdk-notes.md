@@ -19,6 +19,7 @@ Several of these contradict the obvious reading, or go beyond what the documenta
 - **A parent backup can list its children's points,** so de-duplicate points by `Id`.
 - **Plug-in backups make `Get-VBRRestorePoint` throw,** with "encrypted or created by an enterprise application plug-in". This covers AHV, Proxmox and Morpheus. The collector logs these and skips them.
 - **Their child backups can be read.** `Get-VBRRestorePoint -Backup <child>` returns ordinary points, with `BackupId` = the child. The child storages' `BackupSize` sum matches the points' sum, de-duplicated on `StorageId`. (Proxmox on 13.1.2.57, Morpheus on 13.2.0.193; AHV with data TBC)
+- **Application plug-in backups are refused the same way, but have no children.** The VBR-managed Microsoft SQL, SAP HANA and Oracle RMAN plug-ins have JobTypes `MSSQLPluginBackup`, `SapHanaBackintBackup` and `OracleRMANBackup`, and `PluginBackupCopyPolicy` for a backup copy of them. `GetAllStorages()` on the backup itself returns its files, with size and tier flags. `GetLastOibs()` returns nothing, and `GetJob()` throws "Unable to get job for backup" unless the job exists. So they can be inventoried per backup, but not per restore point. MongoDB backups (`EpMongoDbParentBackup`) are readable with `Get-VBRRestorePoint`. (13.2.0.193)
 - **How to identify them:** `JobType` `VmbApiPolicyTempJob`, and `TypeToString` "Nutanix AHV Backup", "Proxmox Backup" or "HPE Morpheus VME Backup". `IsPluginBackup` is False on them. (13.1.2.57, 13.2.0.193)
 - **A restore point's `AuxDataRaw` can hold hypervisor node names, MAC addresses and a TLS fingerprint.** Keep it out of any output. (13.2.0.193)
 
@@ -59,7 +60,8 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 
 ## Backup Nesting
 
-- **`Get-VBRBackup` returns only top-level backups.** Children come only from `FindChildBackups()` (or `GetAllChildBackupsIncludingThis()` filtered on `IsChildBackup`). A child's `ParentBackupId` is its parent's `Id`. (13.1.2.57, 13.2.0.193)
+- **`Get-VBRBackup` mostly returns top-level backups.** Children come from `FindChildBackups()` (or `GetAllChildBackupsIncludingThis()` filtered on `IsChildBackup`). A child's `ParentBackupId` is its parent's `Id`. (13.1.2.57, 13.2.0.193)
+- **But `Get-VBRBackup` can also list a backup that has a parent.** On one server it listed an `EpAgentManagement` backup and a `Backup` backup whose `ParentBackupId` was set while `IsChildBackup` read False, and the parent was listed too. Use `ParentBackupId` rather than `IsChildBackup` to tell levels apart, and de-duplicate by `Id` when combining listed backups with `FindChildBackups()`. (13.2.0.193)
 - **Child levels by parent JobType** (13.1.2.57, 13.2.0.193):
 
   | Parent JobType | Child JobType |
@@ -83,6 +85,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
   - Deleted items: `EnableDeletedVmDataRetention` and `RetainDays`.
 - **Unstructured (NAS) jobs are the exception:** their `BackupStorageOptions` don't hold the job's retention (7 against a real 28 days). Use `Get-VBRUnstructuredBackupJob` (`ShortTermRetention*`, `LongTerm*`). (13.1.2.57, 13.2.0.193)
 - **GFS is on only when `Options.GfsPolicy.IsEnabled` and the period's `.IsEnabled` are both True.** They can disagree. Counts are in `.KeepBackupsForNumberOf*`. (13.2.0.193)
+- **Application backup policies (VBR-managed plug-ins) aren't returned by `CBackupJob.GetAll()`.** Only `Get-VBRApplicationBackupJob` lists them. Its `VBRApplicationBackupJob` has `RetentionPolicy` (Int32; the docs say it's "the number of restore points or a number of days", and no property says which, TBC) and `GFSOptions` (`VBRComputerGFSOptions`, with `Weekly`/`Monthly`/`YearlyGFSEnabled` and `*Options.RetentionPeriod`). Unmanaged plug-in jobs from `Get-VBRPluginJob` (`VBRPluginBackupJob`) expose no retention; it's set on the plug-in side. (13.2.0.193)
 - **Typed equivalents** (13.1.2.57, 13.2.0.193):
   - Agent jobs: `DeletedComputerRetentionEnabled`/`DeletedComputerRetentionPolicy`, `GFSRetentionEnabled`, `GFSOptions.*GFSEnabled`.
   - Backup copy jobs: `RetentionType`/`RetentionNumber`, `GFSOptions`. `VBRBackupCopyJob.GFSRetentionEnabled` exists on 13.2.0.193 only.
