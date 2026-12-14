@@ -115,8 +115,12 @@ Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{ TargetReposito
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgentManaged) ([ordered]@{ TargetRepositoryName = 'Repo-Local-01'; TargetRepositoryId = 'a1000000-0000-0000-0000-000000000001' }) 'agent job target'
 # A repository that no longer exists: Id kept, name empty.
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAhv) ([ordered]@{ TargetRepositoryName = $null; TargetRepositoryId = 'a1000000-0000-0000-0000-0000000000fe' }) 'target repository not found'
-# Empty Guid (replica), no Info (NAS job) and typed-only jobs: empty.
-foreach ($c in @(@($ids.JobReplica, 'replica'), @($ids.JobNas, 'NAS job without Info'), @($ids.JobAgent, 'typed-only agent job'), @($ids.JobSqlPolicy, 'application policy'))) {
+# NAS jobs: the NAS cmdlet's ShortTermBackupRepository wins over an Info.TargetRepositoryId that
+# names no repository, and is read on a job only the NAS cmdlet lists.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobNas) ([ordered]@{ TargetRepositoryName = 'Repo-Local-01'; TargetRepositoryId = 'a1000000-0000-0000-0000-000000000001' }) 'NAS job target from ShortTermBackupRepository'
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobNasOnly) ([ordered]@{ TargetRepositoryName = 'Repo-Copy-01'; TargetRepositoryId = 'a1000000-0000-0000-0000-000000000002' }) 'NAS-cmdlet-only job target'
+# Empty Guid (replica), no Info and no NAS object (NAS job the cmdlet misses) and typed-only jobs: empty.
+foreach ($c in @(@($ids.JobReplica, 'replica'), @($ids.JobNasMissing, 'NAS job without Info'), @($ids.JobAgent, 'typed-only agent job'), @($ids.JobSqlPolicy, 'application policy'))) {
     Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{ TargetRepositoryName = $null; TargetRepositoryId = $null }) "$($c[1]) target empty"
 }
 

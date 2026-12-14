@@ -76,6 +76,8 @@ $scenarios = @(
     @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
     # Get-VBREncryptedBackup throws (#43): the run completes with no Locked rows.
     @{ Name = 'LockedBackups-Unreadable'; Asserts = @('LockedBackupsUnreadable', 'Log') }
+    # -BackupName applies to Locked rows as to any listed backup (#43, lab findings on PR #45).
+    @{ Name = 'LockedBackups-NameFilter'; Asserts = @('LockedBackupsNameFilter') }
     # Application policy matched by name (#42): standalone, no matching policy, case-only
     # difference, no prefix, unreadable IsStandalone. Adds jobs, so the Log job count doesn't apply.
     @{ Name = 'PolicyByName'; Asserts = @('BackupsPolicyByName') }
@@ -86,6 +88,10 @@ $scenarios = @(
     # GetAllChildBackupsIncludingThis returns. Adds refused backups, so the default Log
     # warnings don't apply.
     @{ Name = 'BackupChildren'; Asserts = @('BackupsChildren') }
+    # Lab findings on spec #27 (PR #45): points of backups no listing or child call reaches (F1),
+    # children whose own context reads other retention than their parent's (F2). Adds backups,
+    # so the default Log counts don't apply.
+    @{ Name = 'LabFindings'; Asserts = @('BackupsLabFindings') }
 )
 
 #region 1. Surface check

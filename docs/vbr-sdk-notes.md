@@ -17,6 +17,7 @@ Several of these contradict the obvious reading, or go beyond what the documenta
 
 - **`Get-VBRRestorePoint -Backup X` can return other backups' points.** One orphaned parent backup returned thousands of points from many jobs. Label each point from its own `$rp.BackupId` / `$rp.GetBackup()`, not from the backup being enumerated.
 - **A parent backup can list its children's points,** so de-duplicate points by `Id`.
+- **A point's own backup may be reachable only through the point.** An orphaned `Backup` (`NoJob`) and a `Replica` (`JobNotFound`) returned while enumerating another backup were not listed by `Get-VBRBackup` at all (13.1.2.57; a linked `Replica` the same way on 12.3.2.3617). The workers of a linked `SimpleBackupCopyPolicy` backup were reached by neither `GetAllChildBackupsIncludingThis()` nor `FindChildBackups()`, though their points came back with the parent's (13.1.2.57). So the collector also gives `Backups_*.csv` a row for each point's `GetBackup()` and its `GetParentOrThis()`, which keeps the `RestorePoints` join whole and lets the copy parent's storage summary cover its workers.
 - **Plug-in backups make `Get-VBRRestorePoint` throw,** with "encrypted or created by an enterprise application plug-in". This covers AHV, Proxmox and Morpheus. The collector logs application plug-in backups and skips them, and reads hypervisor plug-in backups through their children (below).
 - **Their child backups can be read.** `Get-VBRRestorePoint -Backup <child>` returns ordinary points, with `BackupId` = the child. The child storages' `BackupSize` sum matches the points' sum, de-duplicated on `StorageId`. (Proxmox on 13.1.2.57, Morpheus on 13.2.0.193; AHV with data TBC) The collector takes children from both `FindChildBackups()` and `GetAllChildBackupsIncludingThis()`, de-duplicated by `Id`, and reads each in its own try, so one unreadable child is logged and the rest are still read. Its rows have `BackupId` = the parent and `PointBackupId` = the child.
 - **Application plug-in backups are refused the same way, but have no children.** The VBR-managed Microsoft SQL, SAP HANA and Oracle RMAN plug-ins have JobTypes `MSSQLPluginBackup`, `SapHanaBackintBackup` and `OracleRMANBackup`, and `PluginBackupCopyPolicy` for a backup copy of them. A plug-in backup copy does have a child per source (`OracleRMANBackupCopyWorker` seen), but `Get-VBRRestorePoint` refuses the child too. `GetAllStorages()` on the backup itself returns its files, with size and tier flags. `GetLastOibs()` returns nothing, and `GetJob()` throws "Unable to get job for backup" unless the job exists. So they can be inventoried per backup, but not per restore point. MongoDB backups (`EpMongoDbParentBackup`) are readable with `Get-VBRRestorePoint`. (13.2.0.193)
@@ -53,7 +54,7 @@ Several of these contradict the obvious reading, or go beyond what the documenta
 - **An all-zero `JobId` covers two cases,** imported (Disk (Imported)) and orphaned (Disk (Orphaned)). Only `IsImported` tells them apart.
 - **`CBackup.BackupPolicyTag` is the Id of the job the backup was created under.** It's still set after the backup is imported. It also links a backup to its job after the job is renamed, because a backup's `JobName` keeps the old name.
 - **Listing jobs:** `[Veeam.Backup.Core.CBackupJob]::GetAll()` returns most job types, including agent, copy and `SimpleBackupCopyParentWorker` jobs. It does **not** return `SimpleBackupCopyWorker`, `EpAgentManagement` or backup-to-tape jobs; a child backup's `GetJob()` resolves those (13.1.2.57, 13.2.0.193). Its enabled flag is `IsScheduleEnabled`. `Get-VBRComputerBackupJob` and `Get-VBRBackupCopyJob` use `JobEnabled`.
-- **Tape jobs come from `Get-VBRTapeJob`** (TBC): the collector lists them there because `GetAll()` doesn't return them. Their kind and enabled flag are read from `Type` and `Enabled` as the cmdlet documentation names them; no lab has run it yet (#22). The Probe file's job sample dump shows the object on the next lab run.
+- **Tape jobs come from `Get-VBRTapeJob`:** the collector lists them there because `GetAll()` doesn't return them. `Type` reads `BackupToTape` or `FileToTape`, and `Enabled` reads True. (13.1.2.57, 13.2.0.193)
 - **`CBackupJob.GetAll()` returns hypervisor plug-in jobs** (`VmbApiPolicyTempJob`: AHV, Proxmox, HPE Morpheus VME), with retention in the same option tree as a VMware job. Proxmox and Morpheus backups' `JobId` matched them, and their restore points read `Linked` (13.1.2.57, 13.2.0.193). None of the typed job cmdlets the collector queries returns them.
 - **Reported outside our labs: on 12.3.x, `Get-VBRJob` and `Get-VBRPluginJob` can return no Nutanix AHV jobs at all,** while the jobs keep producing restore points. Seen on one 12.3.2.4465 environment; on 13.1, `Get-VBRJob` did return them. vHC fell back to `CBackupJob.GetAll()` for this ([VeeamHub/veeam-healthcheck#222](https://github.com/VeeamHub/veeam-healthcheck/issues/222)). Not reproduced here: our 12.3.2.3617 lab had no AHV jobs. It's why the collector keeps `GetAll()` as its main job source on every version.
 
@@ -82,6 +83,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **On a child backup, `AnyParentId` equals `ParentBackupId`,** and `HasTwoParents` is False. (12.3.2.3617)
 - **A per-machine parent has no metadata file of its own** (`IsMetaExist` False, `MetaVersion` -1). Each child has one. Read metadata members on the child. (13.1.2.57, 13.2.0.193)
 - **`CBackup.VmCount`** is the backup's workload count, and 0 on an empty backup. (13.1.2.57, 13.2.0.193)
+- **A child's own job link can disagree with its parent's.** A `VmbApiPolicyTempJob` child read retention source `None` under an `Unknown` parent, and an `EpAgentManagement` child `FormerJob` under a `Job` parent (13.2.0.193). So `Backups_*.csv` copies retention, its source and the policy columns from the top-level ancestor (walking `ParentBackupId`), not from the child's own context.
 
 ## Job Settings
 
@@ -91,6 +93,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
   - Deleted items: `EnableDeletedVmDataRetention` and `RetainDays`.
 - **Unstructured (NAS) jobs are the exception:** their `BackupStorageOptions` don't hold the job's retention (7 against a real 28 days). Use `Get-VBRUnstructuredBackupJob` (`ShortTermRetention*`, `LongTerm*`). (13.1.2.57, 13.2.0.193)
   - Its properties are `ShortTermRetentionType` (`Daily` in every lab) and `ShortTermRetentionPeriod`, `LongTermRetentionPeriodEnabled`, `LongTermRetentionType` (`Yearly`) and `LongTermRetentionPeriod`. The long-term type and period are filled (`Yearly`, 3) even when `LongTermRetentionPeriodEnabled` is False. (12.3.2.3617, 13.1.2.57, 13.2.0.193)
+  - Its target is `ShortTermBackupRepository` (a `CBackupRepository`). One `NasBackup` job's `CBackupJob.Info.TargetRepositoryId` named no repository, so the collector reads the NAS object first. (13.2.0.193)
   - A NAS backup copy job (`NasBackupCopy`, from `CBackupJob.GetAll()` and `Get-VBRNASBackupCopyJob`) reads 7 days in its option tree, like the NAS job whose real value is 28; whether that is its real retention is not known yet (TBC). (13.2.0.193)
 - **GFS is on only when `Options.GfsPolicy.IsEnabled` and the period's `.IsEnabled` are both True.** They can disagree. Counts are in `.KeepBackupsForNumberOf*`. (13.2.0.193)
 - **Application backup policies (VBR-managed plug-ins) aren't returned by `CBackupJob.GetAll()`.** Only `Get-VBRApplicationBackupJob` lists them, so the collector queries it. Each managed policy also creates one `Get-VBRPluginJob` job per protected host (`IsStandalone = False`), named `<policy name>\<host> <workload> backup (<repository>)`, and the backup's `JobId` points to that per-host job, not to the policy. No ID was found that links the per-host job to its policy (`ParentJobId` empty, `FindParentJob()` empty), so the only link is the name prefix before the `\`. Standalone plug-in jobs (`IsStandalone = True`) have no policy. `VBRApplicationBackupJob` has no `JobType` or `IsScheduleEnabled`: its type is `ApplicationType` (`MSSQL`, `SAPHANA`, `OracleRMAN`, `MongoDB`) and its enabled flag `ScheduleEnabled`. (13.2.0.193) Its `VBRApplicationBackupJob` has `RetentionPolicy` (Int32, in **days**: the console's Storage step labels it "days", with no restore-point option, on SQL and SAP HANA policies; the docs' "restore points or days" wording doesn't apply to these policies) and `GFSOptions` (`VBRComputerGFSOptions`, with `Weekly`/`Monthly`/`YearlyGFSEnabled` and `*Options.RetentionPeriod`). Unmanaged plug-in jobs from `Get-VBRPluginJob` (`VBRPluginBackupJob`) expose no retention; it's set on the plug-in side. (13.2.0.193)
@@ -107,7 +110,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
   - `PeriodicModeScheduleEnabled` reads True on Immediate jobs, so it isn't a mode signal.
   - `CBackupJob.LinkedJobIds` names a copy job's source jobs, and `LinkedRepositoryIds` its source repositories. Both are filled on `SimpleBackupCopyPolicy` and `SimpleBackupCopyParentWorker` jobs, including a disabled one. (12.3.2.3617)
 - **Settings that block a Move to object storage are on `CBackupJob.Options`** (13.1.2.57, 13.2.0.193):
-  - `BackupTargetOptions.Algorithm`.
+  - `BackupTargetOptions.Algorithm`. Every job read `Increment` on all four lab servers (12.3.2.3617, 13.1.2.57, 13.2.0.193 twice); no other value seen yet.
   - `TransformFullToSyntethic` (sic), `TransformToSyntheticFull`, `TransformIncrementsToSyntethic` and `TransformToRollbacks`.
   - `GenerationPolicy.EnableCompactFull`.
   - Agent jobs use `SyntheticFullOptions.Enabled` and `CompactFullOptions.Enabled` instead.
@@ -118,9 +121,11 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **A capacity-tier shadow storage's `IsEncrypted` follows the job's encryption, not the capacity tier's.** An unencrypted backup offloaded to an encrypted capacity tier reads False. (13.1.2.57)
 - **Per-file crypto key IDs differ for every file,** so they can't show a password change. The job's key is `CBackupJob.Info.PwdKeyId`. (13.1.2.57, 13.2.0.193)
 - **`Get-VBREncryptedBackup` returns only imported backups still locked without their password,** and those are absent from `Get-VBRBackup`. (13.1.2.57, 13.2.0.193)
+- **Its objects are `Veeam.Backup.PowerShell.Infos.VBRImportedEncryptedBackup`,** with `Id` (a Guid), `Name`, `Path`, `IsMetaV2` and `SupportMasterKey`. The Ids appear in no other `Backups` or `RestorePoints` row. The collector fills `BackupId` and `BackupName` from them; `Path` isn't mapped. (13.1.2.57, 13.2.0.193)
+- **A `Partial` encryption rollup was seen in a lab** (12.3.2.3617).
 - **A partly encrypted backup reads `EncryptionState` `Decrypted`,** the same as a fully encrypted one: its oldest file read `IsEncrypted` False and its newest True. So `Decrypted` means "any file encrypted". Roll None / Partial / All up from each storage's `IsEncrypted`. (12.3.2.3617)
 - **`CBackup.IsExistsNonEncryptedObject()` is True on encrypted and unencrypted backups alike,** and `GetUnencryptedObjects()` returned one object on every backup. Neither shows partial encryption. (12.3.2.3617)
-- **Standalone encryption is read from `Get-VBREPPermission -Repository <repo>` `.IsEncryptionEnabled`** ("Encrypt standalone application backups stored in this repository"). Provisional (TBC): taken from the cmdlet documentation, with no lab run yet (#22). The cmdlet takes a `CBackupRepository`, so SOBRs and extents aren't read; the Probe file prints what a SOBR returns (#35).
+- **Standalone encryption is read from `Get-VBREPPermission -Repository <repo>` `.IsEncryptionEnabled`** ("Encrypt standalone application backups stored in this repository"). On a SOBR the cmdlet works too: it returned `IsEncryptionEnabled` False with no error (13.1.2.57, 13.2.0.193), so SOBR rows are filled; extents aren't read. A True value hasn't been seen in a lab yet (provisional, #22).
 
 ## Chain Format
 
@@ -131,7 +136,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **A single-file chain (format 3) looks like this:** a `Backup` job's top-level backup with no children, `IsTruePerVmContainer` False, `GetPerVmState` `Legacy` / `SingleStorage`, and every storage file holding several `ObjectId`s. `IsMixedSplitVmSingleStorageBackup()` read False. (12.3.2.3617)
 - **Not yet seen:** a per-machine chain with a single metadata file (format 2) (TBC).
 - **`GetPerVmState()` reads the same way on 13.2.0.193** as on 12.3.2.3617, and `IsMixedSplitVmSingleStorageBackup()` read False on every backup sampled there.
-- **`IsTruePerVmContainer` doesn't decide the format; a readable state does.** A `PluginBackupCopyPolicy` parent reads `IsTruePerVmContainer` True with `PerVmState` `Legacy (JobLvl backup is true per vm, but worker backups is not)`, as does one `SimpleBackupCopyPolicy` parent. A top-level `Backup` with the flag False reads `TruePerVm` on one server and `Legacy` / `SingleStorage` on another. (12.3.2.3617, 13.2.0.193) So the collector uses the flag only when `GetPerVmState()` can't be read, and only on VM backup and backup copy jobs.
+- **`IsTruePerVmContainer` doesn't decide the format; a readable state does.** A `PluginBackupCopyPolicy` parent reads `IsTruePerVmContainer` True with `PerVmState` `Legacy (JobLvl backup is true per vm, but worker backups is not)`, as does one `SimpleBackupCopyPolicy` parent. Other `SimpleBackupCopyPolicy` parents read `Legacy (JobLvl backup is true per vm, but worker backups is not)` with `SplitState` `Undefined (SplitState by actual backup)` (13.2.0.193); the collector maps that to `PerMachineSingleMetadata`, still provisional. A top-level `Backup` with the flag False reads `TruePerVm` on one server and `Legacy` / `SingleStorage` on another. (12.3.2.3617, 13.2.0.193) So the collector uses the flag only when `GetPerVmState()` can't be read, and only on VM backup and backup copy jobs.
 
 ## Scale-Out Tiers
 
@@ -145,6 +150,8 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **Object-storage tiers:**
   - A DataCloudVault capacity repository has no `BackupImmutabilityEnabled`, only `ImmutabilityPeriod` and `ImmutabilityMode` (`BackupRetention` / `RepositoryRetention`). (13.1.2.57, 13.2.0.193)
   - On an AzureArchive repository, `BackupImmutabilityEnabled` can be False while a period is set. (13.1.2.57)
+- **`ImmutabilityMode` values seen:** `ByRepositorySettings`, `ByRetentionSettings`, `BackupRetention` and `RepositoryRetention` (13.1.2.57, 13.2.0.193). It reads empty on 12.3.2.3617.
+- **Extent `Status` `Maintenance` was seen** on a performance extent (12.3.2.3617).
 - **The same Vault reports two types:** `Type` VeeamVault as a performance extent or repository, and DataCloudVault as a capacity extent. (13.1.2.57, 13.2.0.193)
 - **A capacity or archive extent's `Id` equals its repository's `Id`.** (13.1.2.57, 13.2.0.193)
 - **On VBR 12.3:**
@@ -160,6 +167,8 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **`GetPhysicalHost()` gives the OS:** `CPhysicalHost` with `OsType` (`EHostOsType`, `Linux` here), `OsPlatform` (`X64`), `OsWindowsVersion` (an object, unread on Linux) and `UnixBasedOsInfo` with `Type` `Rocky` and `DistribVersion` `9.6.0.0`. (13.2.0.193)
 - **`Get-VBRBackupServerInfo.PatchLevel` was empty** on an unpatched 13.2.0.193.
 - **On a 13.2 Windows backup server the host is `Type` `Windows`,** not `Local` as on 12.3, described "Backup server". The fixed host Id and `Get-VBRLocalhost` both return it. The name match failed: run on the server itself, `Get-VBRBackupServerInfo.Name` is `localhost`, not the host's name. `GetPhysicalHost()` gives `OsType` `WinServer2025_24H2`, `OsPlatform` `X64`, `UnixBasedOsInfo.Type` `Unknown` (version `0.0`), and an `OsWindowsVersion` object with no readable properties. So on Windows the version lives only in the `OsType` name. (13.2.0.193)
+
+- **The host-record lookup worked on every lab server:** `PlatformSource` read `HostRecord`, with `Platform` `Windows` on 12.3.2.3617 (Windows Server 2025) and `Appliance` on 13.1.2.57 and 13.2.0.193 (two servers), from the console each run used.
 
 ## Running the Collector
 

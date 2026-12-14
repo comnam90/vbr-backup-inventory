@@ -128,4 +128,20 @@ $ids = @{
     BackupCopyWorker  = 'b1000000-0000-0000-0000-000000000506'  # top-level backup, JobType SimpleBackupCopyWorker
     BackupCopySync    = 'b1000000-0000-0000-0000-000000000507'  # top-level backup, JobType BackupSync
     JobTape           = 'c1000000-0000-0000-0000-000000000501'  # Tape-Weekly job (Get-VBRTapeJob only)
+    # Lab findings (spec #27, PR #45; scenario LabFindings only)
+    BackupForeignHost = 'b1000000-0000-0000-0000-000000000601'  # listed backup whose read returns other backups' points
+    BackupStrayOrphan = 'b1000000-0000-0000-0000-000000000602'  # orphaned backup Get-VBRBackup doesn't list (NoJob)
+    BackupStrayRepl   = 'b1000000-0000-0000-0000-000000000603'  # replica parent Get-VBRBackup doesn't list (JobNotFound)
+    BackupStrayReplVm = 'b1000000-0000-0000-0000-000000000604'  # its per-VM child
+    BackupLinkCopy    = 'b1000000-0000-0000-0000-000000000605'  # listed copy parent whose child calls miss its worker
+    BackupLinkCopyWk  = 'b1000000-0000-0000-0000-000000000606'  # that worker, reached only through its points
+    BackupQuirkVm     = 'b1000000-0000-0000-0000-000000000607'  # linked VM parent (Job retention)
+    BackupQuirkSelf   = 'b1000000-0000-0000-0000-000000000608'  # child whose GetParentOrThis() returns itself
+    BackupQuirkImp    = 'b1000000-0000-0000-0000-000000000609'  # child that reads IsImported True
+    PointStrayOrphan  = 'd1000000-0000-0000-0000-000000000602'
+    PointStrayReplVm  = 'd1000000-0000-0000-0000-000000000604'
+    PointLinkCopyWk   = 'd1000000-0000-0000-0000-000000000606'
+    WlStray           = 'f1000000-0000-0000-0000-000000000601'
+    BackupLocked1     = 'b1000000-0000-0000-0000-000000000611'  # locked imported backup (Get-VBREncryptedBackup)
+    BackupLocked2     = 'b1000000-0000-0000-0000-000000000612'  # another, with an empty Path
 }

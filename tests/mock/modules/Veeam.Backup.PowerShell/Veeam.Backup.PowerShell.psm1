@@ -107,7 +107,7 @@ function Get-VBRBackup {
 }
 
 # Points of the backup and of its children (a parent lists its children's points, as on a
-# real server). A backup in RefusedBackups throws, like a plug-in backup does.
+# real server), plus any ForeignPoints listed for it. A backup in RefusedBackups throws, like a plug-in backup does.
 function Get-VBRRestorePoint {
     [CmdletBinding()] param($Backup, [string[]]$Name)
     Add-MockCall 'Get-VBRRestorePoint'
@@ -115,6 +115,8 @@ function Get-VBRRestorePoint {
     if ($global:MockVbr.RefusedBackups.ContainsKey($bid)) { throw $global:MockVbr.RefusedBackups[$bid] }
     $owners = @($bid) + @($global:MockVbr.AllBackups | Where-Object { [string]$_.ParentBackupId -eq $bid } | ForEach-Object { [string]$_.Id })
     $global:MockVbr.Points | Where-Object { $owners -contains [string]$_.BackupId }
+    # Other backups' points, as Get-VBRRestorePoint -Backup can return on a real server.
+    if ($global:MockVbr.ForeignPoints.ContainsKey($bid)) { foreach ($p in $global:MockVbr.ForeignPoints[$bid]) { $p } }
 }
 
 function Get-VBRSOBRObjectStorageBackup {

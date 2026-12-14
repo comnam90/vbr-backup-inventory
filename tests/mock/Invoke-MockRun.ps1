@@ -40,7 +40,10 @@ $ExecutionContext.InvokeCommand.CommandNotFoundAction = {
 
 $failed = $false
 try {
-    & (Join-Path $root 'scripts/Get-VBRBackupInventory.ps1') -Server $ids.Server -OutputFolder $OutputFolder
+    # A scenario can pass more collector parameters in $global:MockCollectorArgs (e.g. BackupName).
+    $collectorArgs = @{}
+    if ($global:MockCollectorArgs) { $collectorArgs = $global:MockCollectorArgs }
+    & (Join-Path $root 'scripts/Get-VBRBackupInventory.ps1') -Server $ids.Server -OutputFolder $OutputFolder @collectorArgs
 } catch {
     Write-Host "Collector threw: $($_.Exception.Message)"
     Write-Host $_.ScriptStackTrace

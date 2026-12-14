@@ -94,15 +94,20 @@ $null = Add-MockTypedJob 'Get-VBRComputerBackupJob' ([pscustomobject][ordered]@{
 $null = Add-MockJob (New-MockCBackupJob $ids.JobReplica 'Job-Replica-01' 'Replica' -Extra @{ Info = New-MockJobInfo ([guid]::Empty) } -Options (New-MockOptionTree -RetentionType 'Cycles' -Cycles 3))
 # NAS job listed first by GetAll with the wrong option-tree value (7 days); the NAS cmdlet
 # returns its own object with the real retention (28 days, long-term 3 years on).
-$null = Add-MockJob (New-MockCBackupJob $ids.JobNas 'Job-NAS-01' 'NasBackup' -Options (New-MockOptionTree -Days 7 -Cycles 7))
+# Its Info.TargetRepositoryId names no repository (seen on a NasBackup job, 13.2.0.193); the
+# NAS cmdlet's ShortTermBackupRepository (a CBackupRepository) is the real target.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobNas 'Job-NAS-01' 'NasBackup' -Options (New-MockOptionTree -Days 7 -Cycles 7) `
+    -Extra @{ Info = New-MockJobInfo 'a1000000-0000-0000-0000-0000000000fd' })
 $null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' ([pscustomobject][ordered]@{
     Id = [guid]$ids.JobNas; Name = 'Job-NAS-01'
+    ShortTermBackupRepository = [pscustomobject]@{ Id = [guid]$ids.RepoLocal; Name = 'Repo-Local-01' }
     ShortTermRetentionType = 'Daily'; ShortTermRetentionPeriod = 28
     LongTermRetentionPeriodEnabled = $true; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3
 })
 # NAS job only the NAS cmdlet lists, long-term off: its type and period are filler (Yearly, 3).
 $null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' (New-MockObject ([ordered]@{
     Id = [guid]$ids.JobNasOnly; Name = 'Job-NAS-03'
+    ShortTermBackupRepository = [pscustomobject]@{ Id = [guid]$ids.RepoCopy; Name = 'Repo-Copy-01' }
     ShortTermRetentionType = 'Daily'; ShortTermRetentionPeriod = 60
     LongTermRetentionPeriodEnabled = $false; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3
 }))
