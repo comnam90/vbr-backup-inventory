@@ -1216,6 +1216,131 @@ Invoke-ProbeSection 'Backup nesting (#4)' {
         }
     }
 }
+# ---- Second-round probes (issue #22): read-only getters the first lab run found but
+# didn't call. $probeCall calls a method only when its name reads as a query (Is/Get/Find/Has)
+# and it has a no-argument overload; anything else is listed with its signature, not called.
+$probeCall = {
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return '<null object>' }
+    $m = Get-Safe { $Object.PSObject.Methods[$Name] }
+    if ($null -eq $m) { return '<absent>' }
+    $defs = @(Get-Safe { $m.OverloadDefinitions })
+    if ($Name -notmatch '^(Is|Get|Find|Has)' -or -not ($defs | Where-Object { $_ -match ('\b' + [regex]::Escape($Name) + '\(\)') })) {
+        return '<not called> ' + ($defs -join ' | ')
+    }
+    try { $r = $Object.$Name() } catch { return '<threw> ' + $_.Exception.Message }
+    if ($null -eq $r) { return '<null>' }
+    if ($r -is [string] -or $r -is [System.ValueType]) { return [string]$r }
+    $items = @($r)
+    return ('[{0}] count={1}' -f (Get-Safe { $r.GetType().FullName }), $items.Count)
+}
+$probeObjectDump = {
+    param($Value)
+    if ($null -eq $Value -or $Value -is [string] -or $Value -is [System.ValueType]) { return }
+    [void]$probe.AppendLine((Get-Safe { @($Value) | Select-Object -First 3 | Format-List * | Out-String -Width 250 }))
+}
+
+Invoke-ProbeSection 'Encryption methods (#22)' {
+    [void]$probe.AppendLine("==== Encryption methods on $($encSamples.Count) sampled backups")
+    foreach ($k in $encSamples.Keys) {
+        $eb = $encSamples[$k].Backup
+        $line = 'EncryptionState={0} | IsBackupWithEncryption={1} | IsExistsNonEncryptedObject={2} | GetUnencryptedObjects={3} | GetAllStorageAndMetaCryptoKeyIds={4}' -f
+            (Get-Safe { [string]$eb.EncryptionState }), (& $probeCall $eb 'IsBackupWithEncryption'), (& $probeCall $eb 'IsExistsNonEncryptedObject'),
+            (& $probeCall $eb 'GetUnencryptedObjects'), (& $probeCall $eb 'GetAllStorageAndMetaCryptoKeyIds')
+        [void]$probe.AppendLine(('== [{0}] JobType={1} | {2}' -f $k, (Get-Safe { [string]$eb.JobType }), $line))
+    }
+}
+
+Invoke-ProbeSection 'Chain format methods (#22)' {
+    $cfSeen = @{}
+    foreach ($b in $backups) {
+        $cp = Get-Safe { $b.GetParentOrThis() }
+        if ($null -eq $cp) { $cp = $b }
+        $cfKey = '{0}|TruePerVm={1}' -f (Get-Safe { [string]$cp.JobType }), (Get-Safe { [string]$cp.IsTruePerVmContainer })
+        if ($cfSeen.ContainsKey($cfKey) -or $cfSeen.Count -ge 12) { continue }
+        $cfSeen[$cfKey] = $true
+        [void]$probe.AppendLine(('==== Chain format methods [{0}] backup {1}: IsMixedSplitVmSingleStorageBackup={2} | GetPerVmState={3}' -f
+            $cfKey, (Get-Safe { [string]$cp.Id }), (& $probeCall $cp 'IsMixedSplitVmSingleStorageBackup'), (& $probeCall $cp 'GetPerVmState')))
+        & $probeObjectDump (Get-Safe { $cp.GetPerVmState() })
+    }
+}
+
+Invoke-ProbeSection 'Retention methods (#22)' {
+    # Backups with no live job first (where retention is the open question), then others, up to 12.
+    $rmList = [System.Collections.Generic.List[object]]::new()
+    foreach ($pass in 'NoLiveJob', 'Other') {
+        foreach ($b in $backups) {
+            if ($rmList.Count -ge 12) { break }
+            $jid = Get-Safe { [string]$b.JobId }
+            $noJob = (-not $jid) -or $jid -eq [string][guid]::Empty -or -not $jobById.ContainsKey($jid)
+            if (($pass -eq 'NoLiveJob') -ne $noJob) { continue }
+            if (-not $rmList.Contains($b)) { $rmList.Add($b) }
+        }
+    }
+    foreach ($b in $rmList) {
+        [void]$probe.AppendLine(('==== Retention methods: backup {0} JobType={1} | FindVeeamZipRetention={2} | IsJobExists={3} | FindJob={4} | FindParentJob={5}' -f
+            (Get-Safe { [string]$b.Id }), (Get-Safe { [string]$b.JobType }), (& $probeCall $b 'FindVeeamZipRetention'), (& $probeCall $b 'IsJobExists'),
+            (Get-Safe { [string]$b.FindJob().JobType }), (Get-Safe { [string]$b.FindParentJob().JobType })))
+        # One GFS storage of this backup or its first child: does it carry its own dates or hold?
+        $rmOwners = @($b) + @(Get-Safe { $b.FindChildBackups() } | Where-Object { $null -ne $_ } | Select-Object -First 1)
+        $rmGfs = $null
+        foreach ($o in $rmOwners) {
+            foreach ($st in @(Get-Safe { $o.GetAllStorages() })) {
+                $gp = Get-Safe { [string]$st.GfsPeriod }
+                if ($gp -and $gp -ne 'None') { $rmGfs = $st; break }
+            }
+            if ($rmGfs) { break }
+        }
+        if ($rmGfs) {
+            [void]$probe.AppendLine(('   GFS storage {0} GfsPeriod={1} | FindRetentionHold={2} | FindStorageGfsDates={3}' -f
+                (Get-Safe { [string]$rmGfs.Id }), (Get-Safe { [string]$rmGfs.GfsPeriod }), (& $probeCall $rmGfs 'FindRetentionHold'), (& $probeCall $rmGfs 'FindStorageGfsDates')))
+            & $probeObjectDump (Get-Safe { $rmGfs.FindStorageGfsDates() })
+        } else {
+            [void]$probe.AppendLine('   no GFS storage found on the backup or its first child')
+        }
+    }
+}
+
+Invoke-ProbeSection 'Backup copy links (#22)' {
+    $lcTypes = @('SimpleBackupCopyPolicy', 'SimpleBackupCopyParentWorker', 'BackupSync')
+    foreach ($j in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() } | Where-Object { $null -ne $_ -and $lcTypes -contains [string]$_.JobType } | Select-Object -First 20)) {
+        $fmt = { param($v) (@($v) | Where-Object { $null -ne $_ } | ForEach-Object { if ($_ -is [System.ValueType] -or $_ -is [string]) { [string]$_ } else { Get-Safe { [string]$_.Id } } }) -join ';' }
+        [void]$probe.AppendLine(('==== Copy links: job {0} JobType={1} Enabled={2} | LinkedJobs={3} | LinkedJobIds={4} | LinkedRepositoryIds={5} | LinkedBackupIds={6}' -f
+            (Get-Safe { [string]$j.Id }), (Get-Safe { [string]$j.JobType }), (Get-Safe { [string]$j.IsScheduleEnabled }),
+            (& $fmt (Get-Safe { $j.LinkedJobs })), (& $fmt (Get-Safe { $j.LinkedJobIds })), (& $fmt (Get-Safe { $j.LinkedRepositoryIds })), (& $fmt (Get-Safe { $j.LinkedBackupIds }))))
+    }
+}
+
+Invoke-ProbeSection 'Child backup parent links (#22)' {
+    $plSeen = @{}
+    foreach ($b in $backups) {
+        $pj = Get-Safe { [string]$b.JobType }
+        if ($plSeen.ContainsKey($pj) -or $plSeen.Count -ge 12) { continue }
+        $plKids = @(Get-Safe { $b.FindChildBackups() } | Where-Object { $null -ne $_ } | Select-Object -First 3)
+        if ($plKids.Count -eq 0) { continue }
+        $plSeen[$pj] = $true
+        foreach ($c in $plKids) {
+            [void]$probe.AppendLine(('==== Parent links: parent JobType={0} parent {1} | child {2} JobType={3} ParentBackupId={4} AnyParentId={5} HasTwoParents={6} SecondParentId={7}' -f
+                $pj, (Get-Safe { [string]$b.Id }), (Get-Safe { [string]$c.Id }), (Get-Safe { [string]$c.JobType }), (Get-Safe { [string]$c.ParentBackupId }),
+                (Get-Safe { [string]$c.AnyParentId }), (Get-Safe { [string]$c.HasTwoParents }), (Get-Safe { [string]$c.SecondParentId })))
+        }
+    }
+}
+
+Invoke-ProbeSection 'Backup server OS (#22)' {
+    # Get-VBRServer -Type Local returned nothing in the first run. Try the server info object
+    # and the managed-server entry that matches the session's server.
+    [void]$probe.AppendLine('==== Backup server: Get-VBRBackupServerInfo')
+    [void]$probe.AppendLine((Get-Safe { $serverInfo | Format-List * | Out-String -Width 250 }))
+    $bsName = Get-Safe { [string]$session.Server }
+    $bsAll = @(Get-Safe { Get-VBRServer -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+    [void]$probe.AppendLine("==== Backup server: Get-VBRServer returned $($bsAll.Count) servers; types: " + ((@($bsAll | ForEach-Object { Get-Safe { [string]$_.Type } }) | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', '))
+    foreach ($s in @($bsAll | Where-Object { (Get-Safe { [string]$_.Name }) -eq $bsName -or (Get-Safe { [string]$_.Type }) -eq 'Local' } | Select-Object -First 2)) {
+        [void]$probe.AppendLine("-- server entry Type=$(Get-Safe { [string]$s.Type }) (matches session or Local)")
+        [void]$probe.AppendLine((Get-Safe { $s | Format-List * | Out-String -Width 250 }))
+        [void]$probe.AppendLine((Get-Safe { $s.Info | Format-List * | Out-String -Width 250 }))
+    }
+}
 Set-Content -Path $probeTxt -Value $probe.ToString() -Encoding UTF8
 #endregion
 
