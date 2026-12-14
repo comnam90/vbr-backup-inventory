@@ -403,11 +403,42 @@ function Get-SobrTierColumns {
     }
 }
 
+# Row values for a repository or an extent: its immutability columns plus Kind, Name, Id, Type
+# and Sobr. Name and Type are read from $Repo (an extent's Repository); Type from $TypeProperty
+# (archive extents name it ArchiveType). Every read goes through Get-Safe.
+function Get-RepoRowValues {
+    param($Repo, [string]$Kind, $Id, [string]$Sobr, [string]$TypeProperty = 'Type')
+    $values = Get-ImmutabilityColumns $Repo
+    $values.Kind = $Kind
+    $values.Name = Get-Safe { $Repo.Name }
+    $values.Id   = $Id
+    $values.Type = Get-Safe { [string]$Repo.$TypeProperty }
+    $values.Sobr = $Sobr
+    $values
+}
+
+# One SOBR extent: its Repositories row, and $repoById entries under both the extent Id and its
+# repository Id, pointing back at the SOBR, so a backup whose RepositoryId names an extent still
+# resolves to its SOBR. $Extra adds the row values only that kind of extent has.
+function Add-ExtentRow {
+    param($Extent, [string]$Kind, $Sobr, [string]$SobrId, [string]$TypeProperty = 'Type', [hashtable]$Extra)
+    $repo = Get-Safe { $Extent.Repository }
+    $sobrName = Get-Safe { $Sobr.Name }
+    $extId = Get-Safe { $Extent.Id }
+    $values = Get-RepoRowValues $repo $Kind $extId $sobrName $TypeProperty
+    $values.ExtentStatus = Get-Safe { [string]$Extent.Status }
+    if ($Extra) { foreach ($k in $Extra.Keys) { $values[$k] = $Extra[$k] } }
+    $repoRows.Add((New-RepoRow $values))
+    foreach ($k in @([string]$extId, [string](Get-Safe { $repo.Id }))) {
+        if ($k -and $k -ne $SobrId) { $repoById[$k] = [pscustomobject]@{ Name = $values.Name; Kind = $Kind; Sobr = $sobrName; SobrId = $SobrId } }
+    }
+}
+
 foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) {
     if ($null -eq $r) { continue }
-    $repoById[[string]$r.Id] = [pscustomobject]@{ Name = $r.Name; Kind = 'Repository'; Sobr = $null }
-    $values = Get-ImmutabilityColumns $r
-    $values.Kind = 'Repository'; $values.Name = $r.Name; $values.Id = $r.Id; $values.Type = [string]$r.Type; $values.Sobr = $null
+    $values = Get-RepoRowValues $r 'Repository' (Get-Safe { $r.Id }) $null
+    $rId = [string]$values.Id
+    if ($rId) { $repoById[$rId] = [pscustomobject]@{ Name = $values.Name; Kind = 'Repository'; Sobr = $null } }
     $values.StandaloneEncryptionEnabled = Get-Safe {
         $perm = Get-VBREPPermission -Repository $r -WarningAction SilentlyContinue
         if ($null -ne $perm) { Get-SafeBool @($perm)[0] 'IsEncryptionEnabled' } else { $null }
@@ -417,49 +448,29 @@ foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyConti
 
 foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
     if ($null -eq $sobr) { continue }
-    $sobrId = [string]$sobr.Id
+    $sobrId = [string](Get-Safe { $sobr.Id })   # never $null: it keys the extent maps
+    $sobrName = Get-Safe { $sobr.Name }
     # SOBR entries win over a same-Id plain repository entry.
-    $repoById[$sobrId] = [pscustomobject]@{ Name = $sobr.Name; Kind = 'SOBR'; Sobr = $sobr.Name; SobrId = $sobrId }
+    if ($sobrId) { $repoById[$sobrId] = [pscustomobject]@{ Name = $sobrName; Kind = 'SOBR'; Sobr = $sobrName; SobrId = $sobrId } }
     $sobrValues = Get-SobrTierColumns $sobr
-    $sobrValues.Kind = 'SOBR'; $sobrValues.Name = $sobr.Name; $sobrValues.Id = $sobr.Id; $sobrValues.Type = 'ScaleOut'; $sobrValues.Sobr = $sobr.Name
+    $sobrValues.Kind = 'SOBR'; $sobrValues.Name = $sobrName; $sobrValues.Id = Get-Safe { $sobr.Id }; $sobrValues.Type = 'ScaleOut'; $sobrValues.Sobr = $sobrName
     $repoRows.Add((New-RepoRow $sobrValues))
 
-    # Extents are keyed by both the extent Id and its repository Id, and point back at the
-    # SOBR, so a backup whose RepositoryId names an extent still resolves to its SOBR.
     foreach ($ext in @(Get-Safe { $sobr.Extent })) {
         if ($null -eq $ext) { continue }
-        $values = Get-ImmutabilityColumns (Get-Safe { $ext.Repository })
-        $values.Kind = 'PerformanceExtent'; $values.Name = $ext.Repository.Name; $values.Id = $ext.Id; $values.Type = [string]$ext.Repository.Type; $values.Sobr = $sobr.Name
-        $values.ExtentStatus = Get-Safe { [string]$ext.Status }
-        $repoRows.Add((New-RepoRow $values))
-        foreach ($k in @([string]$ext.Id, [string](Get-Safe { $ext.Repository.Id }))) {
-            if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $ext.Repository.Name; Kind = 'PerformanceExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
-        }
+        Add-ExtentRow $ext 'PerformanceExtent' $sobr $sobrId
     }
 
     $cap = @(Get-Safe { Get-VBRCapacityExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $capacityExtentsBySobr[$sobrId] = $cap
     foreach ($c in $cap) {
-        $values = Get-ImmutabilityColumns (Get-Safe { $c.Repository })
-        $values.Kind = 'CapacityExtent'; $values.Name = $c.Repository.Name; $values.Id = $c.Id; $values.Type = [string]$c.Repository.Type; $values.Sobr = $sobr.Name
-        $values.ExtentStatus = Get-Safe { [string]$c.Status }
-        $values.SizeLimitGB = Get-SizeLimitGB (Get-Safe { $c.Repository })
-        $repoRows.Add((New-RepoRow $values))
-        foreach ($k in @([string]$c.Id, [string](Get-Safe { $c.Repository.Id }))) {
-            if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $c.Repository.Name; Kind = 'CapacityExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
-        }
+        Add-ExtentRow $c 'CapacityExtent' $sobr $sobrId -Extra @{ SizeLimitGB = Get-SizeLimitGB (Get-Safe { $c.Repository }) }
     }
 
     $arch = @(Get-Safe { Get-VBRArchiveExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $archiveExtentsBySobr[$sobrId] = $arch
     foreach ($a in $arch) {
-        $values = Get-ImmutabilityColumns (Get-Safe { $a.Repository })
-        $values.Kind = 'ArchiveExtent'; $values.Name = $a.Repository.Name; $values.Id = $a.Id; $values.Type = [string]$a.Repository.ArchiveType; $values.Sobr = $sobr.Name
-        $values.ExtentStatus = Get-Safe { [string]$a.Status }
-        $repoRows.Add((New-RepoRow $values))
-        foreach ($k in @([string]$a.Id, [string](Get-Safe { $a.Repository.Id }))) {
-            if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $a.Repository.Name; Kind = 'ArchiveExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
-        }
+        Add-ExtentRow $a 'ArchiveExtent' $sobr $sobrId -TypeProperty 'ArchiveType'
     }
 }
 Export-InventoryCsv $repoRows $repoCsv $repoColumns
@@ -1062,7 +1073,7 @@ foreach ($backup in $backups) {
                 $shadow = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($storage.Id, $ct.Id) }
                 if ($shadow -and (Get-Safe { $shadow.IsContentExternal })) {
                     $onCapacity = $true
-                    $capName    = $ct.Repository.Name
+                    $capName    = Get-Safe { $ct.Repository.Name }
                     break
                 }
             }
@@ -1072,7 +1083,7 @@ foreach ($backup in $backups) {
         if (-not $onCapacity -and $isExternal -and -not $onArchive) { $onCapacity = $true }
 
         $archName = $null
-        if ($onArchive -and $archExtents.Count -gt 0) { $archName = ($archExtents | ForEach-Object { $_.Repository.Name }) -join '; ' }
+        if ($onArchive -and $archExtents.Count -gt 0) { $archName = ($archExtents | ForEach-Object { Get-Safe { $_.Repository.Name } }) -join '; ' }
 
         $row = [pscustomobject][ordered]@{
             VbrServer          = $serverName
@@ -2144,7 +2155,7 @@ Invoke-ProbeSection 'Tier immutability and extent types (#8)' {
         # never the permission's users, type or key.
         $sobrPermErr = $null
         $sobrPerm = try { @(Get-VBREPPermission -Repository $sobr -WarningAction SilentlyContinue)[0] } catch { $sobrPermErr = $_.Exception.Message; $null }
-        [void]$probe.AppendLine(("==== SOBR '{0}': Get-VBREPPermission IsEncryptionEnabled={1} error={2}" -f $sobr.Name, (Get-Safe { $sobrPerm.IsEncryptionEnabled }), $sobrPermErr))
+        [void]$probe.AppendLine(("==== SOBR '{0}': Get-VBREPPermission IsEncryptionEnabled={1} error={2}" -f (Get-Safe { $sobr.Name }), (Get-Safe { $sobrPerm.IsEncryptionEnabled }), $sobrPermErr))
         foreach ($ext in @(Get-Safe { $sobr.Extent })) {
             if ($null -eq $ext) { continue }
             $r = Get-Safe { $ext.Repository }
