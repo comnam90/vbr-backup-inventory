@@ -49,6 +49,10 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureDup) ([ordered]@{
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternal) ([ordered]@{
     Kind = 'ExternalRepository'; Name = 'External-Azure-01'; Type = 'VeeamVaultAzureExternal'; Sobr = $null; IsVault = 'True' }) 'external repository row'
 Assert-Equal 1 @($run.Repo | Where-Object { $_.Id -eq $ids.RepoExternal }).Count 'external repository listed once'
+# No capacity or free space on an external repository (its container echoes used and 0); used space
+# from GetRepositoryBackupsSize; object lock read as immutability.
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternal) ([ordered]@{
+    CapacityBytes = $null; FreeBytes = $null; UsedBytes = [string](5 * 1GB); ImmutabilityEnabled = 'True' }) 'external repository space and object lock'
 Assert-Equal 0 @($run.Calls | Where-Object { $_ -eq 'Get-VBRExternalRepository' }).Count 'cmdlet not called when the class lists them'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalGet) ([ordered]@{
     Kind = 'ExternalRepository'; Name = 'External-Azure-02'; Type = 'VeeamVaultAzureExternal'; Sobr = $null; IsVault = 'True' }) 'external repository found by Get'

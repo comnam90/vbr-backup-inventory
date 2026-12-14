@@ -492,6 +492,15 @@ function Get-RepoRowValues {
     # GetRepositoryBackupsSize doesn't count data offloaded to a capacity or archive extent: it read 0 on extents
     # holding 95-156 GB (12.3.2.3617, 13.1.2.57). Empty says it couldn't be read; 0 would say the extent is empty.
     if ($Kind -eq 'CapacityExtent' -or $Kind -eq 'ArchiveExtent') { $space.UsedBytes = $null }
+    # An external repository (Veeam Backup for Azure/AWS/Google storage) has no capacity: its
+    # container echoes used space as capacity with 0 free (13.1.2.57), or 0 and 0 (12.3.2.3617).
+    # Its lock is ObjectLockEnabled (True on a Vault container, 13.1.2.57), which the immutability
+    # read above doesn't see.
+    if ($Kind -eq 'ExternalRepository') {
+        $space.CapacityBytes = $null; $space.FreeBytes = $null
+        $lock = Get-SafeBool $Repo 'ObjectLockEnabled'
+        if ($null -ne $lock) { $values.ImmutabilityEnabled = $lock }
+    }
     foreach ($k in $space.Keys) { $values[$k] = $space[$k] }
     $values
 }

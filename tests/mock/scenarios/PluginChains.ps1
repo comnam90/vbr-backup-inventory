@@ -59,7 +59,10 @@ $null = New-MockBackup -Listed -Id $ids.BackupVmbNoPlat -Name 'Job-Vmb-Unknown-0
 # External repositories (13.1.2.57): Get-VBRExternalRepository throws, CExternalRepository.GetAll
 # lists the first, and only CExternalRepository.Get finds the second.
 $global:MockVbr.ExternalRepositoriesThrow = $true
-$null = Add-MockExternalRepository $ids.RepoExternal 'External-Azure-01'
+$extRepo = Add-MockExternalRepository $ids.RepoExternal 'External-Azure-01'
+# Its container reads capacity = used and free 0 (13.1.2.57; 0 and 0 on 12.3.2.3617): no real capacity.
+Add-MockContainer $extRepo (5 * $GB) 0
+[MockVbr.Store]::BackupsSizeById[$ids.RepoExternal] = 5 * $GB
 $null = Add-MockExternalRepository $ids.RepoExternalGet 'External-Azure-02' -NotInGetAll
 
 # Azure IaaS backup: imported, JobId all zeros, a policy tag that is no job's Id, platform False,
