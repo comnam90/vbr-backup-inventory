@@ -514,21 +514,24 @@ foreach ($backup in $backups) {
             $probeSamples[$probeKey] = @{ Rp = $rp; Storage = $storage; Backup = $backup.Name }
         }
 
-        # Encryption probe (#6): oldest and newest point of up to 25 backups, with the
+        # Encryption probe (#6): oldest and newest point of up to 60 backups, with the
         # capacity-tier shadow storage if found, so a backup encrypted partway shows both states.
-        $encKey = [string]$backup.Id
-        $encWhen = Get-Safe { $rp.CreationTimeUtc }
-        $encShadow = if ($onCapacity) { $shadow } else { $null }
-        $encItem = @{ Rp = $rp; Storage = $storage; Shadow = $encShadow; When = $encWhen }
-        if (-not $encSamples.ContainsKey($encKey)) {
-            if ($encSamples.Count -lt 25) {
-                $encSamples[$encKey] = @{ Backup = $backup; Oldest = $encItem; Newest = $encItem }
+        # Guarded: probe capture must never stop the restore-point collection.
+        try {
+            $encKey = [string]$backup.Id
+            $encWhen = Get-Safe { $rp.CreationTimeUtc }
+            $encShadow = if ($onCapacity) { $shadow } else { $null }
+            $encItem = @{ Rp = $rp; Storage = $storage; Shadow = $encShadow; When = $encWhen }
+            if (-not $encSamples.ContainsKey($encKey)) {
+                if ($encSamples.Count -lt 60) {
+                    $encSamples[$encKey] = @{ Backup = $backup; Oldest = $encItem; Newest = $encItem }
+                }
+            } else {
+                $e = $encSamples[$encKey]
+                if ($encWhen -and $e.Oldest.When -and $encWhen -lt $e.Oldest.When) { $e.Oldest = $encItem }
+                if ($encWhen -and $e.Newest.When -and $encWhen -gt $e.Newest.When) { $e.Newest = $encItem }
             }
-        } else {
-            $e = $encSamples[$encKey]
-            if ($encWhen -and $e.Oldest.When -and $encWhen -lt $e.Oldest.When) { $e.Oldest = $encItem }
-            if ($encWhen -and $e.Newest.When -and $encWhen -gt $e.Newest.When) { $e.Newest = $encItem }
-        }
+        } catch {}
     }
 }
 Write-Progress -Activity 'Collecting restore points' -Completed
@@ -725,8 +728,22 @@ Invoke-ProbeSection 'Retention: orphaned and imported backups (#5)' {
     # JobNotFound), list every member whose name looks retention-related (methods listed, not
     # called), try the job named by BackupPolicyTag, and do the same search on one GFS storage.
     $retMemberPattern = 'Retain|Retention|Gfs|GFS|Option|Policy|Expir|Keep|Deleted|Job'
-    foreach ($bkey in @($backupSamples.Keys | Where-Object { $_ -match '\|(NoJob|JobNotFound)$' })) {
-        $ob = $backupSamples[$bkey]
+    # Every backup with no live job (up to 10), not $backupSamples: an orphaned and an imported
+    # backup can share a JobType|JobLinkState key (both NoJob), and one would hide the other.
+    $retOrphans = [ordered]@{}
+    foreach ($b in $backups) {
+        if ($retOrphans.Count -ge 10) { break }
+        $rop = Get-Safe { $b.GetParentOrThis() }
+        if ($null -eq $rop) { $rop = $b }
+        $ropId = Get-Safe { [string]$rop.Id }
+        if (-not $ropId -or $retOrphans.Contains($ropId)) { continue }
+        $ropJob = Get-Safe { [string]$rop.JobId }
+        $ropState = if (-not $ropJob -or $ropJob -eq [string][guid]::Empty) { 'NoJob' } elseif (-not $jobById.ContainsKey($ropJob)) { 'JobNotFound' } else { $null }
+        if ($ropState) { $retOrphans[$ropId] = @{ Key = ('{0}|{1}' -f (Get-Safe { [string]$rop.JobType }), $ropState); Backup = $rop } }
+    }
+    foreach ($ropId in $retOrphans.Keys) {
+        $bkey = $retOrphans[$ropId].Key
+        $ob = $retOrphans[$ropId].Backup
         [void]$probe.AppendLine("==== Retention: orphan/imported backup [$bkey] '$($ob.Name)' IsImported=$(Get-Safe { $ob.IsImported })")
         [void]$probe.AppendLine('-- CBackup members matching pattern')
         [void]$probe.AppendLine((Get-Safe { $ob | Get-Member -Force | Where-Object { $_.Name -match $retMemberPattern } | Format-Table Name, MemberType, Definition -AutoSize -Wrap | Out-String -Width 250 }))
