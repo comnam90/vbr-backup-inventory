@@ -1500,10 +1500,9 @@ $backupHeader = @(
     # #36 identity and parent link
     'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
-    'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
+    'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead') +
     # #37 retention: $jobRetentionColumns, then RetentionSource
-    'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
-    'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
+    $jobRetentionColumns + @('RetentionSource',
     # #42 application policy matched by name
     'PolicyName', 'PolicyId',
     # #36 storage summary
