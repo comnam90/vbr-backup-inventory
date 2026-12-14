@@ -23,3 +23,9 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) ([ordered]@{
 
 # Not applicable stays empty whatever the state reads.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAgent) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) 'agent backup'
+
+# Legacy with SplitState Undefined: the format can't be told, so ChainFormat is empty and the
+# SDK's text is kept.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupDetached) ([ordered]@{
+    ChainFormat = $null; PerVmStateRaw = 'Legacy (JobLvl backup is true per vm, but worker backups is not); Undefined (SplitState by actual backup)'
+}) 'undefined split state'

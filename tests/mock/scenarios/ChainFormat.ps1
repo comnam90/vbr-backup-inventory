@@ -19,3 +19,9 @@ Add-MockMethod $cfBroken 'GetPerVmState' {
     [pscustomobject]@{ PerVmState = 'Legacy (JobLvl backup is not TruePerVm container)'; SplitState = 'SingleStorage (SplitState by actual backup)' }
 }
 Add-MockMethod $cfBroken 'IsMixedSplitVmSingleStorageBackup' { $true }
+
+# Job-Copy-01 (detached): Legacy with SplitState Undefined, as VBR reports an empty, jobless copy
+# backup with no files to judge by (13.2.0.193). The format can't be told: ChainFormat empty.
+Add-MockMethod (Get-MockBackupById $ids.BackupDetached) 'GetPerVmState' {
+    [pscustomobject]@{ PerVmState = 'Legacy (JobLvl backup is true per vm, but worker backups is not)'; SplitState = 'Undefined (SplitState by actual backup)' }
+}

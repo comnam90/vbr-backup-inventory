@@ -1537,8 +1537,9 @@ function Get-BackupChainFormat {
         if ($perVmToken -eq 'TruePerVm') { $format = 'PerMachine' }
         elseif ($perVmToken -eq 'Legacy' -and $splitToken -eq 'SingleStorage') { $format = 'SingleFile' }
         # Provisional until a format 2 chain is seen in a lab (#22). Legacy with no SplitState
-        # stays empty.
-        elseif ($perVmToken -eq 'Legacy' -and $splitToken) { $format = 'PerMachineSingleMetadata' }
+        # stays empty, and so does SplitState Undefined: VBR reads it on an empty, jobless copy
+        # backup with no files to judge by (13.2.0.193), so the format can't be told.
+        elseif ($perVmToken -eq 'Legacy' -and $splitToken -and $splitToken -ne 'Undefined') { $format = 'PerMachineSingleMetadata' }
     }
     # State unreadable: IsTruePerVmContainer is True only on the parent of a per-machine chain
     # (13.1.2.57, 13.2.0.193).
