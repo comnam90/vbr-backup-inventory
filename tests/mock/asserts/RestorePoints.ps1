@@ -11,7 +11,9 @@ Assert-HeaderStartsWith $run.Files.Rp @(
     'OnArchiveTier', 'ArchiveExtent', 'IsAvailable', 'IsCorrupted', 'IsConsistent', 'HealthStatus', 'StorageId',
     'BackupSizeBytes', 'DataSizeBytes', 'DedupRatio', 'CompressRatio', 'SourceSizeBytes', 'StorageFile',
     # #38
-    'IsEncrypted') 'RestorePoints'
+    'IsEncrypted',
+    # spec #27: the console's job type label
+    'JobTypeName') 'RestorePoints'
 
 # 4 vm-app-01 + 2 vm-db-01 + 2 copies + 1 imported + 1 orphaned + 2 ahv-vm-01. The SQL plug-in
 # backup is refused and the tape backup skipped, so neither has rows.
@@ -34,7 +36,7 @@ Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAppFull) ([ordered]@{
     IsAvailable = 'True'; IsCorrupted = 'False'; IsConsistent = 'True'; HealthStatus = 'Ok'
     StorageId = 'e1000000-0000-0000-0000-000000000002'; BackupSizeBytes = '22548578304'; DataSizeBytes = '55834574848'
     DedupRatio = '50'; CompressRatio = '80'; SourceSizeBytes = '107374182400'; StorageFile = 'vm-app-01D2026-11-01T220000_C3D4.vbk'
-    IsEncrypted = 'False'
+    IsEncrypted = 'False'; JobTypeName = 'VMware Backup'
 }) 'vm-app-01 full (performance + capacity)'
 
 Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAppYearly) ([ordered]@{
@@ -103,3 +105,7 @@ Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointDbFull) ([ordered]@{ IsE
 Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointDbInc1) ([ordered]@{ IsEncrypted = 'True' }) 'vm-db-01 increment encrypted'
 Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointCopyFull) ([ordered]@{ IsEncrypted = 'True' }) 'copy full encrypted'
 Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointCopyMonth) ([ordered]@{ IsEncrypted = 'False' }) 'copy monthly from before encryption'
+
+# JobTypeName: the top-level backup's TypeToString (the console's label).
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointCopyFull) ([ordered]@{ JobTypeName = 'Backup Copy' }) 'copy point job type label'
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAhvFull) ([ordered]@{ JobTypeName = 'Nutanix AHV Backup' }) 'AHV point job type label (from the parent)'

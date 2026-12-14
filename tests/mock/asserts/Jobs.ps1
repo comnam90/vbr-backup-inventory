@@ -7,7 +7,11 @@ $moveColumns = @('EncryptionEnabled', 'BackupMethod', 'SyntheticFullEnabled', 'C
 # Spec #27 order: copy (#33), target (#32), agent (#33).
 $copyTargetAgentColumns = @('CopyMode', 'CopySourceJobNames', 'CopySourceJobIds', 'CopySourceRepositoryNames', 'CopySourceRepositoryIds',
     'TargetRepositoryName', 'TargetRepositoryId', 'AgentJobMode')
-Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns + $moveColumns + $copyTargetAgentColumns) 'Jobs'
+Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns + $moveColumns + $copyTargetAgentColumns + @('JobTypeName')) 'Jobs'
+# JobTypeName: the job object's TypeToString; empty when the source has none (the tape job).
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobVm) ([ordered]@{ JobTypeName = 'VMware Backup' }) 'VM job type label'
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAhv) ([ordered]@{ JobTypeName = 'Nutanix AHV Backup' }) 'AHV job type label'
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobTape) ([ordered]@{ JobTypeName = $null }) 'tape job has no label'
 # Job-VM-Daily is returned by GetAll() and Get-VBRJob, and three more jobs by GetAll() and a
 # typed cmdlet: one row each, from the first source.
 Assert-Equal 16 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'

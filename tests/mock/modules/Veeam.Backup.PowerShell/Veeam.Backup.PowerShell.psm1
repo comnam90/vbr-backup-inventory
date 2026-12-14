@@ -107,16 +107,35 @@ function Get-VBRBackup {
 }
 
 # Points of the backup and of its children (a parent lists its children's points, as on a
-# real server), plus any ForeignPoints listed for it. A backup in RefusedBackups throws, like a plug-in backup does.
+# real server), plus any ForeignPoints listed for it. A backup in RefusedBackups throws, like a
+# plug-in backup does; one in ReturnsAllPoints returns every point, as an empty backup does
+# (13.1.2.57). With no -Backup, every point on the server; that call fails as a whole while any
+# backup can't be read (any RefusedBackups entry) or SweepError is set.
 function Get-VBRRestorePoint {
     [CmdletBinding()] param($Backup, [string[]]$Name)
+    if (-not $PSBoundParameters.ContainsKey('Backup')) {
+        Add-MockCall 'Get-VBRRestorePoint (all)'
+        if ($global:MockVbr.SweepError) { throw $global:MockVbr.SweepError }
+        foreach ($k in $global:MockVbr.RefusedBackups.Keys) { throw ('Mock sweep failed: ' + $global:MockVbr.RefusedBackups[$k]) }
+        foreach ($p in $global:MockVbr.Points) { $p }
+        return
+    }
     Add-MockCall 'Get-VBRRestorePoint'
     $bid = [string]$Backup.Id
     if ($global:MockVbr.RefusedBackups.ContainsKey($bid)) { throw $global:MockVbr.RefusedBackups[$bid] }
+    if ($global:MockVbr.ReturnsAllPoints.ContainsKey($bid)) { foreach ($p in $global:MockVbr.Points) { $p }; return }
     $owners = @($bid) + @($global:MockVbr.AllBackups | Where-Object { [string]$_.ParentBackupId -eq $bid } | ForEach-Object { [string]$_.Id })
     $global:MockVbr.Points | Where-Object { $owners -contains [string]$_.BackupId }
     # Other backups' points, as Get-VBRRestorePoint -Backup can return on a real server.
     if ($global:MockVbr.ForeignPoints.ContainsKey($bid)) { foreach ($p in $global:MockVbr.ForeignPoints[$bid]) { $p } }
+}
+
+# Tape-held parent backups (obsolete on 13.1: it may disappear, so a scenario makes it throw).
+function Get-VBRTapeBackup {
+    [CmdletBinding()] param()
+    Add-MockCall 'Get-VBRTapeBackup'
+    if ($global:MockVbr.TapeBackupsThrow) { throw 'Mock: tape backups could not be listed.' }
+    Get-MockList 'TapeBackups'
 }
 
 function Get-VBRSOBRObjectStorageBackup {
