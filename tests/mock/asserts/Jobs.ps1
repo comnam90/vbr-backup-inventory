@@ -7,7 +7,7 @@ $moveColumns = @('EncryptionEnabled', 'BackupMethod', 'SyntheticFullEnabled', 'C
 Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns + $moveColumns) 'Jobs'
 # Job-VM-Daily is returned by GetAll() and Get-VBRJob, and three more jobs by GetAll() and a
 # typed cmdlet: one row each, from the first source.
-Assert-Equal 11 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
+Assert-Equal 12 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
 
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobVm) ([ordered]@{ JobName = 'Job-VM-Daily'; JobType = 'Backup'; Enabled = 'True'; Source = 'CBackupJob.GetAll' }) 'VM job'
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{ JobName = 'Job-Copy-01'; JobType = 'SimpleBackupCopyPolicy'; Enabled = 'False'; Source = 'CBackupJob.GetAll' }) 'disabled copy job'

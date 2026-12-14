@@ -5,6 +5,8 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
+    'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
+    'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
     'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
     # #38 encryption rollup
     'EncryptionRollup', 'EncryptedFileCount') 'Backups'
@@ -14,7 +16,8 @@ Assert-HeaderStartsWith $run.Files.Backups @(
 # two AHV children. The agent child is both listed and found as a child, and appears once.
 $expectedBackups = @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb, $ids.BackupCopy, $ids.BackupImported,
     $ids.BackupOrphan, $ids.BackupSql, $ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupBroken,
-    $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2)
+    $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2, $ids.BackupDetached, $ids.BackupDetachedGet, $ids.BackupProxmox,
+    $ids.BackupAhvNoJob, $ids.BackupPluginCopy)
 foreach ($e in $expectedBackups) { Assert-Equal 1 @($run.Backups | Where-Object { $_.BackupId -eq $e }).Count "backup $e has one row" }
 Assert-Equal @($run.Backups | ForEach-Object BackupId | Sort-Object -Unique).Count $run.Backups.Count 'each backup appears once'
 Assert-Equal $null (Find-Row $run.Backups 'BackupId' $ids.BackupTape) 'no row for the tape backup'
@@ -116,6 +119,59 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvVm2) ([ordered]@{
 # Totals: rows with no parent count every file once (6 + 2 + 1 + 1 + 2 + 2 + 2 files).
 $top = @($run.Backups | Where-Object { -not $_.ParentBackupId -and $expectedBackups -contains $_.BackupId })
 Assert-Equal 16 (($top | Where-Object { $_.StorageFileCount } | Measure-Object StorageFileCount -Sum).Sum) 'files counted once across rows with no parent'
+
+# ---- Retention (#37): flows down from the parent's job. Expected values are the Jobs asserts'.
+$noRetention = [ordered]@{
+    RetentionType = $null; RetentionValue = $null; GfsWeekly = $null; GfsMonthly = $null; GfsYearly = $null
+    DeletedItemsRetentionEnabled = $null; DeletedItemsRetentionDays = $null; LongTermRetentionType = $null; LongTermRetentionValue = $null }
+function New-Expected { param($Source, $Values) $e = [ordered]@{}; foreach ($k in $Values.Keys) { $e[$k] = $Values[$k] }; $e.RetentionSource = $Source; $e }
+
+# Linked: the parent and both per-machine children (all-zero JobId of their own) read the job's values.
+$vmRetention = [ordered]@{
+    RetentionType = 'Days'; RetentionValue = '14'; GfsWeekly = '4'; GfsMonthly = '12'; GfsYearly = '0'
+    DeletedItemsRetentionEnabled = 'True'; DeletedItemsRetentionDays = '30'; LongTermRetentionType = $null; LongTermRetentionValue = $null }
+foreach ($b in @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) (New-Expected 'Job' $vmRetention) "linked retention $b"
+}
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupCopy) (New-Expected 'Job' ([ordered]@{
+    RetentionType = 'RestorePoints'; RetentionValue = '10'; GfsWeekly = '0'; GfsMonthly = '0'; GfsYearly = '0'
+    DeletedItemsRetentionEnabled = 'False'; DeletedItemsRetentionDays = '14' })) 'linked copy retention'
+
+# Detached: the former job's current settings, whether the job is listed or only found by its Id.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupDetached) (New-Expected 'FormerJob' ([ordered]@{
+    JobLinkState = 'NoJob'; BackupIsImported = 'False'
+    RetentionType = 'RestorePoints'; RetentionValue = '10'; GfsWeekly = '0'; GfsMonthly = '0'; GfsYearly = '0'
+    DeletedItemsRetentionEnabled = 'False'; DeletedItemsRetentionDays = '14'; LongTermRetentionType = $null; LongTermRetentionValue = $null })) 'detached from a listed job'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupDetachedGet) (New-Expected 'FormerJob' ([ordered]@{
+    JobLinkState = 'NoJob'; RetentionType = 'Days'; RetentionValue = '5'; GfsWeekly = '2'; GfsMonthly = '0'; GfsYearly = '1'
+    DeletedItemsRetentionEnabled = 'False'; DeletedItemsRetentionDays = '14' })) 'detached from a job only CBackupJob::Get finds'
+
+# Imported: None, even though its policy tag names a job that still exists. Orphaned: Unknown.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupImported) (New-Expected 'None' $noRetention) 'imported retention'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupOrphan) (New-Expected 'Unknown' $noRetention) 'orphaned retention'
+
+# Hypervisor plug-in backups take their job's values like a VM backup. AHV's GFS can't be read:
+# empty cells, the run completes. Children take the parent's values.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupProxmox) (New-Expected 'Job' ([ordered]@{
+    RetentionType = 'Days'; RetentionValue = '21'; GfsWeekly = '0'; GfsMonthly = '3'; GfsYearly = '0'
+    DeletedItemsRetentionEnabled = 'False'; DeletedItemsRetentionDays = '14' })) 'linked Proxmox retention'
+foreach ($b in @($ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) (New-Expected 'Job' ([ordered]@{
+        RetentionType = 'Days'; RetentionValue = '9'; GfsWeekly = $null; GfsMonthly = $null; GfsYearly = $null
+        DeletedItemsRetentionEnabled = 'False'; DeletedItemsRetentionDays = '14' })) "AHV retention (GFS unreadable) $b"
+}
+# Linked to a job whose retention can't be read (listed only by a typed cmdlet): Job, cells empty.
+foreach ($b in @($ids.BackupAgent, $ids.BackupAgentHost)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) (New-Expected 'Job' $noRetention) "agent retention unreadable $b"
+}
+# Application plug-in backup: its source is decided by #42 (PolicyByName/PluginSide); empty until then.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupSql) (New-Expected $null $noRetention) 'SQL plug-in retention not set yet'
+# No job Id and no policy tag: Unknown.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) (New-Expected 'Unknown' $noRetention) 'no job link retention'
+# Unknown, not FormerJob, although each policy tag names a live job: an AHV backup with no job Id,
+# and a plug-in backup copy whose job isn't found.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvNoJob) (New-Expected 'Unknown' $noRetention) 'AHV backup with no job Id'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPluginCopy) (New-Expected 'Unknown' $noRetention) 'plug-in backup copy, job not found'
 
 # Encryption rollup (#38): from each file's own CStorage.IsEncrypted, each file once; a parent
 # covers its children's files. vm-db-01's files are encrypted, vm-app-01's are not.

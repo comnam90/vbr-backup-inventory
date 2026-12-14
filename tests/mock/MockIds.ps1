@@ -34,6 +34,8 @@ $ids = @{
     JobNasMissing   = 'c1000000-0000-0000-0000-00000000000a'   # Job-NAS-02: GetAll only, NAS cmdlet doesn't return it
     JobNasOnly      = 'c1000000-0000-0000-0000-00000000000b'   # Job-NAS-03: only Get-VBRUnstructuredBackupJob, long-term off
     JobDeleted      = 'c1000000-0000-0000-0000-0000000000ff'   # named by the orphaned backup; no such job
+    JobProxmox      = 'c1000000-0000-0000-0000-00000000000c'   # Job-Proxmox-01, hypervisor plug-in (GetAll)
+    JobFormer       = 'c1000000-0000-0000-0000-00000000000d'   # Job-VM-Former: GetAll doesn't list it, CBackupJob::Get finds it
 
     # Backups
     BackupVm        = 'b1000000-0000-0000-0000-000000000001'   # Job-VM-Daily, per-machine parent on SOBR-Main
@@ -48,6 +50,11 @@ $ids = @{
     BackupAgent     = 'b1000000-0000-0000-0000-00000000000a'   # Job-Agent-01, EpAgentBackup parent
     BackupAgentHost = 'b1000000-0000-0000-0000-00000000000b'   # its EpAgentManagement child, listed, IsChildBackup False
     BackupBroken    = 'b1000000-0000-0000-0000-00000000000c'   # points and storage files both unreadable
+    BackupDetached  = 'b1000000-0000-0000-0000-00000000000d'   # detached from Job-Copy-01 (listed job)
+    BackupDetachedGet = 'b1000000-0000-0000-0000-00000000000e' # detached from Job-VM-Former (found only by CBackupJob::Get)
+    BackupProxmox   = 'b1000000-0000-0000-0000-00000000000f'   # Job-Proxmox-01, linked hypervisor plug-in backup
+    BackupAhvNoJob  = 'b1000000-0000-0000-0000-000000000010'   # AHV backup with no JobId; its policy tag names a live job
+    BackupPluginCopy = 'b1000000-0000-0000-0000-000000000011'  # plug-in backup copy, job not found; tag names a live job
 
     # Workloads (ObjectId)
     WlApp           = 'f1000000-0000-0000-0000-000000000001'   # vm-app-01

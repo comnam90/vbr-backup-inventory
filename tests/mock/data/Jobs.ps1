@@ -69,6 +69,10 @@ $null = Add-MockJob (New-MockCBackupJob $ids.JobCopy 'Job-Copy-01' 'SimpleBackup
 # Option tree without a GfsPolicy: GFS unreadable, short-term retention still read.
 # No synthetic and no active full: forever forward incremental.
 $null = Add-MockJob (New-MockCBackupJob $ids.JobAhv 'Job-AHV-01' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Nutanix AHV Backup' } -Options (New-MockOptionTree -Days 9 -Cycles 7 -SyntheticOn $false))
+# Proxmox hypervisor plug-in job: GetAll only, retention in the same option tree as a VM job.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobProxmox 'Job-Proxmox-01' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Proxmox Backup' } -Options (New-MockOptionTree -Days 21 -Cycles 7 -Gfs @{ On = $true; Weekly = @($false, 1); Monthly = @($true, 3); Yearly = @($false, 1) }))
+# A job GetAll() doesn't return but CBackupJob::Get(Id) finds: the former job of a detached backup.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobFormer 'Job-VM-Former' 'Backup' -Options (New-MockOptionTree -Days 5 -Cycles 7 -Gfs @{ On = $true; Weekly = @($true, 2); Monthly = @($false, 6); Yearly = @($true, 1) })) -NotInGetAll
 # Agent job listed by GetAll and by Get-VBRComputerBackupJob (separate objects, same Id).
 # Its tree has no BackupTargetOptions (method unreadable) and says synthetic full on; the
 # agent's own options say synthetic off and compact on, and those win.
