@@ -269,9 +269,9 @@ foreach ($src in $jobQueries.Keys) {
         $jobById[$jid] = [pscustomobject][ordered]@{
             JobId      = $jid
             JobName    = Get-Safe { [string]$j.Name }
-            JobType    = Get-Safe { [string](Get-FirstProperty $j @('JobType', 'Type', 'TypeToString')) }
+            JobType    = Get-Safe { [string](Get-FirstProperty $j @('JobType', 'Type', 'TypeToString', 'ApplicationType')) }
             # Schedule switched off = the job is disabled in the console.
-            Enabled    = Get-Safe { $v = Get-FirstProperty $j @('IsScheduleEnabled', 'JobEnabled', 'IsEnabled', 'Enabled'); if ($null -ne $v) { [bool]$v } else { $null } }
+            Enabled    = Get-Safe { $v = Get-FirstProperty $j @('IsScheduleEnabled', 'JobEnabled', 'IsEnabled', 'Enabled', 'ScheduleEnabled'); if ($null -ne $v) { [bool]$v } else { $null } }
             Source     = $src
         }
     }
@@ -1035,7 +1035,10 @@ Invoke-ProbeSection 'Plug-in backups (#10)' {
     $listedBackupIds = @{}
     foreach ($b in $backups) { $bid = Get-Safe { [string]$b.Id }; if ($bid) { $listedBackupIds[$bid] = $true } }
     [void]$probe.AppendLine("==== Plug-in backups refused by Get-VBRRestorePoint: $($pluginBackups.Count)")
-    foreach ($pb in @($pluginBackups | Select-Object -First 3)) {
+    # One sample per backup type, so a plug-in copy isn't crowded out by several SQL backups.
+    $pluginByType = [ordered]@{}
+    foreach ($x in $pluginBackups) { $ptype = [string](Get-Safe { [string]$x.JobType }); if (-not $pluginByType.Contains($ptype)) { $pluginByType[$ptype] = $x } }
+    foreach ($pb in @($pluginByType.Values | Select-Object -First 8)) {
         [void]$probe.AppendLine("==== Plug-in backup [$(Get-Safe { [string]$pb.Id })]")
         [void]$probe.AppendLine(('TypeToString={0} | JobType={1} | IsChildBackup={2} | JobId={3} | RepositoryId={4}' -f `
             (Get-Safe { [string]$pb.TypeToString }), (Get-Safe { [string]$pb.JobType }), (Get-Safe { [string]$pb.IsChildBackup }),
@@ -1046,9 +1049,11 @@ Invoke-ProbeSection 'Plug-in backups (#10)' {
         $all = @()
         try { $all = @($pb.GetAllChildBackupsIncludingThis() | Where-Object { $null -ne $_ }) }
         catch { [void]$probe.AppendLine("GetAllChildBackupsIncludingThis threw: $($_.Exception.Message)") }
-        $children = @($all | Where-Object { Get-Safe { [bool]$_.IsChildBackup } })
         $found = @(Get-Safe { $pb.FindChildBackups() } | Where-Object { $null -ne $_ })
-        [void]$probe.AppendLine(('-- GetAllChildBackupsIncludingThis={0} IsChildBackup={1} FindChildBackups={2}' -f $all.Count, $children.Count, $found.Count))
+        # IsChildBackup can read False on a real child, so take everything but the backup itself.
+        $pbId = Get-Safe { [string]$pb.Id }
+        $children = @(@($all) + @($found) | Where-Object { (Get-Safe { [string]$_.Id }) -ne $pbId } | Sort-Object -Property Id -Unique)
+        [void]$probe.AppendLine(('-- GetAllChildBackupsIncludingThis={0} Children={1} FindChildBackups={2}' -f $all.Count, $children.Count, $found.Count))
         foreach ($c in @($children | Select-Object -First 2)) {
             $cid = Get-Safe { [string]$c.Id }
             [void]$probe.AppendLine(('-- Child [{0}] listed by Get-VBRBackup={1} RepositoryId={2}' -f $cid, $listedBackupIds.ContainsKey([string]$cid), (Get-Safe { [string]$c.RepositoryId })))
