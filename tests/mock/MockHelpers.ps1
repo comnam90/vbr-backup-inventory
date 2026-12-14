@@ -33,7 +33,7 @@ $global:MockVbr = @{
     Calls                = (New-Object System.Collections.Generic.List[string])
 }
 foreach ($c in 'Get-VBRJob', 'Get-VBRBackupCopyJob', 'Get-VBRComputerBackupJob', 'Get-VBRComputerBackupCopyJob',
-    'Get-VBRUnstructuredBackupJob', 'Get-VBRNASBackupCopyJob', 'Get-VBRPluginJob', 'Get-VBRApplicationBackupJob') {
+    'Get-VBRUnstructuredBackupJob', 'Get-VBRNASBackupCopyJob', 'Get-VBRPluginJob', 'Get-VBRApplicationBackupJob', 'Get-VBRTapeJob') {
     $global:MockVbr.TypedJobs[$c] = (New-Object System.Collections.Generic.List[object])
 }
 

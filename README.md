@@ -115,8 +115,8 @@ An empty cell means the value doesn't apply or couldn't be read.
 |---|---|
 | `JobId`, `JobName`, `JobType` | The job's Id, name and VBR job type (`ApplicationType` for application policies). |
 | `Enabled` | `True` or `False`: whether the job's schedule is on. |
-| `Source` | The query that listed the job first. |
-| `RetentionType` | `Days` or `RestorePoints`. Empty on replicas, NAS backup copies, and standalone and per-host plug-in jobs, whose retention is set on the plug-in side. |
+| `Source` | The query that listed the job first. Backup-to-tape jobs come only from `Get-VBRTapeJob`; their retention, Move-blocking and copy columns are empty. |
+| `RetentionType` | `Days` or `RestorePoints`. Empty on replicas, NAS backup copies, tape jobs, and standalone and per-host plug-in jobs, whose retention is set on the plug-in side. |
 | `RetentionValue` | The number of days or restore points `RetentionType` names. NAS jobs: the short-term retention. Application policies: their retention in days. |
 | `GfsWeekly`, `GfsMonthly`, `GfsYearly` | How many weekly, monthly and yearly GFS backups are kept. `0` when off: a period counts only when both the job's GFS switch and the period's switch are on. Empty on NAS jobs and where retention is empty. |
 | `DeletedItemsRetentionEnabled` | `True` or `False`: whether data of workloads removed from the job is deleted after `DeletedItemsRetentionDays`. Empty on NAS jobs and application policies. |

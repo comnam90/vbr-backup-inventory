@@ -90,6 +90,7 @@ function Get-VBRUnstructuredBackupJob   { [CmdletBinding()] param([string[]]$Nam
 function Get-VBRNASBackupCopyJob        { [CmdletBinding()] param([string[]]$Name) Get-MockTypedJobs 'Get-VBRNASBackupCopyJob' }
 function Get-VBRPluginJob               { [CmdletBinding()] param([string[]]$Name) Get-MockTypedJobs 'Get-VBRPluginJob' }
 function Get-VBRApplicationBackupJob    { [CmdletBinding()] param([string[]]$Name) Get-MockTypedJobs 'Get-VBRApplicationBackupJob' }
+function Get-VBRTapeJob                 { [CmdletBinding()] param([string[]]$Name) Get-MockTypedJobs 'Get-VBRTapeJob' }
 
 function Get-VBRLegacyBackupCopySourceJob {
     [CmdletBinding()] param($Job)

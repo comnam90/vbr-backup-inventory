@@ -145,3 +145,9 @@ $global:MockVbr.LegacyCopySources[([string][guid]$ids.JobCopyLegacy)] = @(
 # Copy job with no typed object, schedule, Info or source lists: every copy and target cell
 # is unreadable (empty) and the run completes.
 $null = Add-MockJob (New-MockCBackupJob $ids.JobCopyBlank 'Job-Copy-02' 'SimpleBackupCopyPolicy' $true)
+
+# --- Tape (spec #27: typed cmdlets cover tape jobs) ---
+# A backup-to-tape job: CBackupJob.GetAll() doesn't return tape jobs (docs/vbr-sdk-notes.md,
+# Listing jobs), so only Get-VBRTapeJob lists it. VBRTapeJob names its kind Type and its
+# switch Enabled. Retention, move and copy settings don't apply.
+$null = Add-MockTypedJob 'Get-VBRTapeJob' ([pscustomobject][ordered]@{ Id = [guid]$ids.JobTape; Name = 'Tape-Weekly'; Type = 'BackupToTape'; Enabled = $true })

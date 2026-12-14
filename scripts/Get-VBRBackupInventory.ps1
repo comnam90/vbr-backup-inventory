@@ -515,7 +515,8 @@ function Get-JobRetention {
 
     # Replicas: doesn't apply (#13). NAS backup copy: its option tree is unverified and the
     # NAS job's is known to be wrong, so it stays empty until a lab shows the right source.
-    if ($JobType -like '*Replica*' -or $JobType -eq 'NasBackupCopy') { return $r }
+    # Tape jobs: not collected (spec #27).
+    if ($JobType -like '*Replica*' -or $JobType -eq 'NasBackupCopy' -or $Objects['Get-VBRTapeJob']) { return $r }
 
     # NAS: Get-VBRUnstructuredBackupJob, even when GetAll listed the job first; its option
     # tree holds a default (7 days against a real 28). No NAS object = unreadable.
@@ -606,9 +607,10 @@ function Get-JobMoveSettings {
 
     # Don't apply or not known: replicas; NAS jobs and copies (their option tree holds defaults,
     # and no source names a NAS equivalent); application policies and plug-in jobs (no source
-    # names their settings).
+    # names their settings); tape jobs (not collected, spec #27).
     if ($JobType -like '*Replica*' -or $JobType -like 'Nas*' -or $Objects['Get-VBRUnstructuredBackupJob'] -or
-        $Objects['Get-VBRNASBackupCopyJob'] -or $Objects['Get-VBRApplicationBackupJob'] -or $Objects['Get-VBRPluginJob']) { return $r }
+        $Objects['Get-VBRNASBackupCopyJob'] -or $Objects['Get-VBRApplicationBackupJob'] -or $Objects['Get-VBRPluginJob'] -or
+        $Objects['Get-VBRTapeJob']) { return $r }
 
     $isCopy  = $copy -or $Objects['Get-VBRComputerBackupCopyJob'] -or
         @('SimpleBackupCopyPolicy', 'SimpleBackupCopyParentWorker', 'SimpleBackupCopyWorker', 'BackupSync') -contains $JobType
@@ -702,7 +704,7 @@ function Get-JobCopySettings {
     $copy    = $Objects['Get-VBRBackupCopyJob']
     $nasCopy = $Objects['Get-VBRNASBackupCopyJob']
     $isCopy  = $copy -or $nasCopy -or $Objects['Get-VBRComputerBackupCopyJob'] -or $JobType -eq 'NasBackupCopy' -or $jobCopyTypes -contains $JobType
-    if (-not $isCopy) { return $r }
+    if (-not $isCopy -or $Objects['Get-VBRTapeJob']) { return $r }
 
     # Mode. NAS backup copy jobs: no source names their mode, so only a typed Mode that reads.
     if ($JobType -eq 'BackupSync') { $r.CopyMode = 'LegacyPeriodic' }
@@ -777,6 +779,9 @@ $jobQueries = [ordered]@{
     'Get-VBRPluginJob'              = { Get-VBRPluginJob -WarningAction SilentlyContinue }
     # VBR-managed application policies (SQL, SAP HANA, Oracle RMAN, MongoDB) come back only here.
     'Get-VBRApplicationBackupJob'   = { Get-VBRApplicationBackupJob -WarningAction SilentlyContinue }
+    # Backup-to-tape jobs: CBackupJob.GetAll() doesn't return them (docs/vbr-sdk-notes.md,
+    # Listing jobs). Listed only; their retention, move and copy cells stay empty.
+    'Get-VBRTapeJob'                = { Get-VBRTapeJob -WarningAction SilentlyContinue }
 }
 foreach ($src in $jobQueries.Keys) {
     $found = $null
