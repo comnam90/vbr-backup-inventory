@@ -136,7 +136,7 @@ function Format-ProbeDump {
     process { if ($null -ne $InputObject) { $items.Add($InputObject) } }
     end {
         $exclude = @('AuxData*', 'BiosUuid', 'Users', '*Password*', '*Cred*', '*Secret*', '*PrivateKey*',
-            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*')
+            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*', '*Sensitive*')
         $items | Select-Object -Property * -ExcludeProperty $exclude -ErrorAction SilentlyContinue |
             Format-List | Out-String -Width 250
     }
