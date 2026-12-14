@@ -310,13 +310,18 @@ $archiveExtentsBySobr  = @{}
 #   the cmdlet returns it without error (False, 13.1.2.57 and 13.2.0.193); a True value is not yet
 #   seen in a lab (provisional, #22). Extent rows stay empty. Its users, permission type and key
 #   are never collected.
+# - CapacityBytes and FreeBytes are the repository's capacity and free space in bytes, from
+#   GetContainer().CachedTotalSpace and CachedFreeSpace (the figures VBR last cached; vHC reads the
+#   same). On Repository, ArchiveRepository and extent rows; empty on SOBR rows, when the container
+#   can't be read, and on an object repository with SizeLimitEnabled False, where the console shows
+#   N/A. Capacity minus free is the space used on disk, other data on a shared device included.
 $repoColumns = @('Kind', 'Name', 'Id', 'Type', 'Sobr',
     'CapacityTierEnabled', 'CapacityTierCopy', 'CapacityTierMove', 'OperationalRestoreDays',
     'CapacityOverrideEnabled', 'CapacityOverrideThresholdPct', 'ArchiveTierEnabled', 'ArchiveTierCopy',
     'ArchiveTierMove', 'ArchiveOlderThanDays', 'CostOptimizedArchive', 'ArchiveFullBackupMode',
     'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled',
     'ImmutabilityEnabled', 'ImmutabilityDays', 'ImmutabilityMode', 'ExtentStatus', 'SizeLimitGB',
-    'IsVault', 'StandaloneEncryptionEnabled')
+    'IsVault', 'StandaloneEncryptionEnabled', 'CapacityBytes', 'FreeBytes')
 
 function New-RepoRow {
     param([hashtable]$Values)
@@ -404,6 +409,26 @@ function Get-SizeLimitGB {
     Get-Safe { $Repo.SizeLimit }
 }
 
+# CapacityBytes and FreeBytes (see $repoColumns). A size reads InBytes, else InGigabytes x 1 GiB.
+function Get-RepoSpaceColumns {
+    param($Repo)
+    $out = @{ CapacityBytes = $null; FreeBytes = $null }
+    if ($null -eq $Repo) { return $out }
+    if ((Get-SafeBool $Repo 'SizeLimitEnabled') -eq $false) { return $out }
+    $container = Get-Safe { $Repo.GetContainer() }
+    if ($null -eq $container) { return $out }
+    foreach ($pair in @(@('CapacityBytes', 'CachedTotalSpace'), @('FreeBytes', 'CachedFreeSpace'))) {
+        $size = Get-Safe { $container.($pair[1]) }
+        $out[$pair[0]] = Get-Safe {
+            if ($null -eq $size) { $null }
+            elseif ($size.PSObject.Properties['InBytes'] -and $null -ne $size.InBytes) { [long]$size.InBytes }
+            elseif ($null -ne $size.InGigabytes) { [long]([double]$size.InGigabytes * 1GB) }
+            else { $null }
+        }
+    }
+    $out
+}
+
 # SOBR tier policy columns (see $repoColumns).
 function Get-SobrTierColumns {
     param($Sobr)
@@ -442,6 +467,8 @@ function Get-RepoRowValues {
     $values.Id   = $Id
     $values.Type = Get-Safe { [string]$Repo.$TypeProperty }
     $values.Sobr = $Sobr
+    $space = Get-RepoSpaceColumns $Repo
+    foreach ($k in $space.Keys) { $values[$k] = $space[$k] }
     $values
 }
 
@@ -2872,6 +2899,54 @@ Invoke-ProbeSection 'Application Backup Repository (ABR)' {
         $abRepo = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$ab.RepositoryId) }
         [void]$probe.AppendLine("-- its repository ($(Get-Safe { $abRepo.GetType().FullName }))")
         if ($null -ne $abRepo) { [void]$probe.AppendLine((Get-Safe { $abRepo | Format-ProbeDump })) }
+    }
+}
+
+Invoke-ProbeSection 'Repository space and used space' {
+    # CapacityBytes and FreeBytes come from GetContainer().CachedTotalSpace/CachedFreeSpace. The
+    # console's Used Space column has no known source yet: it is not capacity minus free (a dedupe
+    # appliance shows far more used than its disk holds, and an object repository with no size limit
+    # shows N/A capacity but still a used figure). Dumped for one repository of each Type: its
+    # container, both sizes, and every property or method whose name holds Used, Space, Size or
+    # Capacity on the repository, its Info and its container.
+    $spaceRepos = [System.Collections.Generic.List[object]]::new()
+    foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) { if ($null -ne $r) { $spaceRepos.Add($r) } }
+    foreach ($so in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
+        foreach ($e in @(Get-Safe { $so.Extent })) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $spaceRepos.Add($er) } }
+    }
+    foreach ($list in @($capacityExtentsBySobr.Values) + @($archiveExtentsBySobr.Values)) {
+        foreach ($e in @($list)) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $spaceRepos.Add($er) } }
+    }
+    foreach ($row in @($repoRows | Where-Object { $_.Kind -eq 'ArchiveRepository' })) {
+        $ar = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$row.Id) }
+        if ($null -ne $ar) { $spaceRepos.Add($ar) }
+    }
+    $seenTypes = @{}
+    $pattern = 'Used|Space|Size|Capacity'
+    foreach ($sr in $spaceRepos) {
+        $t = [string](Get-Safe { $sr.Type })
+        if ($seenTypes.ContainsKey($t) -or $seenTypes.Count -ge 10) { continue }
+        $seenTypes[$t] = $true
+        [void]$probe.AppendLine("==== Space: '$(Get-Safe { $sr.Name })' Type $t ($(Get-Safe { $sr.GetType().FullName }))")
+        foreach ($src in @(@('repository', $sr), @('Info', (Get-Safe { $sr.Info })))) {
+            if ($null -eq $src[1]) { continue }
+            foreach ($p in @(Get-Safe { $src[1].PSObject.Properties } | Where-Object { $_.Name -match $pattern })) {
+                [void]$probe.AppendLine(("  {0}.{1} = {2}" -f $src[0], $p.Name, (Get-Safe { [string]$p.Value })))
+            }
+            $methods = @(Get-Safe { $src[1].GetType().GetMethods() } | Where-Object { $_.Name -match $pattern } | ForEach-Object { $_.Name } | Sort-Object -Unique)
+            if ($methods.Count) { [void]$probe.AppendLine("  $($src[0]) methods: $($methods -join ', ')") }
+        }
+        $container = Get-Safe { $sr.GetContainer() }
+        [void]$probe.AppendLine("-- GetContainer() ($(Get-Safe { $container.GetType().FullName }))")
+        if ($null -ne $container) {
+            [void]$probe.AppendLine((Get-Safe { $container | Format-ProbeDump }))
+            foreach ($sz in 'CachedTotalSpace', 'CachedFreeSpace') {
+                [void]$probe.AppendLine("-- $sz")
+                [void]$probe.AppendLine((Get-Safe { $container.$sz | Format-ProbeDump }))
+            }
+            $cMethods = @(Get-Safe { $container.GetType().GetMethods() } | Where-Object { $_.Name -match $pattern } | ForEach-Object { $_.Name } | Sort-Object -Unique)
+            if ($cMethods.Count) { [void]$probe.AppendLine("  container methods: $($cMethods -join ', ')") }
+        }
     }
 }
 

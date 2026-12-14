@@ -7,7 +7,7 @@ Assert-HeaderStartsWith $run.Files.Repo @('Kind', 'Name', 'Id', 'Type', 'Sobr',
     'ArchiveTierMove', 'ArchiveOlderThanDays', 'CostOptimizedArchive', 'ArchiveFullBackupMode',
     'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled',
     'ImmutabilityEnabled', 'ImmutabilityDays', 'ImmutabilityMode', 'ExtentStatus', 'SizeLimitGB',
-    'IsVault', 'StandaloneEncryptionEnabled') 'Repositories'
+    'IsVault', 'StandaloneEncryptionEnabled', 'CapacityBytes', 'FreeBytes') 'Repositories'
 # Access permission users, types and keys are never collected.
 $repoHeader = @(Get-CsvHeader $run.Files.Repo)
 foreach ($c in 'Users', 'PermissionType', 'EncryptionKey') { Assert-True (-not ($repoHeader -contains $c)) "Repositories has no $c column" }
@@ -68,3 +68,16 @@ Assert-Row (Find-Row $run.Repo 'Id' $ids.SobrVault) ([ordered]@{
 # The same Vault reports VeeamVault as a performance extent and DataCloudVault as a capacity extent.
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) (Join-Expected ([ordered]@{ Kind = 'PerformanceExtent'; Name = 'Vault-Perf-01'; Type = 'VeeamVault'; Sobr = 'SOBR-Vault'; IsVault = 'True' }) $tierEmpty) 'Vault performance extent'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultCapExtent) (Join-Expected ([ordered]@{ Kind = 'CapacityExtent'; Name = 'Vault-Cap-01'; Type = 'DataCloudVault'; Sobr = 'SOBR-Vault'; IsVault = 'True' }) $tierEmpty) 'Vault capacity extent'
+
+# Capacity and free space from GetContainer() (CachedTotalSpace, CachedFreeSpace), in bytes.
+# Empty when the container can't be read, on SOBR rows, and on object repositories with no size
+# limit (the console shows N/A there).
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoCopy) ([ordered]@{ CapacityBytes = '2199023255552'; FreeBytes = '1374389534720' }) 'repository space in bytes'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.PerfExtent) ([ordered]@{ CapacityBytes = '536870912000'; FreeBytes = '214748364800' }) 'extent space from InGigabytes when InBytes is absent'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.CapExtent) ([ordered]@{ CapacityBytes = '2199023255552'; FreeBytes = '1649267441664' }) 'object extent with a size limit: space read'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultCapExtent) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'object extent with no size limit: space empty'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoLocal) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'unreadable container: space empty'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'SOBR row: no space'
+# The probe dumps one repository of each Type for the console's Used Space source.
+Assert-True ($run.Probe -match "==== Space: 'Repo-Copy-01' Type LinuxHardened") 'probe dumps repository space'
+Assert-True ($run.Probe -match 'CachedTotalSpace') 'probe dumps the container sizes'

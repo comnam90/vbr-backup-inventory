@@ -155,6 +155,19 @@ Import-Csv (Get-ChildItem Jobs_*.csv).FullName | Select-Object JobName, JobTypeN
 
 **What needs encrypting for a Move or Copy to a Vault**: `EncryptionRollup` `None` or `Partial` on top-level backups. Read a point's `IsEncrypted` with the SOBR's `CapacityTierEncryptionEnabled`: a point offloaded to an encrypted capacity tier still reads the job's value.
 
+**Space on disk against backup sizes**, for the reduction a dedupe appliance gives: compare a repository's used space on disk (`CapacityBytes` minus `FreeBytes`) with the size of the chains on it. Use repository and extent rows, not SOBR rows (those are empty), and sum a SOBR's performance extents yourself. One Vault can be both a performance extent and a capacity extent: count it once. Capacity minus free also counts anything else stored on the device, so a shared appliance shows a lower ratio than Veeam's data alone gets.
+
+```powershell
+$chainBytes = @{}
+$backups | Where-Object { -not $_.ParentBackupId -and $_.PointsRead -ne 'Locked' } | ForEach-Object {
+    $chainBytes[$_.RepositoryName] = [long]$chainBytes[$_.RepositoryName] + [long]$_.BackupSizeBytes }
+$repos | Where-Object { $_.Kind -eq 'Repository' -and $_.CapacityBytes } | ForEach-Object {
+    $onDisk = [long]$_.CapacityBytes - [long]$_.FreeBytes
+    [pscustomobject]@{ Repository = $_.Name; Type = $_.Type
+        OnDiskGB = [math]::Round($onDisk / 1GB, 1); BackupsGB = [math]::Round($chainBytes[$_.Name] / 1GB, 1)
+        Ratio = if ($onDisk -gt 0) { [math]::Round($chainBytes[$_.Name] / $onDisk, 1) } else { $null } } }
+```
+
 **Backups nothing manages any more**: `JobLinkState` `NoJob` or `JobNotFound` on top-level backups, with `RetentionSource` saying whether anything still removes them.
 
 ## What the Export Leaves Out

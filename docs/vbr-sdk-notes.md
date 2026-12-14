@@ -143,6 +143,12 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **`GetPerVmState()` reads the same way on 13.2.0.193** as on 12.3.2.3617, and `IsMixedSplitVmSingleStorageBackup()` read False on every backup sampled there.
 - **`IsTruePerVmContainer` doesn't decide the format; a readable state does.** A `PluginBackupCopyPolicy` parent reads `IsTruePerVmContainer` True with `PerVmState` `Legacy (JobLvl backup is true per vm, but worker backups is not)`, as does one `SimpleBackupCopyPolicy` parent. Other `SimpleBackupCopyPolicy` parents read `Legacy (JobLvl backup is true per vm, but worker backups is not)` with `SplitState` `Undefined (SplitState by actual backup)` (13.2.0.193). Those parents and their children were empty, jobless backup objects (0 files, `JobLinkState` `NoJob`) that `Get-VBRBackup` still returns but the console doesn't show; with no files, VBR can't tell the split state. So the collector leaves `ChainFormat` empty for `SplitState` `Undefined`. A top-level `Backup` with the flag False reads `TruePerVm` on one server and `Legacy` / `SingleStorage` on another. (12.3.2.3617, 13.2.0.193) So the collector uses the flag only when `GetPerVmState()` can't be read, and only on VM backup and backup copy jobs.
 
+## Repository Space
+
+- **Capacity and free space come from `GetContainer()`** on the repository object (`Get-VBRBackupRepository`, an extent's `.Repository`, or `CBackupRepository.Get`): `CachedTotalSpace` and `CachedFreeSpace`, each a size with `InGigabytes`. This is what vHC reads. `InBytes` is expected but not yet seen in a lab; the collector falls back to `InGigabytes`. Not yet verified on a lab run.
+- **An object repository with no size limit shows N/A capacity and free space in the console**, but still shows used space (user-confirmed in the console). The collector leaves capacity and free empty when `SizeLimitEnabled` is False.
+- **The console's Used Space is not capacity minus free.** A Data Domain and an HPE StoreOnce show used space several times larger than the space taken on disk, and unlimited object repositories show used space with no capacity. Its SDK source is not yet known: the probe section "Repository space and used space" dumps the candidates.
+
 ## Scale-Out Tiers
 
 - **`VBRScaleOutBackupRepository` has undocumented tier properties** (13.1.2.57, 13.2.0.193):

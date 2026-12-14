@@ -18,14 +18,32 @@ function New-MockRepository {
     $r
 }
 
+# A repository's GetContainer() result: CachedTotalSpace and CachedFreeSpace sizes, as vHC reads
+# them. -GigabytesOnly gives sizes with InGigabytes but no InBytes, the fallback the collector reads.
+function Add-MockContainer {
+    param($Repo, [long]$TotalBytes, [long]$FreeBytes, [switch]$GigabytesOnly)
+    $size = {
+        param([long]$b)
+        if ($GigabytesOnly) { [pscustomobject]@{ InGigabytes = [double]($b / 1GB) } }
+        else { [pscustomobject]@{ InBytes = $b; InGigabytes = [double]($b / 1GB) } }
+    }
+    $Repo | Add-Member -NotePropertyName MockContainer -NotePropertyValue ([pscustomobject]@{
+        CachedTotalSpace = & $size $TotalBytes; CachedFreeSpace = & $size $FreeBytes }) -Force
+    Add-MockMethod $Repo 'GetContainer' { $this.MockContainer }
+}
+
 # Repo-Local-01: immutability settings and access permissions can't be read (both throw).
 $repoLocal = New-MockRepository $ids.RepoLocal 'Repo-Local-01' 'WinLocal'
 Add-MockMethod $repoLocal 'GetImmutabilitySettings' { throw 'mock: immutability settings unreadable' }
+Add-MockMethod $repoLocal 'GetContainer' { throw 'mock: container unreadable' }
 $global:MockVbr.Repositories.Add($repoLocal)
 $global:MockVbr.EPPermissions[$ids.RepoLocal] = 'throw'
 # Repo-Copy-01: hardened repository, immutable for 30 days; standalone encryption on. The
 # permission object also carries the users and type the collector must not export.
-$global:MockVbr.Repositories.Add((New-MockRepository $ids.RepoCopy 'Repo-Copy-01' 'LinuxHardened' -Immutability ([ordered]@{ IsEnabled = $true; IntervalDays = 30; ImmutabilityMode = 'ByRetentionSettings' })))
+$repoCopy = New-MockRepository $ids.RepoCopy 'Repo-Copy-01' 'LinuxHardened' -Immutability ([ordered]@{ IsEnabled = $true; IntervalDays = 30; ImmutabilityMode = 'ByRetentionSettings' })
+# 2 TiB capacity, 1.25 TiB free.
+Add-MockContainer $repoCopy 2199023255552 1374389534720
+$global:MockVbr.Repositories.Add($repoCopy)
 $global:MockVbr.EPPermissions[$ids.RepoCopy] = [pscustomobject][ordered]@{ RepositoryId = [guid]$ids.RepoCopy; PermissionType = 'Everyone'; Users = @('MOCK\user1'); IsEncryptionEnabled = $true; EncryptionKey = 'mock-key' }
 # SOBR-Main: Get-VBREPPermission -Repository <SOBR> returns IsEncryptionEnabled False, no error
 # (13.1.2.57, 13.2.0.193). SOBR-Vault has no permission object: empty.
@@ -33,6 +51,8 @@ $global:MockVbr.EPPermissions[$ids.Sobr] = [pscustomobject][ordered]@{ Repositor
 
 # Extent-Perf-01: VBR 12 shaped settings (no ImmutabilityMode), immutability off; in maintenance.
 $perfRepo = New-MockRepository $ids.PerfExtentRepo 'Extent-Perf-01' 'WinLocal' -Immutability ([ordered]@{ IsEnabled = $false; IntervalDays = 7 })
+# Space sizes with InGigabytes only: 500 GiB capacity, 200 GiB free.
+Add-MockContainer $perfRepo 536870912000 214748364800 -GigabytesOnly
 $perfExtent = [pscustomobject][ordered]@{ Id = [guid]$ids.PerfExtent; Name = 'Extent-Perf-01'; Repository = $perfRepo; Status = 'Maintenance' }
 $sobr = [pscustomobject][ordered]@{
     Id                 = [guid]$ids.Sobr
@@ -59,6 +79,8 @@ $global:MockVbr.ScaleOut.Add($sobr)
 # Object repositories with an explicit immutability flag. Archive: flag False with a period set.
 $capRepo = New-MockRepository $ids.CapExtent 'Cap-Object-01' 'AmazonS3' -NoImmutabilitySettings -Extra @{
     BackupImmutabilityEnabled = $true; ImmutabilityPeriod = 30; ImmutabilityMode = 'RepositoryRetention'; SizeLimitEnabled = $true; SizeLimit = 2048 }
+# Size limit set: capacity and free read (2048 GiB, 1536 GiB free).
+Add-MockContainer $capRepo 2199023255552 1649267441664
 $global:MockVbr.CapacityExtents[$ids.Sobr] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.CapExtent; Repository = $capRepo; Status = 'Normal' }))
 
 $archRepo = New-MockRepository $ids.ArchExtent 'Arch-Glacier-01' 'AmazonS3Glacier' -NoImmutabilitySettings -Extra @{
@@ -94,4 +116,6 @@ $global:MockVbr.ScaleOut.Add($sobrVault)
 # A DataCloudVault capacity repository has no immutability flag, only a period; size limit off.
 $vaultCapRepo = New-MockRepository $ids.VaultCapExtent 'Vault-Cap-01' 'DataCloudVault' -NoImmutabilitySettings -Extra @{
     ImmutabilityPeriod = 14; ImmutabilityMode = 'BackupRetention'; SizeLimitEnabled = $false; SizeLimit = 10240 }
+# No size limit: the console shows N/A, so the container's figures are not exported.
+Add-MockContainer $vaultCapRepo 0 0
 $global:MockVbr.CapacityExtents[$ids.SobrVault] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.VaultCapExtent; Repository = $vaultCapRepo; Status = 'Normal' }))

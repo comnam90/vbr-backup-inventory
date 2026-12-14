@@ -108,6 +108,8 @@ An empty cell means the value doesn't apply or couldn't be read. For how the fil
 | `SizeLimitGB` | Capacity extents | The capacity tier's size limit in GiB. Empty when no limit is set, and on other rows. |
 | `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. A Vault Archive repository reads `VeeamVaultAzureArchive`, also `True`. `False` on SOBR rows; empty when the type couldn't be read. |
 | `StandaloneEncryptionEnabled` | Repositories and SOBRs | `True` when the repository encrypts standalone agent and plug-in backups stored in it (the repository's access permissions). On a SOBR row, the value VBR reports for the scale-out repository. Empty on extent rows, and when it couldn't be read. Who has access is not collected. |
+| `CapacityBytes` | Repositories and extents | The repository's capacity in bytes, as VBR last cached it. Empty on SOBR rows, on an object repository with no size limit (the console shows N/A), and when it couldn't be read. |
+| `FreeBytes` | Repositories and extents | Free space in bytes, as VBR last cached it. Empty in the same cases as `CapacityBytes`. Capacity minus free is the space used on disk, including any other data on a shared device. |
 
 **`Jobs_*.csv`** has one row per job. A setting that's off reads `0` or `False`; a value can also be empty when a property is missing on an older VBR build.
 
