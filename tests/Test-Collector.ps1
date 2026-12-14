@@ -82,6 +82,9 @@ $scenarios = @(
     # The application policy list can't be read (#42): a failed match proves nothing. The probe's
     # own policy section fails too, so Log doesn't apply.
     @{ Name = 'PolicyList-Unreadable'; Asserts = @('BackupsPolicyListUnreadable') }
+    # Hypervisor plug-in parents with no readable child (spec #27 review). Adds refused
+    # backups, so the default Log warnings don't apply.
+    @{ Name = 'PluginParents'; Asserts = @('BackupsPluginParents') }
 )
 
 #region 1. Surface check
