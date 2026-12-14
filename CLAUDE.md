@@ -61,3 +61,17 @@ When a new fact is verified in a lab or on a customer server, add it to that fil
 
 - Use Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
 - Make one commit per logical change.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for comnam90/vbr-backup-inventory, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, both created when first needed. See `docs/agents/domain.md`.
