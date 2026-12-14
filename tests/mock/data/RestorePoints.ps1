@@ -92,3 +92,9 @@ $null = New-MockStorage -Id (Get-MockStorageId $ids.PointAhvInc) -BackupId $ids.
     -FilePath 'ahv-vm-01D2026-11-06T210000_AHV2.vib' -BackupSize (1 * $GB) -DataSize (3 * $GB) -DedupRatio 90 -CompressRatio 60
 $null = New-MockPoint -Id $ids.PointAhvInc -BackupId $ids.BackupAhvVm1 -StorageId (Get-MockStorageId $ids.PointAhvInc) `
     -Name 'ahv-vm-01' -ObjectId $ids.WlAhv1 -CreationUtc '2026-11-06T21:00:00Z' -ApproxSize (80 * $GB)
+
+# Files of the agent child (Backups.ps1). No restore points: the Backups row only needs files.
+$null = New-MockStorage -Id $ids.StorageAgentFull -BackupId $ids.BackupAgentHost -CreationUtc '2026-11-05T01:00:00Z' `
+    -FilePath 'host-agent-01D2026-11-05T010000_AG01.vbk' -BackupSize (10 * $GB) -DataSize (20 * $GB) -DedupRatio 80 -CompressRatio 60
+$null = New-MockStorage -Id $ids.StorageAgentInc -BackupId $ids.BackupAgentHost -CreationUtc '2026-11-06T01:00:00Z' `
+    -FilePath 'host-agent-01D2026-11-06T010000_AG02.vib' -BackupSize (1 * $GB) -DataSize (2 * $GB) -DedupRatio 90 -CompressRatio 60

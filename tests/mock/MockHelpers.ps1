@@ -163,6 +163,8 @@ function New-MockStorage {
         [int]$CompressRatio = 0,
         [bool]$IsEncrypted = $false,
         [bool]$IsAvailable = $true,
+        # CStorage.IsFull: True on .vbk files, False on .vib and plug-in .vab files (lab probes).
+        $IsFull = $null,
         [string]$ShadowOn,
         [string]$ShadowId
     )
@@ -177,6 +179,7 @@ function New-MockStorage {
         GfsPeriod         = $GfsPeriod
         GfsDates          = @()
         IsAvailable       = $IsAvailable
+        IsFull            = if ($null -ne $IsFull) { [bool]$IsFull } else { [bool]($FilePath -like '*.vbk') }
         IsEncrypted       = $IsEncrypted
         IsImmutable       = $false
         Stats             = [pscustomobject]@{ BackupSize = $BackupSize; DataSize = $DataSize; DedupRatio = $DedupRatio; CompressRatio = $CompressRatio }

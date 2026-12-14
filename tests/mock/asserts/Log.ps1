@@ -7,7 +7,10 @@ $expectedWarnings = @(
     # The SQL plug-in backup is refused by Get-VBRRestorePoint (Backups.ps1).
     "^Backup 'Policy-SQL-01\\host-sql-01 db backup \(Repo-Local-01\)' \[$($ids.BackupSql)\] skipped, restore points could not be read: .*enterprise application plug-in",
     # One child of the AHV backup fails to read (RestorePoints.ps1); the other child is still read.
-    "^Child backup 'Job-AHV-01 - ahv-vm-02' \[$($ids.BackupAhvVm2)\] of 'Job-AHV-01' skipped, restore points could not be read: Mock child read failure\.$"
+    "^Child backup 'Job-AHV-01 - ahv-vm-02' \[$($ids.BackupAhvVm2)\] of 'Job-AHV-01' skipped, restore points could not be read: Mock child read failure\.$",
+    # Broken-Files-01 (Backups.ps1): its points and its storage files both fail to read.
+    "^Backup 'Broken-Files-01' \[$($ids.BackupBroken)\] skipped, restore points could not be read: The backup metadata could not be read\.$",
+    "^Backup 'Broken-Files-01' \[$($ids.BackupBroken)\]: storage files could not be read: .*Storage metadata unavailable\."
 )
 
 Assert-True ($run.Log.Count -gt 0) 'log written'

@@ -43,6 +43,7 @@ Several of these contradict the obvious reading, or go beyond what the documenta
   - Increment `DataSize` / full `DataSize` gives the change rate.
 - **`Stats.DedupRatio` and `Stats.CompressRatio` are percentages:** the factor is 100 ÷ value. 33 means 3.0× dedupe and 64 means 1.56× compression. Their product (4.7×) matches `DataSize / BackupSize` (4.65×).
 - **`ApproxSize` on a restore point** is VBR's approximate size of the source workload, not of the backup.
+- **`CStorage.IsFull` marks a full backup file:** True on `.vbk`, False on `.vib` (13.1.2.57), True on `.vbk` on 12.3.2.3617 and 13.2.0.193. Application plug-in files (`.vab`) read False, with `IsIncrementalFast` True (13.2.0.193).
 
 ## Job Links: Imported vs Orphaned
 
