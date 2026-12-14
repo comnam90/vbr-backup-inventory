@@ -15,6 +15,7 @@ $global:MockVbr = @{
     ScaleOut             = (New-Object System.Collections.Generic.List[object])
     CapacityExtents      = @{}           # SOBR Id -> capacity extents
     ArchiveExtents       = @{}           # SOBR Id -> archive extents
+    EPPermissions        = @{}           # repository Id -> Get-VBREPPermission result ('throw' to throw)
     TypedJobs            = @{}           # cmdlet name -> jobs it returns
     LegacyCopySources    = @{}           # copy job Id -> source jobs
     Backups              = (New-Object System.Collections.Generic.List[object])   # what Get-VBRBackup lists
@@ -81,7 +82,8 @@ function Add-MockTypedJob {
 
 # A CBackup. -Listed: Get-VBRBackup returns it (children usually aren't). Methods follow the
 # SDK: GetParentOrThis, FindChildBackups, GetAllChildBackupsIncludingThis, GetAllStorages,
-# GetAllChildrenStorages, GetJob (throws when the job doesn't exist), GetLastOibs, GetPerVmState.
+# GetAllChildrenStorages, GetJob (throws when the job doesn't exist), GetLastOibs, GetPerVmState,
+# IsMixedSplitVmSingleStorageBackup.
 function New-MockBackup {
     param(
         [Parameter(Mandatory = $true)][string]$Id,
@@ -134,10 +136,12 @@ function New-MockBackup {
         $j
     }
     Add-MockMethod $b 'GetLastOibs' { @() }
+    # As read on 12.3.2.3617 and 13.x: TruePerVm carries no SplitState; Legacy always has one.
     Add-MockMethod $b 'GetPerVmState' {
-        $state = if ($this.IsTruePerVmContainer) { 'TruePerVm (JobLvl backup and all child is TruePerVm)' } else { 'Legacy (JobLvl backup is not TruePerVm container)' }
-        [pscustomobject]@{ PerVmState = $state }
+        if ($this.IsTruePerVmContainer) { [pscustomobject]@{ PerVmState = 'TruePerVm (JobLvl backup and all child is TruePerVm)' } }
+        else { [pscustomobject]@{ PerVmState = 'Legacy (JobLvl backup is not TruePerVm container)'; SplitState = 'SingleStorage (SplitState by actual backup)' } }
     }
+    Add-MockMethod $b 'IsMixedSplitVmSingleStorageBackup' { $false }
     $global:MockVbr.AllBackups.Add($b)
     if ($Listed) { $global:MockVbr.Backups.Add($b) }
     if ($RefuseMessage) { $global:MockVbr.RefusedBackups[$Id] = $RefuseMessage }

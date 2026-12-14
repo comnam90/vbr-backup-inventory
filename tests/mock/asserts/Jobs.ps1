@@ -3,10 +3,11 @@
 
 $retentionColumns = @('RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue')
-Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns) 'Jobs'
+$moveColumns = @('EncryptionEnabled', 'BackupMethod', 'SyntheticFullEnabled', 'CompactFullEnabled')
+Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns + $moveColumns) 'Jobs'
 # Job-VM-Daily is returned by GetAll() and Get-VBRJob, and three more jobs by GetAll() and a
 # typed cmdlet: one row each, from the first source.
-Assert-Equal 11 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
+Assert-Equal 12 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
 
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobVm) ([ordered]@{ JobName = 'Job-VM-Daily'; JobType = 'Backup'; Enabled = 'True'; Source = 'CBackupJob.GetAll' }) 'VM job'
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{ JobName = 'Job-Copy-01'; JobType = 'SimpleBackupCopyPolicy'; Enabled = 'False'; Source = 'CBackupJob.GetAll' }) 'disabled copy job'
@@ -51,4 +52,27 @@ foreach ($c in @(@($ids.JobSqlHost, 'per-host plug-in job'), @($ids.JobReplica, 
     Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{
         RetentionType = $null; RetentionValue = $null; GfsWeekly = $null; GfsMonthly = $null; GfsYearly = $null
         DeletedItemsRetentionEnabled = $null; DeletedItemsRetentionDays = $null }) "$($c[1]) retention empty"
+}
+
+# --- Settings that block a Move (#32) ---
+# VM job: encrypted, incremental with synthetic fulls, compact full on.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobVm) ([ordered]@{
+    EncryptionEnabled = 'True'; BackupMethod = 'Incremental'; SyntheticFullEnabled = 'True'; CompactFullEnabled = 'True' }) 'VM job move settings'
+# Hypervisor plug-in job, no synthetic and no active full: forever forward incremental.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAhv) ([ordered]@{
+    EncryptionEnabled = 'False'; BackupMethod = 'ForeverIncremental'; SyntheticFullEnabled = 'False'; CompactFullEnabled = 'False' }) 'hypervisor plug-in job move settings'
+# Copy job: no backup method or synthetic full setting; encryption and compact full read.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{
+    EncryptionEnabled = 'False'; BackupMethod = $null; SyntheticFullEnabled = $null; CompactFullEnabled = 'False' }) 'copy job move settings'
+# Agent job: synthetic and compact from the agent's own options (the tree says synthetic on);
+# the tree has no BackupTargetOptions, so the method is unreadable and the run completes.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgentManaged) ([ordered]@{
+    EncryptionEnabled = 'False'; BackupMethod = $null; SyntheticFullEnabled = 'False'; CompactFullEnabled = 'True' }) 'agent job move settings (own options)'
+# Typed-only agent job: no option tree (encryption, method unreadable); blank CompactFullOptions.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgent) ([ordered]@{
+    EncryptionEnabled = $null; BackupMethod = $null; SyntheticFullEnabled = 'True'; CompactFullEnabled = $null }) 'typed-only agent job move settings'
+# Replica, NAS, application policy, per-host plug-in job: don't apply / not known.
+foreach ($c in @(@($ids.JobReplica, 'replica'), @($ids.JobNas, 'NAS job'), @($ids.JobSqlPolicy, 'application policy'), @($ids.JobSqlHost, 'per-host plug-in job'))) {
+    Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{
+        EncryptionEnabled = $null; BackupMethod = $null; SyntheticFullEnabled = $null; CompactFullEnabled = $null }) "$($c[1]) move settings empty"
 }
