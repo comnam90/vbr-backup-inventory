@@ -1,0 +1,22 @@
+# Collector and analysis output. These files hold customer data (server, job,
+# workload and repository names) and must never be committed.
+RestorePoints_*.csv
+Repositories_*.csv
+Jobs_*.csv
+ObjectStorageRestorePoints_*.csv
+Probe_*.txt
+Log_*.txt
+Comparison_*.csv
+Sizing_*.csv
+output/
+out/
+
+# Anything else dropped in for local analysis.
+*.csv
+*.zip
+!tests/fixtures/**/*.csv
+
+# Editor / OS noise
+.DS_Store
+.vscode/
+*.swp
