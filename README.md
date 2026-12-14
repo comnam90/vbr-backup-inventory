@@ -114,7 +114,7 @@ An empty cell means the value doesn't apply or couldn't be read.
 | Column | Values |
 |---|---|
 | `JobId`, `JobName`, `JobType` | The job's Id, name and VBR job type (`ApplicationType` for application policies). |
-| `JobTypeName` | The job type as the console names it, such as `VMware Backup` or `Backup Copy` (the job object's `TypeToString`). Empty when the query that listed the job gives none (jobs listed only by a typed cmdlet, such as tape jobs). Last column; older exports don't have it. |
+| `JobTypeName` | The job type as the console names it, such as `VMware Backup` or `Backup Copy` (the job object's `TypeToString`). Empty when the object that listed the job has no `TypeToString`. Last column; older exports don't have it. |
 | `Enabled` | `True` or `False`: whether the job's schedule is on. |
 | `Source` | The query that listed the job first. Backup-to-tape jobs come only from `Get-VBRTapeJob`; their retention, Move-blocking and copy columns are empty. |
 | `RetentionType` | `Days` or `RestorePoints`. Empty on replicas, NAS backup copies, tape jobs, and standalone and per-host plug-in jobs, whose retention is set on the plug-in side. |

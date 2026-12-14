@@ -100,6 +100,7 @@ $scenarios = @(
     @{ Name = 'TapeBackup-Unreadable'; Asserts = @('TapeBackupUnreadable') }
     # Per-backup fallback where an empty backup's read returns every point (13.1.2.57).
     @{ Name = 'EmptyBackupFallback'; Asserts = @('RestorePointsFallback') }
+    @{ Name = 'EmptyBackupFallback-NameFilter'; Asserts = @('RestorePointsFallbackNameFilter') }
 )
 
 #region 1. Surface check

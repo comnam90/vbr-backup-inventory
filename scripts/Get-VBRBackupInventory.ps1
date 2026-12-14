@@ -865,7 +865,8 @@ foreach ($src in $jobQueries.Keys) {
         # Settings columns, filled after every source has been read (see below).
         foreach ($c in ($jobRetentionColumns + $jobMoveColumns + $jobCopyColumns + $jobTargetColumns + $jobAgentColumns)) { $row | Add-Member -NotePropertyName $c -NotePropertyValue $null }
         # Spec #27: the console's job type label (TypeToString of the object that listed the job
-        # first); empty when that source has none (typed cmdlet objects, tape jobs).
+        # first); empty when that object has no TypeToString. CBackupJob.TypeToString is read
+        # elsewhere already; which typed cmdlet objects carry it is mock-tested only.
         $row | Add-Member -NotePropertyName 'JobTypeName' -NotePropertyValue (Get-Safe { $t = $j.TypeToString; if ($null -ne $t) { [string]$t } else { $null } })
         $jobById[$jid] = $row
     }
@@ -1045,7 +1046,9 @@ function Get-StorageFileFacts {
 # carry the source job's JobType and no repository, aren't listed by Get-VBRBackup, and their
 # JobId is the tape job's Id (13.1.2.57); Get-VBRTapeBackup lists the tape-held parents. They are
 # left out of every file: a backup is tape-held when it or its GetParentOrThis() reads
-# IsTapeBackup True, has a Get-VBRTapeBackup Id, or has a JobId Get-VBRTapeJob lists.
+# IsTapeBackup True, has a Get-VBRTapeBackup Id, or has a JobId Get-VBRTapeJob lists. The
+# tape job JobId match is lab-verified (13.1.2.57); the Get-VBRTapeBackup Id match is
+# mock-tested only (no lab run yet). The tape-held parent of a matching child is recorded too.
 $tapeJobIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($jid in @($jobObjectsById.Keys)) { if ($jobObjectsById[$jid].Contains('Get-VBRTapeJob')) { [void]$tapeJobIds.Add($jid) } }
 $tapeBackupIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -1067,7 +1070,12 @@ function Test-TapeBackup {
         if ($null -eq $b) { continue }
         $bid = Get-Safe { [string]$b.Id }
         $jid = Get-Safe { [string]$b.JobId }
-        if ((Get-Safe { [bool]$b.IsTapeBackup }) -or ($bid -and $tapeBackupIds.Contains($bid)) -or ($jid -and $tapeJobIds.Contains($jid))) { $isTape = $true; break }
+        if ((Get-Safe { [bool]$b.IsTapeBackup }) -or ($bid -and $tapeBackupIds.Contains($bid)) -or ($jid -and $tapeJobIds.Contains($jid))) {
+            $isTape = $true
+            # The matching backup is tape-held too (the parent, when the match came from it).
+            if ($bid) { $tapeVerdict[$bid] = $true; [void]$tapeSkippedIds.Add($bid) }
+            break
+        }
     }
     if ($id) {
         $tapeVerdict[$id] = $isTape
@@ -1077,7 +1085,8 @@ function Test-TapeBackup {
 }
 
 # A restore point's own backup: rp.BackupId in the Get-VBRBackup index, else rp.GetBackup(),
-# cached by Id ($null cached too, so a missing backup is looked up once).
+# cached by Id ($null cached too, so a missing backup is looked up once). Mock-tested only
+# (no lab run yet); rp.GetBackup() itself is lab-verified (docs/vbr-sdk-notes.md).
 $backupObjById = @{}
 foreach ($b in $allBackups) { $bid = Get-Safe { [string]$b.Id }; if ($bid -and -not $backupObjById.ContainsKey($bid)) { $backupObjById[$bid] = $b } }
 function Get-PointBackup {
@@ -1088,7 +1097,8 @@ function Get-PointBackup {
     return $b
 }
 
-# -BackupName on a point: its own backup's name or its top-level parent's name matches a pattern.
+# -BackupName on a point: its own backup's name or its top-level parent's name matches a
+# pattern. Mock-tested only (no lab run yet).
 function Test-BackupNameMatch {
     param($Backup)
     if ($null -eq $Backup) { return $false }
@@ -1131,6 +1141,7 @@ $unknownCtx = [pscustomobject]@{
 # All points first, as vHC does: one unscoped Get-VBRRestorePoint call. It fails as a whole when
 # any backup can't be read (an application plug-in or encrypted backup), so on plug-in servers
 # the per-backup read below is the main path. The path taken goes to the log and the probe file.
+# Mock-tested only (no lab run yet): the sweep and the per-point labelling need a lab rerun.
 $rpPath = $null
 $sweepError = $null
 $sweepPoints = $null
@@ -1363,7 +1374,8 @@ foreach ($pair in $pointPairs) {
         # CapacityTierEncryptionEnabled. Empty when the storage or its flag couldn't be read.
         IsEncrypted        = Get-SafeBool $storage 'IsEncrypted'
         # Spec #27: the console's job type label, CBackup.TypeToString of the top-level backup
-        # (e.g. 'VMware Backup', 'Backup Copy'), else its job's TypeToString.
+        # (e.g. 'VMware Backup', 'Backup Copy'; lab-verified 13.1.2.57), else its job's
+        # TypeToString (mock-tested only).
         JobTypeName        = $ctx.JobTypeName
     }
     $rows.Add($row)

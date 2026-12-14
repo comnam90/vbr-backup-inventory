@@ -26,7 +26,7 @@ $tapeBackups = @($ids.BackupTapeVm, $ids.BackupTapeVmKid, $ids.BackupTapePx, $id
 Assert-Equal @() @($run.Rp | Where-Object { $tapeBackups -contains $_.BackupId -or $tapeBackups -contains $_.PointBackupId }) 'no RestorePoints rows held on tape'
 foreach ($t in $tapeBackups) { Assert-Equal $null (Find-Row $run.Backups 'BackupId' $t) "no Backups row for tape-held $t" }
 Assert-Equal @() @($run.StorageFiles | Where-Object { $tapeBackups -contains $_.BackupId }) 'no StorageFiles rows held on tape'
-Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Tape: skipped 2 restore points and 3 backups held on tape\.$' }).Count -eq 1) 'log counts the tape points and backups skipped (the 2 children and the listed Tape-Weekly)'
+Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Tape: skipped 2 restore points and 5 backups held on tape\.$' }).Count -eq 1) 'log counts the tape points and backups skipped (2 parents, 2 children, Tape-Weekly)'
 Assert-True ($run.Probe -match '==== Tape exclusion: Get-VBRTapeBackup=1 tape backups, Get-VBRTapeJob=1 tape jobs') 'probe counts the tape backups and jobs read'
 
 # PointsRead: every backup covered reads Yes, an empty one and a plug-in one included.

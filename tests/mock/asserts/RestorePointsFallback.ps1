@@ -20,7 +20,7 @@ Assert-Equal @() @($run.Rp | Where-Object { $tapeBackups -contains $_.BackupId -
 foreach ($t in $tapeBackups) { Assert-Equal $null (Find-Row $run.Backups 'BackupId' $t) "no Backups row for tape-held $t" }
 Assert-Equal $null (Find-Row $run.StorageFiles 'StorageId' $ids.StorageTapeVmOwn) 'no StorageFiles row for the tape-held parent file'
 Assert-Equal @() @($run.Log | Where-Object { $_ -match 'Job-VM-Daily on Tape' }) 'the listed tape-held backup is skipped, not logged'
-Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Tape: skipped 2 restore points and 4 backups held on tape\.$' }).Count -eq 1) 'log counts the tape points and backups skipped (2 children, the listed parent, Tape-Weekly)'
+Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Tape: skipped 2 restore points and 5 backups held on tape\.$' }).Count -eq 1) 'log counts the tape points and backups skipped (2 parents, 2 children, Tape-Weekly)'
 
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVaultEmpty) ([ordered]@{ PointsRead = 'Yes' }) 'empty backup reads Yes'
 # Plug-in behaviour on the fallback path is unchanged.
