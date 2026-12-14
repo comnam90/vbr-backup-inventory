@@ -53,6 +53,8 @@ $ids = @{
     BackupDetached  = 'b1000000-0000-0000-0000-00000000000d'   # detached from Job-Copy-01 (listed job)
     BackupDetachedGet = 'b1000000-0000-0000-0000-00000000000e' # detached from Job-VM-Former (found only by CBackupJob::Get)
     BackupProxmox   = 'b1000000-0000-0000-0000-00000000000f'   # Job-Proxmox-01, linked hypervisor plug-in backup
+    BackupAhvNoJob  = 'b1000000-0000-0000-0000-000000000010'   # AHV backup with no JobId; its policy tag names a live job
+    BackupPluginCopy = 'b1000000-0000-0000-0000-000000000011'  # plug-in backup copy, job not found; tag names a live job
 
     # Workloads (ObjectId)
     WlApp           = 'f1000000-0000-0000-0000-000000000001'   # vm-app-01

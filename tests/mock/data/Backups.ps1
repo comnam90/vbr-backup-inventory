@@ -61,3 +61,9 @@ $null = New-MockBackup -Listed -Id $ids.BackupDetachedGet -Name 'Job-VM-Former' 
 # Linked Proxmox backup: its JobId matches a GetAll job.
 $null = New-MockBackup -Listed -Id $ids.BackupProxmox -Name 'Job-Proxmox-01' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Proxmox Backup' `
     -JobId $ids.JobProxmox -RepositoryId $ids.RepoLocal
+# Unknown even when the policy tag names a live job (spec #27): an AHV backup with no JobId, and
+# a plug-in backup copy whose job isn't found.
+$null = New-MockBackup -Listed -Id $ids.BackupAhvNoJob -Name 'Job-AHV-01 (no job Id)' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Nutanix AHV Backup' `
+    -RepositoryId $ids.RepoLocal -BackupPolicyTag $ids.JobAhv
+$null = New-MockBackup -Listed -Id $ids.BackupPluginCopy -Name 'Copy-SQL-01' -JobType 'PluginBackupCopyPolicy' -JobId $ids.JobDeleted `
+    -RepositoryId $ids.RepoCopy -BackupPolicyTag $ids.JobCopy

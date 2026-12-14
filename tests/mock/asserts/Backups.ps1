@@ -14,7 +14,8 @@ Assert-HeaderStartsWith $run.Files.Backups @(
 # two AHV children. The agent child is both listed and found as a child, and appears once.
 $expectedBackups = @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb, $ids.BackupCopy, $ids.BackupImported,
     $ids.BackupOrphan, $ids.BackupSql, $ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupBroken,
-    $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2, $ids.BackupDetached, $ids.BackupDetachedGet, $ids.BackupProxmox)
+    $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2, $ids.BackupDetached, $ids.BackupDetachedGet, $ids.BackupProxmox,
+    $ids.BackupAhvNoJob, $ids.BackupPluginCopy)
 foreach ($e in $expectedBackups) { Assert-Equal 1 @($run.Backups | Where-Object { $_.BackupId -eq $e }).Count "backup $e has one row" }
 Assert-Equal @($run.Backups | ForEach-Object BackupId | Sort-Object -Unique).Count $run.Backups.Count 'each backup appears once'
 Assert-Equal $null (Find-Row $run.Backups 'BackupId' $ids.BackupTape) 'no row for the tape backup'
@@ -165,3 +166,7 @@ foreach ($b in @($ids.BackupAgent, $ids.BackupAgentHost)) {
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupSql) (New-Expected $null $noRetention) 'SQL plug-in retention not set yet'
 # No job Id and no policy tag: Unknown.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) (New-Expected 'Unknown' $noRetention) 'no job link retention'
+# Unknown, not FormerJob, although each policy tag names a live job: an AHV backup with no job Id,
+# and a plug-in backup copy whose job isn't found.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvNoJob) (New-Expected 'Unknown' $noRetention) 'AHV backup with no job Id'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPluginCopy) (New-Expected 'Unknown' $noRetention) 'plug-in backup copy, job not found'

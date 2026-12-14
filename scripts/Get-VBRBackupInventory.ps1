@@ -1031,8 +1031,10 @@ function Get-BackupPointsRead {
 #              names still exists: that job's current values. Found in the job list, else
 #              through CBackupJob::Get(tag), which returns null once the job is deleted
 #              (docs/vbr-sdk-notes.md "Job Settings"; 13.1.2.57, 13.2.0.193).
-#   Unknown    orphaned (the tag's job is gone), or no job and no tag (e.g. an AHV backup with
-#              no JobId). Retention empty.
+#   Unknown    orphaned (the tag's job is gone); no job and no tag; a hypervisor plug-in backup
+#              (VmbApiPolicyTempJob) with no JobId (seen on AHV); a plug-in backup copy
+#              (PluginBackupCopyPolicy) whose job isn't found. The last two never take a former
+#              job, even when their tag names a live one. Retention empty.
 # Mock-tested only (no lab run yet).
 $backupRetentionCache = @{}
 function Get-BackupRetention {
@@ -1051,6 +1053,10 @@ function Get-BackupRetention {
         return $r
     }
     if ($Context.JobLinkState -eq 'Unknown' -or $null -eq $Context.BackupIsImported) { return $r }
+    # Spec #27: a hypervisor plug-in backup with no job Id (seen on AHV) and a plug-in backup
+    # copy whose job isn't found are Unknown, whatever job their policy tag names.
+    if (($Context.JobType -eq 'VmbApiPolicyTempJob' -and $Context.JobLinkState -eq 'NoJob') -or
+        $Context.JobType -eq 'PluginBackupCopyPolicy') { $r.RetentionSource = 'Unknown'; return $r }
     $tag = $Context.BackupPolicyTag
     if (-not $tag) { $r.RetentionSource = 'Unknown'; return $r }
     if ($backupRetentionCache.ContainsKey($tag)) { $former = $backupRetentionCache[$tag] }
