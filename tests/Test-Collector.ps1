@@ -74,6 +74,8 @@ $scenarios = @(
     @{ Name = 'Jobs-MoveUnmapped'; Asserts = @('JobsMoveUnmapped', 'Log') }
     # Chain format edge cases (#39): mixed, format 2, unrecognised state, unreadable state.
     @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
+    # Get-VBREncryptedBackup throws (#43): the run completes with no Locked rows.
+    @{ Name = 'LockedBackups-Unreadable'; Asserts = @('LockedBackupsUnreadable', 'Log') }
 )
 
 #region 1. Surface check
