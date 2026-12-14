@@ -318,10 +318,29 @@ function New-RepoRow {
     [pscustomobject]$row
 }
 
+# Nullable casts: $null (unreadable) stays $null, never False or 0.
+# A boolean: a string reads True only when it is 'True'; an empty string is $null.
+function ConvertTo-NullableBool {
+    param($Value)
+    if ($null -eq $Value -or [string]$Value -eq '') { return $null }
+    if ($Value -is [string]) { return $Value -eq 'True' }
+    return [bool]$Value
+}
+function ConvertTo-NullableInt {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    return [int]$Value
+}
+function ConvertTo-NullableInt64 {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    return [int64]$Value
+}
+
 # A True/False property as a bool; empty when it can't be read.
 function Get-SafeBool {
     param($Object, [string]$Name)
-    Get-Safe { $v = $Object.$Name; if ($null -ne $v) { [bool]$v } else { $null } }
+    Get-Safe { ConvertTo-NullableBool $Object.$Name }
 }
 
 # A tier's copy or move flag as it takes effect: False whenever the tier is off, because VBR
@@ -510,6 +529,21 @@ function Get-FirstProperty {
 $jobRetentionColumns = @('RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue')
 
+# The CBackupJob option tree of one job ($jobObjectsById entry): GetAll's object, else Get-VBRJob's.
+function Get-JobOptionTree {
+    param([System.Collections.IDictionary]$Objects)
+    if ($Objects['CBackupJob.GetAll']) { return $Objects['CBackupJob.GetAll'] }
+    return $Objects['Get-VBRJob']
+}
+
+# A job's BackupStorageOptions: under Options, else on the job itself (same values).
+function Get-JobStorageOptions {
+    param($Tree)
+    $so = Get-Safe { $Tree.Options.BackupStorageOptions }
+    if ($null -eq $so) { $so = Get-Safe { $Tree.BackupStorageOptions } }
+    return $so
+}
+
 # A GFS period's count: 0 when the policy or the period is off, $null when either switch or
 # the count can't be read (Get-Safe gives $null, which must not read as off).
 function Get-GfsCount {
@@ -518,8 +552,7 @@ function Get-GfsCount {
     if (-not [bool]$PolicyOn) { return 0 }
     if ($null -eq $PeriodOn) { return $null }
     if (-not [bool]$PeriodOn) { return 0 }
-    if ($null -eq $Count) { return $null }
-    return [int]$Count
+    return ConvertTo-NullableInt $Count
 }
 
 # Retention of one job from its source objects ($jobObjectsById entry). Returns the columns
@@ -530,7 +563,7 @@ function Get-JobRetention {
     if ($null -eq $Objects) { return $r }
     $nas  = $Objects['Get-VBRUnstructuredBackupJob']
     $app  = $Objects['Get-VBRApplicationBackupJob']
-    $tree = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree = Get-JobOptionTree $Objects
 
     # Replicas: doesn't apply (#13). NAS backup copy: its option tree is unverified and the
     # NAS job's is known to be wrong, so it stays empty until a lab shows the right source.
@@ -544,20 +577,20 @@ function Get-JobRetention {
         $stType = Get-Safe { [string]$nas.ShortTermRetentionType }
         if ($stType -eq 'Daily') {
             $r.RetentionType  = 'Days'
-            $r.RetentionValue = Get-Safe { $v = $nas.ShortTermRetentionPeriod; if ($null -ne $v) { [int]$v } else { $null } }
+            $r.RetentionValue = Get-Safe { ConvertTo-NullableInt $nas.ShortTermRetentionPeriod }
         }
         # The long-term type and period are filled even when long-term is off (filler).
         $ltOn = Get-Safe { $nas.LongTermRetentionPeriodEnabled }
         $r.LongTermRetentionType  = Get-Safe { $v = [string]$nas.LongTermRetentionType; if ($v) { $v } else { $null } }
-        $r.LongTermRetentionValue = if ($null -eq $ltOn) { $null } elseif (-not [bool]$ltOn) { 0 } else { Get-Safe { $v = $nas.LongTermRetentionPeriod; if ($null -ne $v) { [int]$v } else { $null } } }
+        $r.LongTermRetentionValue = if ($null -eq $ltOn) { $null } elseif (-not [bool]$ltOn) { 0 } else { Get-Safe { ConvertTo-NullableInt $nas.LongTermRetentionPeriod } }
         return $r
     }
 
     # Application policy (VBRApplicationBackupJob): RetentionPolicy is days; GFS from
     # GFSOptions. No policy-level GFS switch is known, so each period's own switch decides.
     if ($app) {
-        $days = Get-Safe { $app.RetentionPolicy }
-        if ($null -ne $days) { $r.RetentionType = 'Days'; $r.RetentionValue = [int]$days }
+        $days = Get-Safe { ConvertTo-NullableInt $app.RetentionPolicy }
+        if ($null -ne $days) { $r.RetentionType = 'Days'; $r.RetentionValue = $days }
         $g = Get-Safe { $app.GFSOptions }
         if ($null -ne $g) {
             $r.GfsWeekly  = Get-GfsCount $true (Get-Safe { $g.WeeklyGFSEnabled })  (Get-Safe { $g.WeeklyOptions.RetentionPeriod })
@@ -573,15 +606,14 @@ function Get-JobRetention {
     # VM, agent, backup copy, hypervisor plug-in: the CBackupJob option tree. The three
     # BackupStorageOptions paths hold identical values; GenerationPolicy is filler.
     if (-not $tree) { return $r }
-    $so = Get-Safe { $tree.Options.BackupStorageOptions }
-    if ($null -eq $so) { $so = Get-Safe { $tree.BackupStorageOptions } }
+    $so = Get-JobStorageOptions $tree
     if ($null -ne $so) {
         switch (Get-Safe { [string]$so.RetentionType }) {
-            'Days'   { $r.RetentionType = 'Days';          $r.RetentionValue = Get-Safe { $v = $so.RetainDaysToKeep; if ($null -ne $v) { [int]$v } else { $null } } }
-            'Cycles' { $r.RetentionType = 'RestorePoints'; $r.RetentionValue = Get-Safe { $v = $so.RetainCycles; if ($null -ne $v) { [int]$v } else { $null } } }
+            'Days'   { $r.RetentionType = 'Days';          $r.RetentionValue = Get-Safe { ConvertTo-NullableInt $so.RetainDaysToKeep } }
+            'Cycles' { $r.RetentionType = 'RestorePoints'; $r.RetentionValue = Get-Safe { ConvertTo-NullableInt $so.RetainCycles } }
         }
-        $r.DeletedItemsRetentionEnabled = Get-Safe { $v = $so.EnableDeletedVmDataRetention; if ($null -ne $v) { [bool]$v } else { $null } }
-        $r.DeletedItemsRetentionDays    = Get-Safe { $v = $so.RetainDays; if ($null -ne $v) { [int]$v } else { $null } }
+        $r.DeletedItemsRetentionEnabled = Get-SafeBool $so 'EnableDeletedVmDataRetention'
+        $r.DeletedItemsRetentionDays    = Get-Safe { ConvertTo-NullableInt $so.RetainDays }
     }
     $gfs = Get-Safe { $tree.Options.GfsPolicy }
     if ($null -ne $gfs) {
@@ -606,21 +638,13 @@ function Get-JobRetention {
 # (12.3.2.3617, 13.2.0.193): every job read Algorithm Increment.
 $jobMoveColumns = @('EncryptionEnabled', 'BackupMethod', 'SyntheticFullEnabled', 'CompactFullEnabled')
 
-# A boolean read: $null stays $null (unreadable), never False.
-function ConvertTo-NullableBool {
-    param($Value)
-    if ($null -eq $Value -or [string]$Value -eq '') { return $null }
-    if ($Value -is [string]) { return $Value -eq 'True' }
-    return [bool]$Value
-}
-
 # Move-blocking settings of one job from its source objects ($jobObjectsById entry).
 # Returns the columns it could read; the rest stay empty.
 function Get-JobMoveSettings {
     param([string]$JobType, [System.Collections.IDictionary]$Objects)
     $r = [ordered]@{}
     if ($null -eq $Objects) { return $r }
-    $tree  = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree  = Get-JobOptionTree $Objects
     $agent = $Objects['Get-VBRComputerBackupJob']
     $copy  = $Objects['Get-VBRBackupCopyJob']
 
@@ -637,8 +661,7 @@ function Get-JobMoveSettings {
 
     $so = $null
     if ($tree) {
-        $so = Get-Safe { $tree.Options.BackupStorageOptions }
-        if ($null -eq $so) { $so = Get-Safe { $tree.BackupStorageOptions } }
+        $so = Get-JobStorageOptions $tree
         if ($null -ne $so) { $r.EncryptionEnabled = Get-Safe { ConvertTo-NullableBool $so.StorageEncryptionEnabled } }
     } elseif ($copy) {
         $r.EncryptionEnabled = Get-Safe { ConvertTo-NullableBool $copy.StorageOptions.EncryptionEnabled }
@@ -719,7 +742,7 @@ function Get-JobCopySettings {
     param([string]$JobType, [System.Collections.IDictionary]$Objects)
     $r = [ordered]@{}
     if ($null -eq $Objects) { return $r }
-    $tree    = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree    = Get-JobOptionTree $Objects
     $copy    = $Objects['Get-VBRBackupCopyJob']
     $nasCopy = $Objects['Get-VBRNASBackupCopyJob']
     $isCopy  = $copy -or $nasCopy -or $Objects['Get-VBRComputerBackupCopyJob'] -or $JobType -eq 'NasBackupCopy' -or $jobCopyTypes -contains $JobType
@@ -766,7 +789,7 @@ function Get-JobTargetRepository {
     param([System.Collections.IDictionary]$Objects)
     $r = [ordered]@{}
     if ($null -eq $Objects) { return $r }
-    $tree = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree = Get-JobOptionTree $Objects
     $id = $null
     if ($tree) { $id = Get-Safe { [string]$tree.Info.TargetRepositoryId } }
     if (-not $id -and $Objects['Get-VBRBackupCopyJob']) { $id = Get-Safe { [string]$Objects['Get-VBRBackupCopyJob'].TargetRepository.Id } }
@@ -818,7 +841,7 @@ foreach ($src in $jobQueries.Keys) {
             JobName    = Get-Safe { [string]$j.Name }
             JobType    = Get-Safe { [string](Get-FirstProperty $j @('JobType', 'Type', 'TypeToString', 'ApplicationType')) }
             # Schedule switched off = the job is disabled in the console.
-            Enabled    = Get-Safe { $v = Get-FirstProperty $j @('IsScheduleEnabled', 'JobEnabled', 'IsEnabled', 'Enabled', 'ScheduleEnabled'); if ($null -ne $v) { [bool]$v } else { $null } }
+            Enabled    = Get-Safe { ConvertTo-NullableBool (Get-FirstProperty $j @('IsScheduleEnabled', 'JobEnabled', 'IsEnabled', 'Enabled', 'ScheduleEnabled')) }
             Source     = $src
         }
         # Settings columns, filled after every source has been read (see below).
@@ -929,7 +952,7 @@ function Resolve-BackupContext {
         BackupPolicyTag = $policyTag
         PolicyTagJobName = if ($policyTag -and $jobById.ContainsKey($policyTag)) { $jobById[$policyTag].JobName } else { $null }
         BackupIsImported = Get-Safe {
-            $vals = @(foreach ($b in @($parent, $Backup)) { $v = Get-FirstProperty $b @('IsImported'); if ($null -ne $v) { [bool]$v } })
+            $vals = @(foreach ($b in @($parent, $Backup)) { ConvertTo-NullableBool (Get-FirstProperty $b @('IsImported')) })
             if ($vals.Count -gt 0) { $vals -contains $true } else { $null }
         }
         Resolved    = [bool]$repoInfo
@@ -1338,7 +1361,7 @@ function Get-PolicyByNameLookup {
 # Mock-tested only (no lab run yet).
 function Get-PluginJobRetention {
     param($PluginJob, $R)
-    $standalone = Get-Safe { $v = $PluginJob.IsStandalone; if ($null -ne $v) { [bool]$v } else { $null } }
+    $standalone = Get-SafeBool $PluginJob 'IsStandalone'
     if ($null -eq $standalone) { return $R }
     if ($standalone) { $R.RetentionSource = 'PluginSide'; return $R }
     $name = Get-Safe { [string]$PluginJob.Name }
@@ -1529,7 +1552,7 @@ foreach ($bkId in @($bkById.Keys)) {
             # Stats.BackupSize is the size of the file (docs/vbr-sdk-notes.md, Sizes).
             # A getter that fails can read $null rather than throw: cast only a value, so an
             # unreadable size empties the total instead of adding 0.
-            $sz = Get-Safe { $v = $st.Stats.BackupSize; if ($null -ne $v) { [int64]$v } }
+            $sz = Get-Safe { ConvertTo-NullableInt64 $st.Stats.BackupSize }
             if ($null -eq $sz -or $null -eq $bkSize) { $bkSize = $null } else { $bkSize += $sz }
             # CStorage.IsFull: True on .vbk, False on .vib (13.1.2.57) and on plug-in .vab files
             # (13.2.0.193), so plug-in backups can read 0 here.
@@ -1684,8 +1707,8 @@ foreach ($bkId in @($bkById.Keys)) {
             IsImmutable        = $isImmutable
             ImmutableTillUtc   = ConvertTo-UtcString $lockTill
             # Stats.BackupSize is the size of the file; empty, not 0, when it can't be read.
-            BackupSizeBytes    = Get-Safe { $v = $st.Stats.BackupSize; if ($null -ne $v) { [int64]$v } }
-            DataSizeBytes      = Get-Safe { $v = $st.Stats.DataSize; if ($null -ne $v) { [int64]$v } }
+            BackupSizeBytes    = Get-Safe { ConvertTo-NullableInt64 $st.Stats.BackupSize }
+            DataSizeBytes      = Get-Safe { ConvertTo-NullableInt64 $st.Stats.DataSize }
             ObjectId           = $objectId
         })
     }
