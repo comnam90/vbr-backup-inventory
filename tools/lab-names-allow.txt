@@ -1,0 +1,24 @@
+# Generic names Test-NoLabNames.ps1 skips: VBR defaults, product and storage type names, OS
+# names, and common words that lab runs happen to hold as whole values or DNS labels.
+# One per line, matched whole and case-insensitive. Add a name here only if it identifies no
+# lab, server or customer.
+Vault
+Azure
+archive
+Proxmox
+Veeam
+Local
+cloud
+Veeam Data Cloud Vault
+Veeam Vault
+Application Backup Repository
+Default Backup Repository
+Rocky
+NAS backup
+file share
+file Backup job
+WinServer2025_24H2
+Unknown (orphaned/imported?)
+Data Domain
+HPE StoreOnce
+Object First

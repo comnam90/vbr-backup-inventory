@@ -26,12 +26,21 @@
 .PARAMETER KeepOutput
     Keep the temporary folder with the run's output (its path is printed).
 
+.PARAMETER Scenario
+    Run only these scenarios, for a quick red-green loop (names as in $scenarios below,
+    wildcards allowed). The offline-script and column-contract checks run only when
+    'default' is among them. CI runs every scenario.
+
 .EXAMPLE
     pwsh -NoProfile -File tests/Test-Collector.ps1
+
+.EXAMPLE
+    pwsh -NoProfile -Command "./tests/Test-Collector.ps1 -Scenario PluginChains,default"
 #>
 [CmdletBinding()]
 param(
-    [switch]$KeepOutput
+    [switch]$KeepOutput,
+    [string[]]$Scenario
 )
 
 $ErrorActionPreference = 'Stop'
@@ -122,6 +131,13 @@ $scenarios = @(
     @{ Name = 'ExternalRepository-CmdletFallback'; Asserts = @('ExternalRepositoryCmdletFallback') }
 )
 
+if ($Scenario) {
+    $picked = @($scenarios | Where-Object { $n = $_.Name; @($Scenario | Where-Object { $n -like $_ }).Count -gt 0 })
+    if ($picked.Count -eq 0) { Write-Error ("No scenario matches -Scenario " + ($Scenario -join ', ') + '. Names: ' + (($scenarios | ForEach-Object Name) -join ', ')) }
+    $scenarios = $picked
+}
+$runOffline = @($scenarios | Where-Object { $_.Name -eq 'default' }).Count -gt 0
+
 #region 1. Surface check
 Start-AssertGroup 'Surface'
 $tokens = $null; $errs = $null
@@ -173,6 +189,7 @@ foreach ($sc in $scenarios) {
 #endregion
 
 #region 4. Offline scripts and old-format compatibility
+if ($runOffline) {
 $fixture = Join-Path $PSScriptRoot 'fixtures/old-format'
 $defaultOut = Join-Path $work 'default'
 foreach ($set in @(@{ Name = 'mock output'; Path = $defaultOut }, @{ Name = 'old-format fixture'; Path = $fixture })) {
@@ -212,6 +229,42 @@ foreach ($f in $fixtureCsvs) {
     $newCols = @(Get-CsvHeader $new[0].FullName)
     Assert-Equal $oldCols @($newCols | Select-Object -First $oldCols.Count) "$prefix keeps every old column, in order"
 }
+
+Start-AssertGroup 'Lab-run tools on mock output'
+$joins = Join-Path $work 'joins.console.txt'
+$exit = Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $defaultOut) $joins
+Assert-Equal 0 $exit 'Test-ProbeRunJoins exits 0'
+Assert-True ((Get-Content $joins -Raw) -match 'RestorePoints\.PointBackupId -> Backups\s+0 of \d+ miss') 'every mock point joins to a backup'
+$cmp = Join-Path $work 'compare-run.console.txt'
+$exit = Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $defaultOut, '-After', $defaultOut) $cmp
+Assert-Equal 0 $exit 'Compare-ProbeRun exits 0'
+Assert-True ((Get-Content $cmp -Raw) -match 'Compare-ProbeRun: 0 row difference') 'a run compared with itself has no differences'
+} else { Write-Host "Offline scripts and column contract skipped: 'default' isn't among -Scenario." }
+#endregion
+
+#region 5. Lab name check (tools/Test-NoLabNames.ps1) on a synthetic run
+Start-AssertGroup 'Lab name check'
+$fakeRuns = Join-Path $work 'fake-lab-runs'
+$fakeRun = Join-Path $fakeRuns 'synthlab-alpha-srv01-v3'
+New-Item -ItemType Directory -Path $fakeRun -Force | Out-Null
+Set-Content -Path (Join-Path $fakeRun 'Backups_SYNTHSRV01_20260101_000000.csv') -Value @(
+    '"VbrServer","BackupName","JobTypeName","BackupId"'
+    '"synthsrv01.synth-corp.test","Synth-Payroll-Backup","VMware Backup","9e3a1f00-1111-2222-3333-444455556666"')
+$checks = @(
+    @{ Text = 'fix: rerun of synthlab-alpha shows it'; Exit = 1; Why = 'run name prefix' }
+    @{ Text = 'docs: Synth-Payroll-Backup reads PerMachine'; Exit = 1; Why = 'backup name' }
+    @{ Text = 'the server synth-corp is fine'; Exit = 1; Why = 'DNS label' }
+    @{ Text = 'job 9E3A1F00-1111-2222-3333-444455556666'; Exit = 1; Why = 'GUID, any case' }
+    @{ Text = 'feat: VMware Backup rows read PerMachine'; Exit = 0; Why = 'type label is not a name' }
+    @{ Text = 'feat: add OwnJobId'; Exit = 0; Why = 'clean text' }
+)
+foreach ($c in $checks) {
+    $msg = Join-Path $work 'msg.txt'
+    Set-Content -Path $msg -Value $c.Text
+    $exit = Invoke-ChildScript (Join-Path $root 'tools/Test-NoLabNames.ps1') @('-Path', $msg, '-LabRuns', $fakeRuns) (Join-Path $work 'names.console.txt')
+    Assert-Equal $c.Exit $exit "lab name check: $($c.Why)"
+}
+Assert-True ((Get-Content (Join-Path $work 'names.console.txt') -Raw) -notmatch 'Synth-Payroll') 'the check never prints a name in full'
 #endregion
 
 $failed = Complete-Asserts

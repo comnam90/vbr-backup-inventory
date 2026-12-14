@@ -20,10 +20,17 @@ The offline scripts read old CSVs as well as new ones.
 
 Any change to matching or sizing logic is consistent with [docs/vbr-sdk-notes.md](docs/vbr-sdk-notes.md). A new fact is added there with its VBR build, or marked (TBC) or (inferred).
 
+- **A filter names the lab build where its excluded case was seen.** A condition that leaves objects out (a property check, a type list) cites the run that showed such an object. Without one it is marked (inferred) and uses the weakest check that does the job, such as "the Id names a listed job" rather than a flag no lab has shown. A guard that only a reviewer reasoned about can drop real rows (`IsChildWorkerJob` dropped an agent policy's join on 13.1.2.57).
+
+## Tests
+
+- **A fix's test fails before the fix.** A new assertion that passes on the old code proves nothing; the mock then needs the case that made the bug real.
+- **A mock returns what the lab returns,** including values that look wrong (False where VBR can't read the setting, capacity equal to used space). A mock that returns empty where VBR returns a wrong value hides the bug the code guards against.
+
 ## Help
 
 Each script's comment-based help (`.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER`, `.EXAMPLE`) matches its behaviour and its output files after the change.
 
 ## Customer data
 
-The diff has no collector output, customer or server names, or figures from a real environment. Test fixtures come from a lab or are synthetic.
+The diff, the commit messages and the PR text have no collector output, customer, server, job or repository names, or figures from a real environment. `tools/Test-NoLabNames.ps1` catches the names it can read from `lab-runs/`; judge the rest, such as a figure or a name the runs don't hold. Test fixtures come from a lab or are synthetic.

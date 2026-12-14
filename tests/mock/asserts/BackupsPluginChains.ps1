@@ -103,3 +103,10 @@ foreach ($b in @($ids.BackupAzureDup, $ids.BackupPxPlat, $ids.BackupPxCopyVm1)) 
 # ---- Object lock unreadable on an external repository: immutability empty, not the generic read.
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalGet) ([ordered]@{ ImmutabilityEnabled = $null }) 'external repository with no object lock flag'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalAws) ([ordered]@{ Kind = 'ExternalRepository'; Type = 'VeeamVaultAwsExternal'; IsVault = 'True' }) 'Vault on AWS external repository'
+
+# ---- Probe: every hidden job (an OwnJobId Jobs_*.csv doesn't list) dumped from CBackupJob::Get, so
+# the next unknown job arrives in the zip. Five: the four here and a deleted job of the default world.
+Assert-True ($run.Probe -match '==== Hidden jobs \(OwnJobId not in Jobs\): 5') 'probe counts the hidden jobs'
+Assert-True ($run.Probe -match "-- job $($ids.JobPxCopyVm1) -> OwnParentJobId $($ids.JobPxCopyWorker)") 'probe dumps a hidden copy worker with its parent'
+Assert-True ($run.Probe -match "-- job $($ids.JobPxCopyVm2): CBackupJob.Get returned nothing") 'probe says when Get finds nothing'
+Assert-True ($run.Probe -match 'IsChildWorkerJob') 'probe dumps the hidden job object'
