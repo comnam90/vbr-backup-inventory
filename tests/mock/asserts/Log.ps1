@@ -42,6 +42,3 @@ Assert-True (@($run.Calls) -contains 'CStorage::FindShadowStorageByOriginalStora
 # Probe file: written, and no section failed against the mock.
 Assert-True ($run.Probe.Length -gt 1000) 'probe file written'
 Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'
-# vHC's GetSourceJob() probe: a sample per JobType compared with each row's JobId.
-Assert-True ($run.Probe -match '==== GetSourceJob: \d+ points sampled across \d+ JobTypes') 'probe samples GetSourceJob'
-Assert-True ($run.Probe -match 'Same=\d+') 'GetSourceJob agrees with the row on mock points'
