@@ -15,6 +15,7 @@
       <OutputFolder>\RestorePoints_<server>_<timestamp>.csv   one row per restore point
       <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories, SOBR tier policy, IsVault
       <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs, with enabled state
+      <OutputFolder>\BackupServer_<server>_<timestamp>.csv    build and platform of the server
       <OutputFolder>\ObjectStorageRestorePoints_<server>_<timestamp>.csv
                                                               capacity/archive tier points
       <OutputFolder>\Probe_<server>_<timestamp>.txt           raw object dumps of a few
@@ -79,6 +80,7 @@ function Set-OutputNames {
     $outFiles.Safe  = $safe
     $outFiles.Rp    = Join-Path $OutputFolder "RestorePoints_${safe}_$stamp.csv"
     $outFiles.Repo  = Join-Path $OutputFolder "Repositories_${safe}_$stamp.csv"
+    $outFiles.BackupServer = Join-Path $OutputFolder "BackupServer_${safe}_$stamp.csv"
     $outFiles.Probe = Join-Path $OutputFolder "Probe_${safe}_$stamp.txt"
     $outFiles.Log   = Join-Path $OutputFolder "Log_${safe}_$stamp.txt"
     if ($outFiles.Pending.Count -gt 0) {
@@ -190,6 +192,66 @@ $rpCsv      = $outFiles.Rp
 $repoCsv    = $outFiles.Repo
 $probeTxt   = $outFiles.Probe
 Write-Log "Connected to $($session.Server) (files named '$safeServer'). VBR build: $vbrVersion"
+#endregion
+
+#region Backup server
+# BackupServer_*.csv: one row describing the VBR server itself (build and platform), read from
+# the session, never from the machine the collector runs on. Verified on 13.2.0.193 (Windows
+# and appliance, run on the box) and 12.3.2.3617 (#26, docs/vbr-sdk-notes.md "Backup Server").
+#   VbrServer      the server name, as in the file names
+#   Build          Get-VBRBackupServerInfo.Build
+#   PatchLevel     Get-VBRBackupServerInfo.PatchLevel; empty when unpatched (13.2.0.193)
+#   Platform       Windows / Appliance, from the host record's GetPhysicalHost(); empty when unknown
+#   OsName         Windows: the OsType name (WinServer2025_24H2). Appliance: UnixBasedOsInfo.Type (Rocky)
+#   OsVersion      Appliance: UnixBasedOsInfo.DistribVersion (9.6.0.0). Empty on Windows, where
+#                  OsWindowsVersion has no readable properties
+#   PlatformSource HostRecord (read from the host) / BuildFallback (build 12 or lower: the
+#                  appliance exists only from v13) / empty when unknown. Diagnostic column.
+# The host record: the fixed backup server host Id, then Get-VBRLocalhost, then a case-insensitive
+# name match on Get-VBRBackupServerInfo.Name (skipped when that is 'localhost', as it is when
+# the session connects to localhost on the box). Never by host Type: Local on 12.3, Windows or
+# Linux on 13.2. The order is provisional until a remote-console run confirms it (#22).
+$bsHostId  = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'
+$bsInfoName = Get-Safe { [string]$serverInfo.Name }
+$bsHosts   = @(Get-Safe { Get-VBRServer -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+$bsHost    = @($bsHosts | Where-Object { (Get-Safe { [string]$_.Id }) -ieq $bsHostId }) | Select-Object -First 1
+if ($null -eq $bsHost) {
+    $bsHost = @(Get-Safe { Get-VBRLocalhost -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ }) | Select-Object -First 1
+}
+if ($null -eq $bsHost -and $bsInfoName -and $bsInfoName -ine 'localhost') {
+    $bsHost = @($bsHosts | Where-Object { (Get-Safe { [string]$_.Name }) -ieq $bsInfoName }) | Select-Object -First 1
+}
+$bsPlatform = $null; $bsOsName = $null; $bsOsVersion = $null; $bsSource = $null
+if ($null -ne $bsHost) {
+    $bsPhys     = Get-Safe { @($bsHost.GetPhysicalHost())[0] }
+    $bsOsType   = Get-Safe { [string]$bsPhys.OsType }
+    $bsUnixType = Get-Safe { [string]$bsPhys.UnixBasedOsInfo.Type }
+    if ($bsUnixType -eq 'Unknown') { $bsUnixType = $null }
+    if ($bsOsType -eq 'Linux' -or $bsUnixType) {
+        $bsPlatform  = 'Appliance'
+        $bsOsName    = $bsUnixType
+        $bsOsVersion = if ($bsUnixType) { Get-Safe { [string]$bsPhys.UnixBasedOsInfo.DistribVersion } } else { $null }
+    } elseif ($bsOsType -like 'Win*') {
+        $bsPlatform = 'Windows'
+        $bsOsName   = $bsOsType
+    }
+    if ($bsPlatform) { $bsSource = 'HostRecord' }
+}
+if (-not $bsPlatform) {
+    $bsMajor = Get-Safe { ([version][string]$serverInfo.Build).Major }
+    if ($null -ne $bsMajor -and $bsMajor -le 12) { $bsPlatform = 'Windows'; $bsSource = 'BuildFallback' }
+}
+$bsRow = [pscustomobject][ordered]@{
+    VbrServer      = $serverName
+    Build          = $vbrVersion
+    PatchLevel     = Get-Safe { [string]$serverInfo.PatchLevel }
+    Platform       = $bsPlatform
+    OsName         = $bsOsName
+    OsVersion      = $bsOsVersion
+    PlatformSource = $bsSource
+}
+Export-InventoryCsv @($bsRow) $outFiles.BackupServer @('VbrServer', 'Build', 'PatchLevel', 'Platform', 'OsName', 'OsVersion', 'PlatformSource')
+Write-Log ("Backup server platform: {0} ({1})" -f $(if ($bsPlatform) { $bsPlatform } else { 'unknown' }), $(if ($bsSource) { $bsSource } else { 'no host record' }))
 #endregion
 
 #region Repository map

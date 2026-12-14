@@ -72,14 +72,17 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
 | `Jobs_*.csv` | Every job and whether it's enabled. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
+| `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
 | `Log_*.txt` | Progress and warnings, including any backup that couldn't be read. |
 
 > The output contains server, job, workload and repository names. Treat it as customer data.
 
-### `Repositories_*.csv` columns
+### Columns
 
-One row per repository, scale-out repository (SOBR) and SOBR extent (performance, capacity and archive). Every row has every column. An empty cell means the column doesn't apply to that row or the value couldn't be read; a setting that is off reads `False`.
+An empty cell means the value doesn't apply or couldn't be read.
+
+**`Repositories_*.csv`** has one row per repository, scale-out repository (SOBR) and SOBR extent (performance, capacity and archive). Every row has every column; a setting that is off reads `False`.
 
 | Column | Rows | Values |
 |---|---|---|
@@ -97,6 +100,18 @@ One row per repository, scale-out repository (SOBR) and SOBR extent (performance
 | `CostOptimizedArchive`, `ArchiveFullBackupMode` | SOBR | The archive tier's cost-optimised storage and full-backup-only settings. |
 | `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Each tier's own encryption setting. |
 | `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows; empty when the type couldn't be read. |
+
+**`BackupServer_*.csv`** describes the VBR server, never the machine the collector runs on.
+
+| Column | Values | Empty when |
+|---|---|---|
+| `VbrServer` | The VBR server's name, as in the file names. When VBR reports its name as `localhost` (the collector ran on the server itself), the name of that machine. | Never. |
+| `Build` | The VBR build, such as `13.2.0.193`. | The build couldn't be read. |
+| `PatchLevel` | The patch level, as VBR reports it. | The server is unpatched, or it couldn't be read. |
+| `Platform` | `Windows` or `Appliance` (the Veeam Software Appliance). | The server's host record wasn't found or couldn't be read, on VBR 13 or later. |
+| `OsName` | Windows: the OS as VBR names it, such as `WinServer2025_24H2`. Appliance: the Linux distribution, such as `Rocky`. | `Platform` came from the build, or the OS couldn't be read. |
+| `OsVersion` | Appliance: the distribution version, such as `9.6.0.0`. | Always on Windows (VBR reports the version only in `OsName`), or it couldn't be read. |
+| `PlatformSource` | How `Platform` was decided: `HostRecord` (read from the server's host record) or `BuildFallback` (VBR 12 or earlier, which runs only on Windows). | `Platform` is empty. |
 
 ## Comparing two repositories
 
