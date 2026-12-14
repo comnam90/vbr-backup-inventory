@@ -63,7 +63,7 @@
 .PARAMETER BackupName
     Optional: limit collection to backups whose name matches (wildcards allowed). The child
     backups of a matching backup are included too, whatever their own names. Locked rows from
-    Get-VBREncryptedBackup ignore the filter: VBR gives no name for them.
+    Get-VBREncryptedBackup ignore the filter: no name is read for them, so it can't apply.
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1
@@ -436,10 +436,10 @@ function Get-RepoRowValues {
     $values
 }
 
-# One SOBR extent: its Repositories row, and $repoById entries under both the extent Id and its
+# One SOBR extent: adds its Repositories row to $repoRows, and $repoById entries under both the extent Id and its
 # repository Id, pointing back at the SOBR, so a backup whose RepositoryId names an extent still
 # resolves to its SOBR. $Extra adds the row values only that kind of extent has.
-function Add-ExtentRow {
+function New-ExtentRow {
     param($Extent, [string]$Kind, $Sobr, [string]$SobrId, [string]$TypeProperty = 'Type', [hashtable]$Extra)
     $repo = Get-Safe { $Extent.Repository }
     $sobrName = Get-Safe { $Sobr.Name }
@@ -477,19 +477,19 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
 
     foreach ($ext in @(Get-Safe { $sobr.Extent })) {
         if ($null -eq $ext) { continue }
-        Add-ExtentRow $ext 'PerformanceExtent' $sobr $sobrId
+        New-ExtentRow $ext 'PerformanceExtent' $sobr $sobrId
     }
 
     $cap = @(Get-Safe { Get-VBRCapacityExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $capacityExtentsBySobr[$sobrId] = $cap
     foreach ($c in $cap) {
-        Add-ExtentRow $c 'CapacityExtent' $sobr $sobrId -Extra @{ SizeLimitGB = Get-SizeLimitGB (Get-Safe { $c.Repository }) }
+        New-ExtentRow $c 'CapacityExtent' $sobr $sobrId -Extra @{ SizeLimitGB = Get-SizeLimitGB (Get-Safe { $c.Repository }) }
     }
 
     $arch = @(Get-Safe { Get-VBRArchiveExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $archiveExtentsBySobr[$sobrId] = $arch
     foreach ($a in $arch) {
-        Add-ExtentRow $a 'ArchiveExtent' $sobr $sobrId -TypeProperty 'ArchiveType'
+        New-ExtentRow $a 'ArchiveExtent' $sobr $sobrId -TypeProperty 'ArchiveType'
     }
 }
 Export-InventoryCsv $repoRows $repoCsv $repoColumns
@@ -1117,16 +1117,17 @@ foreach ($backup in $backups) {
             Write-Log "Restore point '$($rp.Name)' ($rpId) in backup '$($backup.Name)': storage could not be read: $($_.Exception.Message)" 'WARNING'
         }
 
-        # Tier flags and sizes as StorageFiles reads them. These columns predate #27 and read
-        # False / 0 when the storage couldn't be read, so that is kept for an unreadable storage.
+        # Tier flags and sizes as StorageFiles reads them. These columns predate #27: where the
+        # shared read gives $null, the old cast is kept (False / 0 for a $null value, empty when
+        # the read throws), so their values don't change.
         $facts      = Get-StorageFileFacts $storage $capExtents
-        $onPerf     = if ($null -ne $storage) { $facts.OnPerformanceTier } else { $false }
-        $onArchive  = if ($null -ne $storage) { $facts.OnArchiveTier } else { $false }
+        $onPerf     = if ($null -ne $facts.OnPerformanceTier) { $facts.OnPerformanceTier } else { Get-Safe { [bool]$storage.IsContentInternal } }
+        $onArchive  = if ($null -ne $facts.OnArchiveTier) { $facts.OnArchiveTier } else { Get-Safe { [bool]$storage.IsContentFrozen } }
         $onCapacity = $facts.OnCapacityTier
         $capName    = $facts.CapacityExtent
         $shadow     = $facts.Shadow   # fresh per point, so the encryption probe never sees a stale shadow
-        $sizeBytes  = if ($null -ne $storage) { $facts.BackupSizeBytes } else { [int64]0 }
-        $dataBytes  = if ($null -ne $storage) { $facts.DataSizeBytes } else { [int64]0 }
+        $sizeBytes  = if ($null -ne $facts.BackupSizeBytes) { $facts.BackupSizeBytes } else { Get-Safe { [int64]$storage.Stats.BackupSize } }
+        $dataBytes  = if ($null -ne $facts.DataSizeBytes) { $facts.DataSizeBytes } else { Get-Safe { [int64]$storage.Stats.DataSize } }
 
         $archName = $null
         if ($onArchive -and $archExtents.Count -gt 0) { $archName = ($archExtents | ForEach-Object { Get-Safe { $_.Repository.Name } }) -join '; ' }
