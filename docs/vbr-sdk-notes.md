@@ -119,6 +119,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **`Get-VBREncryptedBackup` returns only imported backups still locked without their password,** and those are absent from `Get-VBRBackup`. (13.1.2.57, 13.2.0.193)
 - **A partly encrypted backup reads `EncryptionState` `Decrypted`,** the same as a fully encrypted one: its oldest file read `IsEncrypted` False and its newest True. So `Decrypted` means "any file encrypted". Roll None / Partial / All up from each storage's `IsEncrypted`. (12.3.2.3617)
 - **`CBackup.IsExistsNonEncryptedObject()` is True on encrypted and unencrypted backups alike,** and `GetUnencryptedObjects()` returned one object on every backup. Neither shows partial encryption. (12.3.2.3617)
+- **Standalone encryption is read from `Get-VBREPPermission -Repository <repo>` `.IsEncryptionEnabled`** ("Encrypt standalone application backups stored in this repository"). Provisional (TBC): taken from the cmdlet documentation, with no lab run yet (#22). The cmdlet takes a `CBackupRepository`, so SOBRs and extents aren't read; the Probe file prints what a SOBR returns (#35).
 
 ## Chain Format
 

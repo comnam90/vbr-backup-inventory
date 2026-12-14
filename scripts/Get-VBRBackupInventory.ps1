@@ -14,7 +14,13 @@
 
       <OutputFolder>\RestorePoints_<server>_<timestamp>.csv   one row per restore point
       <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories, SOBR tier policy, immutability, IsVault
-      <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs, with enabled state and retention
+      <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs: enabled state, retention,
+                                                              settings that block a Move
+                                                              (encryption, backup method,
+                                                              synthetic/compact full), copy
+                                                              settings (mode, source jobs and
+                                                              repositories), target repository
+                                                              and agent job mode
       <OutputFolder>\BackupServer_<server>_<timestamp>.csv    build and platform of the server
       <OutputFolder>\Backups_<server>_<timestamp>.csv         one row per backup object,
                                                               parents and children
@@ -55,7 +61,9 @@
     Where to write the output files. Defaults to C:\temp\VbrBackupInventory.
 
 .PARAMETER BackupName
-    Optional: limit collection to backups whose name matches (wildcards allowed).
+    Optional: limit collection to backups whose name matches (wildcards allowed). The child
+    backups of a matching backup are included too, whatever their own names. Locked rows from
+    Get-VBREncryptedBackup ignore the filter: VBR gives no name for them.
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1
@@ -1264,9 +1272,8 @@ function Get-BackupPointsRead {
 }
 
 # Retention of one backup (#37, #42): the Jobs retention columns, RetentionSource, PolicyName and
-# PolicyId. Worked out
-# from the backup's context, which describes its top-level backup (GetParentOrThis()), so a
-# child takes its parent's retention and source. The values are the ones the Jobs retention
+# PolicyId, from the backup's context, which describes its top-level backup (GetParentOrThis()),
+# so a child takes its parent's retention and source. The values are the ones the Jobs retention
 # pass already worked out ($jobById), not read again. Precedence, first match wins:
 #   None       imported (BackupIsImported True): background retention never removes it, even
 #              when its policy tag still names a live job. Retention empty.
@@ -1431,8 +1438,7 @@ function Get-BackupChainFormat {
 }
 
 $backupRows = [System.Collections.Generic.List[object]]::new()
-# Header for a header-only file; later tickets append their columns here, in the same order as
-# their blocks in the row below.
+# Header for a header-only file, in the same order as the blocks in the row below.
 $backupHeader = @(
     # #36 identity and parent link
     'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
@@ -1564,10 +1570,9 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.ChainFormat      = $bkChain.ChainFormat
     $bkRow.PerVmStateRaw    = $bkChain.PerVmStateRaw
 
-    # ---- #41 workload count: how many workloads the backup holds. Empty on a backup whose
-    # restore points couldn't be read (spec #27). Its source on readable backups isn't decided
-    # yet (CBackup.VmCount, or distinct ObjectIds of its points), so it is empty on every row for
-    # now. Mock-tested only (no lab run yet).
+    # ---- #41 workload count: how many workloads the backup holds. Always empty for now: no
+    # source is confirmed yet (CBackup.VmCount, or distinct ObjectIds of its points; #22). The
+    # column stays because columns are a contract.
     $bkRow.WorkloadCount    = $null
 
     $backupRows.Add([pscustomobject]$bkRow)
