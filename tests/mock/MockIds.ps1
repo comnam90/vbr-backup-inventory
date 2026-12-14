@@ -119,4 +119,13 @@ $ids = @{
     BackupPlugCase       = 'b1000000-0000-0000-0000-000000000423'
     BackupPlugNoPrefix   = 'b1000000-0000-0000-0000-000000000424'
     BackupPlugUnread     = 'b1000000-0000-0000-0000-000000000425'
+    # Review fixes (spec #27; scenario BackupChildren only)
+    BackupAhvEmpty    = 'b1000000-0000-0000-0000-000000000501'  # AHV parent, refused, no children
+    BackupAhvAllBad   = 'b1000000-0000-0000-0000-000000000502'  # AHV parent, refused, every child's read fails
+    BackupAhvBadVm1   = 'b1000000-0000-0000-0000-000000000503'  # its first child, read fails
+    BackupAhvBadVm2   = 'b1000000-0000-0000-0000-000000000504'  # its second child, read fails
+    BackupHiddenKid   = 'b1000000-0000-0000-0000-000000000505'  # per-VM child only GetAllChildBackupsIncludingThis returns
+    BackupCopyWorker  = 'b1000000-0000-0000-0000-000000000506'  # top-level backup, JobType SimpleBackupCopyWorker
+    BackupCopySync    = 'b1000000-0000-0000-0000-000000000507'  # top-level backup, JobType BackupSync
+    JobTape           = 'c1000000-0000-0000-0000-000000000501'  # Tape-Weekly job (Get-VBRTapeJob only)
 }

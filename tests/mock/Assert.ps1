@@ -46,6 +46,14 @@ function Assert-Equal {
     Add-AssertResult $ok $msg
 }
 
+# Expected cells built from parts: the dictionaries merged in order, a later key winning, so
+# shared expectations can be combined with one row's own values.
+function Join-Expected {
+    $o = [ordered]@{}
+    foreach ($part in $args) { foreach ($k in $part.Keys) { $o[$k] = $part[$k] } }
+    $o
+}
+
 # Checks the named cells of one row. A row that is missing fails every check once.
 function Assert-Row {
     param($Row, [System.Collections.IDictionary]$Expected, [string]$Label)

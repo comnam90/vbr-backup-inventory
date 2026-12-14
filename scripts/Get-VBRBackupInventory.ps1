@@ -14,7 +14,13 @@
 
       <OutputFolder>\RestorePoints_<server>_<timestamp>.csv   one row per restore point
       <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories, SOBR tier policy, immutability, IsVault
-      <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs, with enabled state and retention
+      <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs: enabled state, retention,
+                                                              settings that block a Move
+                                                              (encryption, backup method,
+                                                              synthetic/compact full), copy
+                                                              settings (mode, source jobs and
+                                                              repositories), target repository
+                                                              and agent job mode
       <OutputFolder>\BackupServer_<server>_<timestamp>.csv    build and platform of the server
       <OutputFolder>\Backups_<server>_<timestamp>.csv         one row per backup object,
                                                               parents and children
@@ -55,7 +61,9 @@
     Where to write the output files. Defaults to C:\temp\VbrBackupInventory.
 
 .PARAMETER BackupName
-    Optional: limit collection to backups whose name matches (wildcards allowed).
+    Optional: limit collection to backups whose name matches (wildcards allowed). The child
+    backups of a matching backup are included too, whatever their own names. Locked rows from
+    Get-VBREncryptedBackup ignore the filter: no name is read for them, so it can't apply.
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1
@@ -310,10 +318,29 @@ function New-RepoRow {
     [pscustomobject]$row
 }
 
+# Nullable casts: $null (unreadable) stays $null, never False or 0.
+# A boolean: a string reads True only when it is 'True'; an empty string is $null.
+function ConvertTo-NullableBool {
+    param($Value)
+    if ($null -eq $Value -or [string]$Value -eq '') { return $null }
+    if ($Value -is [string]) { return $Value -eq 'True' }
+    return [bool]$Value
+}
+function ConvertTo-NullableInt {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    return [int]$Value
+}
+function ConvertTo-NullableInt64 {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    return [int64]$Value
+}
+
 # A True/False property as a bool; empty when it can't be read.
 function Get-SafeBool {
     param($Object, [string]$Name)
-    Get-Safe { $v = $Object.$Name; if ($null -ne $v) { [bool]$v } else { $null } }
+    Get-Safe { ConvertTo-NullableBool $Object.$Name }
 }
 
 # A tier's copy or move flag as it takes effect: False whenever the tier is off, because VBR
@@ -395,11 +422,42 @@ function Get-SobrTierColumns {
     }
 }
 
+# Row values for a repository or an extent: its immutability columns plus Kind, Name, Id, Type
+# and Sobr. Name and Type are read from $Repo (an extent's Repository); Type from $TypeProperty
+# (archive extents name it ArchiveType). Every read goes through Get-Safe.
+function Get-RepoRowValues {
+    param($Repo, [string]$Kind, $Id, [string]$Sobr, [string]$TypeProperty = 'Type')
+    $values = Get-ImmutabilityColumns $Repo
+    $values.Kind = $Kind
+    $values.Name = Get-Safe { $Repo.Name }
+    $values.Id   = $Id
+    $values.Type = Get-Safe { [string]$Repo.$TypeProperty }
+    $values.Sobr = $Sobr
+    $values
+}
+
+# One SOBR extent: adds its Repositories row to $repoRows, and $repoById entries under both the extent Id and its
+# repository Id, pointing back at the SOBR, so a backup whose RepositoryId names an extent still
+# resolves to its SOBR. $Extra adds the row values only that kind of extent has.
+function New-ExtentRow {
+    param($Extent, [string]$Kind, $Sobr, [string]$SobrId, [string]$TypeProperty = 'Type', [hashtable]$Extra)
+    $repo = Get-Safe { $Extent.Repository }
+    $sobrName = Get-Safe { $Sobr.Name }
+    $extId = Get-Safe { $Extent.Id }
+    $values = Get-RepoRowValues $repo $Kind $extId $sobrName $TypeProperty
+    $values.ExtentStatus = Get-Safe { [string]$Extent.Status }
+    if ($Extra) { foreach ($k in $Extra.Keys) { $values[$k] = $Extra[$k] } }
+    $repoRows.Add((New-RepoRow $values))
+    foreach ($k in @([string]$extId, [string](Get-Safe { $repo.Id }))) {
+        if ($k -and $k -ne $SobrId) { $repoById[$k] = [pscustomobject]@{ Name = $values.Name; Kind = $Kind; Sobr = $sobrName; SobrId = $SobrId } }
+    }
+}
+
 foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) {
     if ($null -eq $r) { continue }
-    $repoById[[string]$r.Id] = [pscustomobject]@{ Name = $r.Name; Kind = 'Repository'; Sobr = $null }
-    $values = Get-ImmutabilityColumns $r
-    $values.Kind = 'Repository'; $values.Name = $r.Name; $values.Id = $r.Id; $values.Type = [string]$r.Type; $values.Sobr = $null
+    $values = Get-RepoRowValues $r 'Repository' (Get-Safe { $r.Id }) $null
+    $rId = [string]$values.Id
+    if ($rId) { $repoById[$rId] = [pscustomobject]@{ Name = $values.Name; Kind = 'Repository'; Sobr = $null } }
     $values.StandaloneEncryptionEnabled = Get-Safe {
         $perm = Get-VBREPPermission -Repository $r -WarningAction SilentlyContinue
         if ($null -ne $perm) { Get-SafeBool @($perm)[0] 'IsEncryptionEnabled' } else { $null }
@@ -409,49 +467,29 @@ foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyConti
 
 foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
     if ($null -eq $sobr) { continue }
-    $sobrId = [string]$sobr.Id
+    $sobrId = [string](Get-Safe { $sobr.Id })   # never $null: it keys the extent maps
+    $sobrName = Get-Safe { $sobr.Name }
     # SOBR entries win over a same-Id plain repository entry.
-    $repoById[$sobrId] = [pscustomobject]@{ Name = $sobr.Name; Kind = 'SOBR'; Sobr = $sobr.Name; SobrId = $sobrId }
+    if ($sobrId) { $repoById[$sobrId] = [pscustomobject]@{ Name = $sobrName; Kind = 'SOBR'; Sobr = $sobrName; SobrId = $sobrId } }
     $sobrValues = Get-SobrTierColumns $sobr
-    $sobrValues.Kind = 'SOBR'; $sobrValues.Name = $sobr.Name; $sobrValues.Id = $sobr.Id; $sobrValues.Type = 'ScaleOut'; $sobrValues.Sobr = $sobr.Name
+    $sobrValues.Kind = 'SOBR'; $sobrValues.Name = $sobrName; $sobrValues.Id = Get-Safe { $sobr.Id }; $sobrValues.Type = 'ScaleOut'; $sobrValues.Sobr = $sobrName
     $repoRows.Add((New-RepoRow $sobrValues))
 
-    # Extents are keyed by both the extent Id and its repository Id, and point back at the
-    # SOBR, so a backup whose RepositoryId names an extent still resolves to its SOBR.
     foreach ($ext in @(Get-Safe { $sobr.Extent })) {
         if ($null -eq $ext) { continue }
-        $values = Get-ImmutabilityColumns (Get-Safe { $ext.Repository })
-        $values.Kind = 'PerformanceExtent'; $values.Name = $ext.Repository.Name; $values.Id = $ext.Id; $values.Type = [string]$ext.Repository.Type; $values.Sobr = $sobr.Name
-        $values.ExtentStatus = Get-Safe { [string]$ext.Status }
-        $repoRows.Add((New-RepoRow $values))
-        foreach ($k in @([string]$ext.Id, [string](Get-Safe { $ext.Repository.Id }))) {
-            if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $ext.Repository.Name; Kind = 'PerformanceExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
-        }
+        New-ExtentRow $ext 'PerformanceExtent' $sobr $sobrId
     }
 
     $cap = @(Get-Safe { Get-VBRCapacityExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $capacityExtentsBySobr[$sobrId] = $cap
     foreach ($c in $cap) {
-        $values = Get-ImmutabilityColumns (Get-Safe { $c.Repository })
-        $values.Kind = 'CapacityExtent'; $values.Name = $c.Repository.Name; $values.Id = $c.Id; $values.Type = [string]$c.Repository.Type; $values.Sobr = $sobr.Name
-        $values.ExtentStatus = Get-Safe { [string]$c.Status }
-        $values.SizeLimitGB = Get-SizeLimitGB (Get-Safe { $c.Repository })
-        $repoRows.Add((New-RepoRow $values))
-        foreach ($k in @([string]$c.Id, [string](Get-Safe { $c.Repository.Id }))) {
-            if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $c.Repository.Name; Kind = 'CapacityExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
-        }
+        New-ExtentRow $c 'CapacityExtent' $sobr $sobrId -Extra @{ SizeLimitGB = Get-SizeLimitGB (Get-Safe { $c.Repository }) }
     }
 
     $arch = @(Get-Safe { Get-VBRArchiveExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $archiveExtentsBySobr[$sobrId] = $arch
     foreach ($a in $arch) {
-        $values = Get-ImmutabilityColumns (Get-Safe { $a.Repository })
-        $values.Kind = 'ArchiveExtent'; $values.Name = $a.Repository.Name; $values.Id = $a.Id; $values.Type = [string]$a.Repository.ArchiveType; $values.Sobr = $sobr.Name
-        $values.ExtentStatus = Get-Safe { [string]$a.Status }
-        $repoRows.Add((New-RepoRow $values))
-        foreach ($k in @([string]$a.Id, [string](Get-Safe { $a.Repository.Id }))) {
-            if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $a.Repository.Name; Kind = 'ArchiveExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
-        }
+        New-ExtentRow $a 'ArchiveExtent' $sobr $sobrId -TypeProperty 'ArchiveType'
     }
 }
 Export-InventoryCsv $repoRows $repoCsv $repoColumns
@@ -491,6 +529,21 @@ function Get-FirstProperty {
 $jobRetentionColumns = @('RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue')
 
+# The CBackupJob option tree of one job ($jobObjectsById entry): GetAll's object, else Get-VBRJob's.
+function Get-JobOptionTree {
+    param([System.Collections.IDictionary]$Objects)
+    if ($Objects['CBackupJob.GetAll']) { return $Objects['CBackupJob.GetAll'] }
+    return $Objects['Get-VBRJob']
+}
+
+# A job's BackupStorageOptions: under Options, else on the job itself (same values).
+function Get-JobStorageOptions {
+    param($Tree)
+    $so = Get-Safe { $Tree.Options.BackupStorageOptions }
+    if ($null -eq $so) { $so = Get-Safe { $Tree.BackupStorageOptions } }
+    return $so
+}
+
 # A GFS period's count: 0 when the policy or the period is off, $null when either switch or
 # the count can't be read (Get-Safe gives $null, which must not read as off).
 function Get-GfsCount {
@@ -499,8 +552,7 @@ function Get-GfsCount {
     if (-not [bool]$PolicyOn) { return 0 }
     if ($null -eq $PeriodOn) { return $null }
     if (-not [bool]$PeriodOn) { return 0 }
-    if ($null -eq $Count) { return $null }
-    return [int]$Count
+    return ConvertTo-NullableInt $Count
 }
 
 # Retention of one job from its source objects ($jobObjectsById entry). Returns the columns
@@ -511,11 +563,12 @@ function Get-JobRetention {
     if ($null -eq $Objects) { return $r }
     $nas  = $Objects['Get-VBRUnstructuredBackupJob']
     $app  = $Objects['Get-VBRApplicationBackupJob']
-    $tree = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree = Get-JobOptionTree $Objects
 
     # Replicas: doesn't apply (#13). NAS backup copy: its option tree is unverified and the
     # NAS job's is known to be wrong, so it stays empty until a lab shows the right source.
-    if ($JobType -like '*Replica*' -or $JobType -eq 'NasBackupCopy') { return $r }
+    # Tape jobs: not collected (spec #27).
+    if ($JobType -like '*Replica*' -or $JobType -eq 'NasBackupCopy' -or $Objects['Get-VBRTapeJob']) { return $r }
 
     # NAS: Get-VBRUnstructuredBackupJob, even when GetAll listed the job first; its option
     # tree holds a default (7 days against a real 28). No NAS object = unreadable.
@@ -524,20 +577,20 @@ function Get-JobRetention {
         $stType = Get-Safe { [string]$nas.ShortTermRetentionType }
         if ($stType -eq 'Daily') {
             $r.RetentionType  = 'Days'
-            $r.RetentionValue = Get-Safe { $v = $nas.ShortTermRetentionPeriod; if ($null -ne $v) { [int]$v } else { $null } }
+            $r.RetentionValue = Get-Safe { ConvertTo-NullableInt $nas.ShortTermRetentionPeriod }
         }
         # The long-term type and period are filled even when long-term is off (filler).
         $ltOn = Get-Safe { $nas.LongTermRetentionPeriodEnabled }
         $r.LongTermRetentionType  = Get-Safe { $v = [string]$nas.LongTermRetentionType; if ($v) { $v } else { $null } }
-        $r.LongTermRetentionValue = if ($null -eq $ltOn) { $null } elseif (-not [bool]$ltOn) { 0 } else { Get-Safe { $v = $nas.LongTermRetentionPeriod; if ($null -ne $v) { [int]$v } else { $null } } }
+        $r.LongTermRetentionValue = if ($null -eq $ltOn) { $null } elseif (-not [bool]$ltOn) { 0 } else { Get-Safe { ConvertTo-NullableInt $nas.LongTermRetentionPeriod } }
         return $r
     }
 
     # Application policy (VBRApplicationBackupJob): RetentionPolicy is days; GFS from
     # GFSOptions. No policy-level GFS switch is known, so each period's own switch decides.
     if ($app) {
-        $days = Get-Safe { $app.RetentionPolicy }
-        if ($null -ne $days) { $r.RetentionType = 'Days'; $r.RetentionValue = [int]$days }
+        $days = Get-Safe { ConvertTo-NullableInt $app.RetentionPolicy }
+        if ($null -ne $days) { $r.RetentionType = 'Days'; $r.RetentionValue = $days }
         $g = Get-Safe { $app.GFSOptions }
         if ($null -ne $g) {
             $r.GfsWeekly  = Get-GfsCount $true (Get-Safe { $g.WeeklyGFSEnabled })  (Get-Safe { $g.WeeklyOptions.RetentionPeriod })
@@ -553,15 +606,14 @@ function Get-JobRetention {
     # VM, agent, backup copy, hypervisor plug-in: the CBackupJob option tree. The three
     # BackupStorageOptions paths hold identical values; GenerationPolicy is filler.
     if (-not $tree) { return $r }
-    $so = Get-Safe { $tree.Options.BackupStorageOptions }
-    if ($null -eq $so) { $so = Get-Safe { $tree.BackupStorageOptions } }
+    $so = Get-JobStorageOptions $tree
     if ($null -ne $so) {
         switch (Get-Safe { [string]$so.RetentionType }) {
-            'Days'   { $r.RetentionType = 'Days';          $r.RetentionValue = Get-Safe { $v = $so.RetainDaysToKeep; if ($null -ne $v) { [int]$v } else { $null } } }
-            'Cycles' { $r.RetentionType = 'RestorePoints'; $r.RetentionValue = Get-Safe { $v = $so.RetainCycles; if ($null -ne $v) { [int]$v } else { $null } } }
+            'Days'   { $r.RetentionType = 'Days';          $r.RetentionValue = Get-Safe { ConvertTo-NullableInt $so.RetainDaysToKeep } }
+            'Cycles' { $r.RetentionType = 'RestorePoints'; $r.RetentionValue = Get-Safe { ConvertTo-NullableInt $so.RetainCycles } }
         }
-        $r.DeletedItemsRetentionEnabled = Get-Safe { $v = $so.EnableDeletedVmDataRetention; if ($null -ne $v) { [bool]$v } else { $null } }
-        $r.DeletedItemsRetentionDays    = Get-Safe { $v = $so.RetainDays; if ($null -ne $v) { [int]$v } else { $null } }
+        $r.DeletedItemsRetentionEnabled = Get-SafeBool $so 'EnableDeletedVmDataRetention'
+        $r.DeletedItemsRetentionDays    = Get-Safe { ConvertTo-NullableInt $so.RetainDays }
     }
     $gfs = Get-Safe { $tree.Options.GfsPolicy }
     if ($null -ne $gfs) {
@@ -586,29 +638,22 @@ function Get-JobRetention {
 # (12.3.2.3617, 13.2.0.193): every job read Algorithm Increment.
 $jobMoveColumns = @('EncryptionEnabled', 'BackupMethod', 'SyntheticFullEnabled', 'CompactFullEnabled')
 
-# A boolean read: $null stays $null (unreadable), never False.
-function ConvertTo-NullableBool {
-    param($Value)
-    if ($null -eq $Value -or [string]$Value -eq '') { return $null }
-    if ($Value -is [string]) { return $Value -eq 'True' }
-    return [bool]$Value
-}
-
 # Move-blocking settings of one job from its source objects ($jobObjectsById entry).
 # Returns the columns it could read; the rest stay empty.
 function Get-JobMoveSettings {
     param([string]$JobType, [System.Collections.IDictionary]$Objects)
     $r = [ordered]@{}
     if ($null -eq $Objects) { return $r }
-    $tree  = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree  = Get-JobOptionTree $Objects
     $agent = $Objects['Get-VBRComputerBackupJob']
     $copy  = $Objects['Get-VBRBackupCopyJob']
 
     # Don't apply or not known: replicas; NAS jobs and copies (their option tree holds defaults,
     # and no source names a NAS equivalent); application policies and plug-in jobs (no source
-    # names their settings).
+    # names their settings); tape jobs (not collected, spec #27).
     if ($JobType -like '*Replica*' -or $JobType -like 'Nas*' -or $Objects['Get-VBRUnstructuredBackupJob'] -or
-        $Objects['Get-VBRNASBackupCopyJob'] -or $Objects['Get-VBRApplicationBackupJob'] -or $Objects['Get-VBRPluginJob']) { return $r }
+        $Objects['Get-VBRNASBackupCopyJob'] -or $Objects['Get-VBRApplicationBackupJob'] -or $Objects['Get-VBRPluginJob'] -or
+        $Objects['Get-VBRTapeJob']) { return $r }
 
     $isCopy  = $copy -or $Objects['Get-VBRComputerBackupCopyJob'] -or
         @('SimpleBackupCopyPolicy', 'SimpleBackupCopyParentWorker', 'SimpleBackupCopyWorker', 'BackupSync') -contains $JobType
@@ -616,8 +661,7 @@ function Get-JobMoveSettings {
 
     $so = $null
     if ($tree) {
-        $so = Get-Safe { $tree.Options.BackupStorageOptions }
-        if ($null -eq $so) { $so = Get-Safe { $tree.BackupStorageOptions } }
+        $so = Get-JobStorageOptions $tree
         if ($null -ne $so) { $r.EncryptionEnabled = Get-Safe { ConvertTo-NullableBool $so.StorageEncryptionEnabled } }
     } elseif ($copy) {
         $r.EncryptionEnabled = Get-Safe { ConvertTo-NullableBool $copy.StorageOptions.EncryptionEnabled }
@@ -698,11 +742,11 @@ function Get-JobCopySettings {
     param([string]$JobType, [System.Collections.IDictionary]$Objects)
     $r = [ordered]@{}
     if ($null -eq $Objects) { return $r }
-    $tree    = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree    = Get-JobOptionTree $Objects
     $copy    = $Objects['Get-VBRBackupCopyJob']
     $nasCopy = $Objects['Get-VBRNASBackupCopyJob']
     $isCopy  = $copy -or $nasCopy -or $Objects['Get-VBRComputerBackupCopyJob'] -or $JobType -eq 'NasBackupCopy' -or $jobCopyTypes -contains $JobType
-    if (-not $isCopy) { return $r }
+    if (-not $isCopy -or $Objects['Get-VBRTapeJob']) { return $r }
 
     # Mode. NAS backup copy jobs: no source names their mode, so only a typed Mode that reads.
     if ($JobType -eq 'BackupSync') { $r.CopyMode = 'LegacyPeriodic' }
@@ -745,7 +789,7 @@ function Get-JobTargetRepository {
     param([System.Collections.IDictionary]$Objects)
     $r = [ordered]@{}
     if ($null -eq $Objects) { return $r }
-    $tree = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $tree = Get-JobOptionTree $Objects
     $id = $null
     if ($tree) { $id = Get-Safe { [string]$tree.Info.TargetRepositoryId } }
     if (-not $id -and $Objects['Get-VBRBackupCopyJob']) { $id = Get-Safe { [string]$Objects['Get-VBRBackupCopyJob'].TargetRepository.Id } }
@@ -777,6 +821,9 @@ $jobQueries = [ordered]@{
     'Get-VBRPluginJob'              = { Get-VBRPluginJob -WarningAction SilentlyContinue }
     # VBR-managed application policies (SQL, SAP HANA, Oracle RMAN, MongoDB) come back only here.
     'Get-VBRApplicationBackupJob'   = { Get-VBRApplicationBackupJob -WarningAction SilentlyContinue }
+    # Backup-to-tape jobs: CBackupJob.GetAll() doesn't return them (docs/vbr-sdk-notes.md,
+    # Listing jobs). Listed only; their retention, move and copy cells stay empty.
+    'Get-VBRTapeJob'                = { Get-VBRTapeJob -WarningAction SilentlyContinue }
 }
 foreach ($src in $jobQueries.Keys) {
     $found = $null
@@ -794,7 +841,7 @@ foreach ($src in $jobQueries.Keys) {
             JobName    = Get-Safe { [string]$j.Name }
             JobType    = Get-Safe { [string](Get-FirstProperty $j @('JobType', 'Type', 'TypeToString', 'ApplicationType')) }
             # Schedule switched off = the job is disabled in the console.
-            Enabled    = Get-Safe { $v = Get-FirstProperty $j @('IsScheduleEnabled', 'JobEnabled', 'IsEnabled', 'Enabled', 'ScheduleEnabled'); if ($null -ne $v) { [bool]$v } else { $null } }
+            Enabled    = Get-Safe { ConvertTo-NullableBool (Get-FirstProperty $j @('IsScheduleEnabled', 'JobEnabled', 'IsEnabled', 'Enabled', 'ScheduleEnabled')) }
             Source     = $src
         }
         # Settings columns, filled after every source has been read (see below).
@@ -905,7 +952,7 @@ function Resolve-BackupContext {
         BackupPolicyTag = $policyTag
         PolicyTagJobName = if ($policyTag -and $jobById.ContainsKey($policyTag)) { $jobById[$policyTag].JobName } else { $null }
         BackupIsImported = Get-Safe {
-            $vals = @(foreach ($b in @($parent, $Backup)) { $v = Get-FirstProperty $b @('IsImported'); if ($null -ne $v) { [bool]$v } })
+            $vals = @(foreach ($b in @($parent, $Backup)) { ConvertTo-NullableBool (Get-FirstProperty $b @('IsImported')) })
             if ($vals.Count -gt 0) { $vals -contains $true } else { $null }
         }
         Resolved    = [bool]$repoInfo
@@ -915,11 +962,62 @@ function Resolve-BackupContext {
         ArchExtents = if ($isSobr) { @($archiveExtentsBySobr[$repoId]) } else { @() }
     }
 }
+# The child backups of one backup, from both SDK calls (GetAllChildBackupsIncludingThis() and
+# FindChildBackups(), docs/vbr-sdk-notes.md "Backup Nesting"), minus the backup itself,
+# de-duplicated by Id. An ordered map of child Id -> child. IsChildBackup can
+# read False on a real child, so it isn't used as a filter. Used for restore points and for
+# Backups_*.csv rows alike.
+function Get-ChildBackupMap {
+    param($Backup)
+    $selfId = Get-Safe { [string]$Backup.Id }
+    $map = [ordered]@{}
+    foreach ($c in @(@(Get-Safe { $Backup.GetAllChildBackupsIncludingThis() }) + @(Get-Safe { $Backup.FindChildBackups() }))) {
+        if ($null -eq $c) { continue }
+        $cid = Get-Safe { [string]$c.Id }
+        if ($cid -and $cid -ne $selfId -and -not $map.Contains($cid)) { $map[$cid] = $c }
+    }
+    return $map
+}
+
+# Tier placement and sizes of one storage file, read the same way for RestorePoints and
+# StorageFiles: IsContentInternal = performance tier, IsContentFrozen = archive tier; capacity
+# tier when a shadow copy is on one of $CapExtents (copy mode, FindShadowStorageByOriginalStorageId)
+# or the content is held externally (even when the SOBR or its capacity extent couldn't be
+# resolved). Stats.BackupSize is the size of the file, Stats.DataSize the data read before
+# compression and dedupe. A flag or size that can't be read is $null, never False or 0.
+# Shadow is the last shadow storage tried (for the encryption probe); CapacityExtent the name
+# of the capacity extent holding the shadow copy.
+function Get-StorageFileFacts {
+    param($Storage, $CapExtents)
+    $f = @{
+        OnPerformanceTier = Get-SafeBool $Storage 'IsContentInternal'
+        OnCapacityTier    = $false
+        OnArchiveTier     = Get-SafeBool $Storage 'IsContentFrozen'
+        CapacityExtent    = $null
+        Shadow            = $null
+        BackupSizeBytes   = Get-Safe { ConvertTo-NullableInt64 $Storage.Stats.BackupSize }
+        DataSizeBytes     = Get-Safe { ConvertTo-NullableInt64 $Storage.Stats.DataSize }
+    }
+    if ($null -ne $Storage) {
+        foreach ($ct in @($CapExtents)) {
+            if ($null -eq $ct) { continue }
+            $f.Shadow = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($Storage.Id, $ct.Id) }
+            if ($f.Shadow -and (Get-Safe { $f.Shadow.IsContentExternal })) {
+                $f.OnCapacityTier = $true
+                $f.CapacityExtent = Get-Safe { $ct.Repository.Name }
+                break
+            }
+        }
+    }
+    if (-not $f.OnCapacityTier -and (Get-SafeBool $Storage 'IsContentExternal') -and -not $f.OnArchiveTier) { $f.OnCapacityTier = $true }
+    $f
+}
+
 $contextByBackupId = @{}
 # Backup Id -> PointsRead for each backup enumerated below, for Backups_*.csv: Yes (read, possibly
 # zero points), RefusedPlugin (refused as an application plug-in backup or plug-in backup copy)
 # or Error (the read threw for another reason); hypervisor plug-in children read one by one get
-# their own value.
+# their own value, and their parent reads Yes when at least one child was read, else Error.
 $pointsReadById = @{}
 $backupSamples = @{}   # JobType|JobLinkState -> backup object, dumped to the probe file
 # Collection-gap probes (wayfinder map, issue #3). Probe file only, no CSV columns yet.
@@ -933,6 +1031,7 @@ foreach ($backup in $backups) {
     if (Get-Safe { [bool]$backup.IsTapeBackup }) { continue }
 
     $enumCtx = Resolve-BackupContext $backup
+    $backupId = Get-Safe { [string]$backup.Id }
 
     $points = $null
     $refusedMessage = $null
@@ -956,30 +1055,25 @@ foreach ($backup in $backups) {
             # RefusedPlugin: application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) and
             # plug-in backup copies, whose points VBR won't list; their files go to StorageFiles.
             # Decided on the refusal message (13.2.0.193 lab: every refused backup of these types).
-            $pointsReadById[[string]$backup.Id] = if ($refusedMessage -match 'enterprise application plug-in') { 'RefusedPlugin' } else { 'Error' }
+            if ($backupId) { $pointsReadById[$backupId] = if ($refusedMessage -match 'enterprise application plug-in') { 'RefusedPlugin' } else { 'Error' } }
             continue
         }
-        # Children from both SDK calls, minus the backup itself, de-duplicated by Id. IsChildBackup
-        # can read False on a real child, so it isn't used as a filter.
-        $selfId = Get-Safe { [string]$backup.Id }
-        $childMap = [ordered]@{}
-        foreach ($c in @(@(Get-Safe { $backup.GetAllChildBackupsIncludingThis() }) + @(Get-Safe { $backup.FindChildBackups() }))) {
-            if ($null -eq $c) { continue }
-            $cid = Get-Safe { [string]$c.Id }
-            if ($cid -and $cid -ne $selfId -and -not $childMap.Contains($cid)) { $childMap[$cid] = $c }
-        }
+        $childMap = Get-ChildBackupMap $backup
         if ($childMap.Count -eq 0) {
             Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read and it has no child backups: $refusedMessage" 'WARNING'
+            if ($backupId) { $pointsReadById[$backupId] = 'Error' }
             continue
         }
         Write-Log "Backup '$($backup.Name)' [$($backup.Id)] is a hypervisor plug-in backup: reading its restore points through $($childMap.Count) child backups."
         $childPoints = [System.Collections.Generic.List[object]]::new()
+        $anyChildRead = $false
         foreach ($childId in @($childMap.Keys)) {
             $child = $childMap[$childId]
             # Each child in its own try: one unreadable child never stops the run or its siblings.
             try {
                 foreach ($cp in @(Get-VBRRestorePoint -Backup $child -WarningAction SilentlyContinue)) { if ($null -ne $cp) { $childPoints.Add($cp) } }
                 $pointsReadById[$childId] = 'Yes'   # Backups_*.csv PointsRead
+                $anyChildRead = $true
             } catch {
                 $pointsReadById[$childId] = 'Error'
                 Write-Log "Child backup '$(Get-Safe { [string]$child.Name })' [$(Get-Safe { [string]$child.Id })] of '$($backup.Name)' skipped, restore points could not be read: $($_.Exception.Message)" 'WARNING'
@@ -988,8 +1082,14 @@ foreach ($backup in $backups) {
         # The points' BackupId is the child, so the loop below labels them from the child's
         # context, whose GetParentOrThis() gives BackupId = parent and the parent's job.
         $points = @($childPoints)
+        # The parent reads Yes when at least one child was read (the children carry their own
+        # values), Error when none could be.
+        if (-not $anyChildRead) {
+            if ($backupId) { $pointsReadById[$backupId] = 'Error' }
+            continue
+        }
     }
-    $pointsReadById[[string]$backup.Id] = 'Yes'
+    if ($backupId) { $pointsReadById[$backupId] = 'Yes' }
 
     foreach ($rp in $points) {
         if ($null -eq $rp) { continue }
@@ -1017,30 +1117,20 @@ foreach ($backup in $backups) {
             Write-Log "Restore point '$($rp.Name)' ($rpId) in backup '$($backup.Name)': storage could not be read: $($_.Exception.Message)" 'WARNING'
         }
 
-        $onPerf     = Get-Safe { [bool]$storage.IsContentInternal }
-        $isExternal = Get-Safe { [bool]$storage.IsContentExternal }
-        $onArchive  = Get-Safe { [bool]$storage.IsContentFrozen }
-
-        # Capacity tier: a copied/moved point has a shadow storage on the capacity extent.
-        $onCapacity = $false
-        $capName    = $null
-        $shadow     = $null   # reset per point, so the encryption probe never sees a stale shadow
-        if ($storage -and $capExtents.Count -gt 0) {
-            foreach ($ct in $capExtents) {
-                $shadow = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($storage.Id, $ct.Id) }
-                if ($shadow -and (Get-Safe { $shadow.IsContentExternal })) {
-                    $onCapacity = $true
-                    $capName    = $ct.Repository.Name
-                    break
-                }
-            }
-        }
-        # Content held externally is on a capacity tier even when the backup's SOBR (or its
-        # capacity extent) could not be resolved.
-        if (-not $onCapacity -and $isExternal -and -not $onArchive) { $onCapacity = $true }
+        # Tier flags and sizes as StorageFiles reads them. These columns predate #27: where the
+        # shared read gives $null, the old cast is kept (False / 0 for a $null value, empty when
+        # the read throws), so their values don't change.
+        $facts      = Get-StorageFileFacts $storage $capExtents
+        $onPerf     = if ($null -ne $facts.OnPerformanceTier) { $facts.OnPerformanceTier } else { Get-Safe { [bool]$storage.IsContentInternal } }
+        $onArchive  = if ($null -ne $facts.OnArchiveTier) { $facts.OnArchiveTier } else { Get-Safe { [bool]$storage.IsContentFrozen } }
+        $onCapacity = $facts.OnCapacityTier
+        $capName    = $facts.CapacityExtent
+        $shadow     = $facts.Shadow   # fresh per point, so the encryption probe never sees a stale shadow
+        $sizeBytes  = if ($null -ne $facts.BackupSizeBytes) { $facts.BackupSizeBytes } else { Get-Safe { [int64]$storage.Stats.BackupSize } }
+        $dataBytes  = if ($null -ne $facts.DataSizeBytes) { $facts.DataSizeBytes } else { Get-Safe { [int64]$storage.Stats.DataSize } }
 
         $archName = $null
-        if ($onArchive -and $archExtents.Count -gt 0) { $archName = ($archExtents | ForEach-Object { $_.Repository.Name }) -join '; ' }
+        if ($onArchive -and $archExtents.Count -gt 0) { $archName = ($archExtents | ForEach-Object { Get-Safe { $_.Repository.Name } }) -join '; ' }
 
         $row = [pscustomobject][ordered]@{
             VbrServer          = $serverName
@@ -1100,9 +1190,9 @@ foreach ($backup in $backups) {
             # Size of the backup FILE. Several points share one file in jobs that don't write
             # per-machine files, so totals must be de-duplicated on StorageId.
             StorageId          = Get-Safe { [string]$storage.Id }
-            BackupSizeBytes    = Get-Safe { [int64]$storage.Stats.BackupSize }
+            BackupSizeBytes    = $sizeBytes
             # Data read before compression/dedupe; DataSize / BackupSize = overall reduction.
-            DataSizeBytes      = Get-Safe { [int64]$storage.Stats.DataSize }
+            DataSizeBytes      = $dataBytes
             # Stored as percentages (lab-verified, VBR 13.1): ratio = 100 / value, so 33 = 3.0x
             # dedupe and 64 = 1.56x compression, matching DataSize / BackupSize.
             DedupRatio         = Get-Safe { [int]$storage.Stats.DedupRatio }
@@ -1155,7 +1245,8 @@ Write-Log "Exported $($rows.Count) restore points to $rpCsv"
 #region Backups CSV
 # One row per backup object, parents and children (spec #27). The same backups as the restore
 # point loop (the -BackupName filter applies to listed backups only, tape backups are skipped),
-# plus every child from FindChildBackups(), de-duplicated by Id. Get-VBRBackup can list a child
+# plus every child Get-ChildBackupMap finds (the same children the restore point loop reads),
+# de-duplicated by Id. Get-VBRBackup can list a child
 # whose IsChildBackup reads False (13.2.0.193), so levels come from ParentBackupId alone.
 # Facts flow two ways: job and retention facts come down from the parent (Resolve-BackupContext
 # reads GetParentOrThis()), file facts roll up (a parent's files include its children's).
@@ -1167,7 +1258,8 @@ while ($bkQueue.Count -gt 0) {
     $bkId = Get-Safe { [string]$bk.Id }
     if (-not $bkId -or $bkById.Contains($bkId)) { continue }
     $bkById[$bkId] = $bk
-    foreach ($kid in @(Get-Safe { $bk.FindChildBackups() })) { if ($null -ne $kid) { $bkQueue.Enqueue($kid) } }
+    $kids = Get-ChildBackupMap $bk
+    foreach ($kid in @($kids.Values)) { $bkQueue.Enqueue($kid) }
 }
 
 # ParentBackupId, or $null for a top-level backup (empty or all-zero GUID).
@@ -1238,9 +1330,8 @@ function Get-BackupPointsRead {
 }
 
 # Retention of one backup (#37, #42): the Jobs retention columns, RetentionSource, PolicyName and
-# PolicyId. Worked out
-# from the backup's context, which describes its top-level backup (GetParentOrThis()), so a
-# child takes its parent's retention and source. The values are the ones the Jobs retention
+# PolicyId, from the backup's context, which describes its top-level backup (GetParentOrThis()),
+# so a child takes its parent's retention and source. The values are the ones the Jobs retention
 # pass already worked out ($jobById), not read again. Precedence, first match wins:
 #   None       imported (BackupIsImported True): background retention never removes it, even
 #              when its policy tag still names a live job. Retention empty.
@@ -1294,7 +1385,7 @@ function Get-PolicyByNameLookup {
 # Mock-tested only (no lab run yet).
 function Get-PluginJobRetention {
     param($PluginJob, $R)
-    $standalone = Get-Safe { $v = $PluginJob.IsStandalone; if ($null -ne $v) { [bool]$v } else { $null } }
+    $standalone = Get-SafeBool $PluginJob 'IsStandalone'
     if ($null -eq $standalone) { return $R }
     if ($standalone) { $R.RetentionSource = 'PluginSide'; return $R }
     $name = Get-Safe { [string]$PluginJob.Name }
@@ -1359,9 +1450,10 @@ function Get-BackupRetention {
 }
 
 # Chain format of a top-level backup (#39): ChainFormat and PerVmStateRaw, read once per parent
-# and copied to its children. Only VM backup and backup copy jobs: elsewhere GetPerVmState()
-# reads Legacy without meaning a legacy format (docs/vbr-sdk-notes.md, Chain Format).
-$chainFormatJobTypes = @('PerVmParentBackup', 'Backup', 'SimpleBackupCopyPolicy')
+# and copied to its children. Only VM backup and backup copy jobs (every copy JobType in
+# $jobCopyTypes): elsewhere GetPerVmState() reads Legacy without meaning a legacy format
+# (docs/vbr-sdk-notes.md, Chain Format).
+$chainFormatJobTypes = @('PerVmParentBackup', 'Backup') + $jobCopyTypes
 $chainFormatByParentId = @{}
 function Get-BackupChainFormat {
     param($Parent, [string]$JobType)
@@ -1404,16 +1496,14 @@ function Get-BackupChainFormat {
 }
 
 $backupRows = [System.Collections.Generic.List[object]]::new()
-# Header for a header-only file; later tickets append their columns here, in the same order as
-# their blocks in the row below.
+# Header for a header-only file, in the same order as the blocks in the row below.
 $backupHeader = @(
     # #36 identity and parent link
     'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
-    'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
+    'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead') +
     # #37 retention: $jobRetentionColumns, then RetentionSource
-    'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
-    'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
+    $jobRetentionColumns + @('RetentionSource',
     # #42 application policy matched by name
     'PolicyName', 'PolicyId',
     # #36 storage summary
@@ -1485,7 +1575,7 @@ foreach ($bkId in @($bkById.Keys)) {
             # Stats.BackupSize is the size of the file (docs/vbr-sdk-notes.md, Sizes).
             # A getter that fails can read $null rather than throw: cast only a value, so an
             # unreadable size empties the total instead of adding 0.
-            $sz = Get-Safe { $v = $st.Stats.BackupSize; if ($null -ne $v) { [int64]$v } }
+            $sz = Get-Safe { ConvertTo-NullableInt64 $st.Stats.BackupSize }
             if ($null -eq $sz -or $null -eq $bkSize) { $bkSize = $null } else { $bkSize += $sz }
             # CStorage.IsFull: True on .vbk, False on .vib (13.1.2.57) and on plug-in .vab files
             # (13.2.0.193), so plug-in backups can read 0 here.
@@ -1537,10 +1627,9 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.ChainFormat      = $bkChain.ChainFormat
     $bkRow.PerVmStateRaw    = $bkChain.PerVmStateRaw
 
-    # ---- #41 workload count: how many workloads the backup holds. Empty on a backup whose
-    # restore points couldn't be read (spec #27). Its source on readable backups isn't decided
-    # yet (CBackup.VmCount, or distinct ObjectIds of its points), so it is empty on every row for
-    # now. Mock-tested only (no lab run yet).
+    # ---- #41 workload count: how many workloads the backup holds. Always empty for now: no
+    # source is confirmed yet (CBackup.VmCount, or distinct ObjectIds of its points; #22). The
+    # column stays because columns are a contract.
     $bkRow.WorkloadCount    = $null
 
     $backupRows.Add([pscustomobject]$bkRow)
@@ -1598,18 +1687,8 @@ foreach ($bkId in @($bkById.Keys)) {
         $ownerCtx = $contextByBackupId[$owner]
         $capExtents = if ($ownerCtx) { @($ownerCtx.CapExtents) } else { @() }
 
-        # Tier placement as in RestorePoints: IsContentInternal = performance tier,
-        # IsContentFrozen = archive tier; capacity tier when a shadow copy is on a capacity extent
-        # (copy mode) or the content is held externally.
-        $onPerf     = Get-SafeBool $st 'IsContentInternal'
-        $isExternal = Get-SafeBool $st 'IsContentExternal'
-        $onArchive  = Get-SafeBool $st 'IsContentFrozen'
-        $onCapacity = $false
-        foreach ($ct in $capExtents) {
-            $sh = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($st.Id, $ct.Id) }
-            if ($sh -and (Get-Safe { $sh.IsContentExternal })) { $onCapacity = $true; break }
-        }
-        if (-not $onCapacity -and $isExternal -and -not $onArchive) { $onCapacity = $true }
+        # Tier placement and sizes as in RestorePoints (Get-StorageFileFacts).
+        $facts = Get-StorageFileFacts $st $capExtents
 
         # The file's own lock date, CStorage.ImmutableTillUtc. Set on a locked plug-in file
         # (13.2.0.193) but empty on files whose restore points had a future lock date (13.1.2.57
@@ -1633,16 +1712,16 @@ foreach ($bkId in @($bkById.Keys)) {
             # CStorage.IsFull: plug-in .vab files read False (13.2.0.193).
             IsFull             = Get-SafeBool $st 'IsFull'
             GfsPeriod          = Get-Safe { [string]$st.GfsPeriod }
-            OnPerformanceTier  = $onPerf
-            OnCapacityTier     = $onCapacity
-            OnArchiveTier      = $onArchive
+            OnPerformanceTier  = $facts.OnPerformanceTier
+            OnCapacityTier     = $facts.OnCapacityTier
+            OnArchiveTier      = $facts.OnArchiveTier
             # CStorage.IsEncrypted: the per-file flag (docs/vbr-sdk-notes.md, Encryption).
             IsEncrypted        = Get-SafeBool $st 'IsEncrypted'
             IsImmutable        = $isImmutable
             ImmutableTillUtc   = ConvertTo-UtcString $lockTill
             # Stats.BackupSize is the size of the file; empty, not 0, when it can't be read.
-            BackupSizeBytes    = Get-Safe { $v = $st.Stats.BackupSize; if ($null -ne $v) { [int64]$v } }
-            DataSizeBytes      = Get-Safe { $v = $st.Stats.DataSize; if ($null -ne $v) { [int64]$v } }
+            BackupSizeBytes    = $facts.BackupSizeBytes
+            DataSizeBytes      = $facts.DataSizeBytes
             ObjectId           = $objectId
         })
     }
@@ -2112,7 +2191,7 @@ Invoke-ProbeSection 'Tier immutability and extent types (#8)' {
         # never the permission's users, type or key.
         $sobrPermErr = $null
         $sobrPerm = try { @(Get-VBREPPermission -Repository $sobr -WarningAction SilentlyContinue)[0] } catch { $sobrPermErr = $_.Exception.Message; $null }
-        [void]$probe.AppendLine(("==== SOBR '{0}': Get-VBREPPermission IsEncryptionEnabled={1} error={2}" -f $sobr.Name, (Get-Safe { $sobrPerm.IsEncryptionEnabled }), $sobrPermErr))
+        [void]$probe.AppendLine(("==== SOBR '{0}': Get-VBREPPermission IsEncryptionEnabled={1} error={2}" -f (Get-Safe { $sobr.Name }), (Get-Safe { $sobrPerm.IsEncryptionEnabled }), $sobrPermErr))
         foreach ($ext in @(Get-Safe { $sobr.Extent })) {
             if ($null -eq $ext) { continue }
             $r = Get-Safe { $ext.Repository }

@@ -53,6 +53,7 @@ Several of these contradict the obvious reading, or go beyond what the documenta
 - **An all-zero `JobId` covers two cases,** imported (Disk (Imported)) and orphaned (Disk (Orphaned)). Only `IsImported` tells them apart.
 - **`CBackup.BackupPolicyTag` is the Id of the job the backup was created under.** It's still set after the backup is imported. It also links a backup to its job after the job is renamed, because a backup's `JobName` keeps the old name.
 - **Listing jobs:** `[Veeam.Backup.Core.CBackupJob]::GetAll()` returns most job types, including agent, copy and `SimpleBackupCopyParentWorker` jobs. It does **not** return `SimpleBackupCopyWorker`, `EpAgentManagement` or backup-to-tape jobs; a child backup's `GetJob()` resolves those (13.1.2.57, 13.2.0.193). Its enabled flag is `IsScheduleEnabled`. `Get-VBRComputerBackupJob` and `Get-VBRBackupCopyJob` use `JobEnabled`.
+- **Tape jobs come from `Get-VBRTapeJob`** (TBC): the collector lists them there because `GetAll()` doesn't return them. Their kind and enabled flag are read from `Type` and `Enabled` as the cmdlet documentation names them; no lab has run it yet (#22). The Probe file's job sample dump shows the object on the next lab run.
 - **`CBackupJob.GetAll()` returns hypervisor plug-in jobs** (`VmbApiPolicyTempJob`: AHV, Proxmox, HPE Morpheus VME), with retention in the same option tree as a VMware job. Proxmox and Morpheus backups' `JobId` matched them, and their restore points read `Linked` (13.1.2.57, 13.2.0.193). None of the typed job cmdlets the collector queries returns them.
 - **Reported outside our labs: on 12.3.x, `Get-VBRJob` and `Get-VBRPluginJob` can return no Nutanix AHV jobs at all,** while the jobs keep producing restore points. Seen on one 12.3.2.4465 environment; on 13.1, `Get-VBRJob` did return them. vHC fell back to `CBackupJob.GetAll()` for this ([VeeamHub/veeam-healthcheck#222](https://github.com/VeeamHub/veeam-healthcheck/issues/222)). Not reproduced here: our 12.3.2.3617 lab had no AHV jobs. It's why the collector keeps `GetAll()` as its main job source on every version.
 
@@ -66,7 +67,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 ## Backup Nesting
 
 - **`Get-VBRBackup` mostly returns top-level backups.** Children come from `FindChildBackups()` (or `GetAllChildBackupsIncludingThis()` filtered on `IsChildBackup`). A child's `ParentBackupId` is its parent's `Id`. (13.1.2.57, 13.2.0.193)
-- **But `Get-VBRBackup` can also list a backup that has a parent.** On one server it listed an `EpAgentManagement` backup and a `Backup` backup whose `ParentBackupId` was set while `IsChildBackup` read False, and the parent was listed too. Use `ParentBackupId` rather than `IsChildBackup` to tell levels apart, and de-duplicate by `Id` when combining listed backups with `FindChildBackups()`. (13.2.0.193)
+- **But `Get-VBRBackup` can also list a backup that has a parent.** On one server it listed an `EpAgentManagement` backup and a `Backup` backup whose `ParentBackupId` was set while `IsChildBackup` read False, and the parent was listed too. Use `ParentBackupId` rather than `IsChildBackup` to tell levels apart, and de-duplicate by `Id` when combining listed backups with `FindChildBackups()`. (13.2.0.193) The collector finds children the same way for restore points and for `Backups_*.csv` rows: both calls, minus the backup itself, de-duplicated by `Id`.
 - **Child levels by parent JobType** (13.1.2.57, 13.2.0.193):
 
   | Parent JobType | Child JobType |
@@ -119,6 +120,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **`Get-VBREncryptedBackup` returns only imported backups still locked without their password,** and those are absent from `Get-VBRBackup`. (13.1.2.57, 13.2.0.193)
 - **A partly encrypted backup reads `EncryptionState` `Decrypted`,** the same as a fully encrypted one: its oldest file read `IsEncrypted` False and its newest True. So `Decrypted` means "any file encrypted". Roll None / Partial / All up from each storage's `IsEncrypted`. (12.3.2.3617)
 - **`CBackup.IsExistsNonEncryptedObject()` is True on encrypted and unencrypted backups alike,** and `GetUnencryptedObjects()` returned one object on every backup. Neither shows partial encryption. (12.3.2.3617)
+- **Standalone encryption is read from `Get-VBREPPermission -Repository <repo>` `.IsEncryptionEnabled`** ("Encrypt standalone application backups stored in this repository"). Provisional (TBC): taken from the cmdlet documentation, with no lab run yet (#22). The cmdlet takes a `CBackupRepository`, so SOBRs and extents aren't read; the Probe file prints what a SOBR returns (#35).
 
 ## Chain Format
 

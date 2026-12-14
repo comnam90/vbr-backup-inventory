@@ -10,7 +10,7 @@ $copyTargetAgentColumns = @('CopyMode', 'CopySourceJobNames', 'CopySourceJobIds'
 Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns + $moveColumns + $copyTargetAgentColumns) 'Jobs'
 # Job-VM-Daily is returned by GetAll() and Get-VBRJob, and three more jobs by GetAll() and a
 # typed cmdlet: one row each, from the first source.
-Assert-Equal 15 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
+Assert-Equal 16 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
 
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobVm) ([ordered]@{ JobName = 'Job-VM-Daily'; JobType = 'Backup'; Enabled = 'True'; Source = 'CBackupJob.GetAll' }) 'VM job'
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{ JobName = 'Job-Copy-01'; JobType = 'SimpleBackupCopyPolicy'; Enabled = 'False'; Source = 'CBackupJob.GetAll' }) 'disabled copy job'
@@ -126,3 +126,10 @@ Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgent) ([ordered]@{ AgentJobMode 
 foreach ($c in @(@($ids.JobVm, 'VM job'), @($ids.JobCopy, 'copy job'), @($ids.JobSqlPolicy, 'application policy'))) {
     Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{ AgentJobMode = $null }) "$($c[1]) agent mode empty"
 }
+
+# --- Tape (spec #27) ---
+# Listed by Get-VBRTapeJob only: one row, and every retention, move, copy, target and agent cell empty.
+$tapeEmpty = [ordered]@{ JobName = 'Tape-Weekly'; JobType = 'BackupToTape'; Enabled = 'True'; Source = 'Get-VBRTapeJob' }
+foreach ($c in ($retentionColumns + $moveColumns + $copyTargetAgentColumns)) { $tapeEmpty[$c] = $null }
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobTape) $tapeEmpty 'tape job'
+Assert-Equal 1 @($run.Jobs | Where-Object { $_.JobId -eq $ids.JobTape }).Count 'tape job has one row'
