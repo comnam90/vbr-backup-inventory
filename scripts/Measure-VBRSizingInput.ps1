@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Works out storage-calculator inputs (source size, daily change rate, data reduction and
-    restore point counts) per job for one repository, from Get-VBRRestorePointInventory.ps1 output.
+    restore point counts) per job for one repository, from Get-VBRBackupInventory.ps1 output.
 
 .DESCRIPTION
     Offline: runs anywhere with PowerShell, needs no Veeam module or server access.
@@ -34,7 +34,7 @@
     Writes Sizing_ByJob_<stamp>.csv (one row per job plus a Total row) to OutputFolder.
 
 .PARAMETER InventoryPath
-    Folders or files from Get-VBRRestorePointInventory.ps1. Folders are searched for
+    Folders or files from Get-VBRBackupInventory.ps1. Folders are searched for
     RestorePoints_*.csv; the newest run per server is used.
 
 .PARAMETER Repository
@@ -45,7 +45,7 @@
     change rate over. Defaults to 30.
 
 .EXAMPLE
-    .\Measure-VBRSizingInput.ps1 -InventoryPath C:\temp\VbrRestorePointInventory -Repository "SOBR-OnPrem*"
+    .\Measure-VBRSizingInput.ps1 -InventoryPath C:\temp\VbrBackupInventory -Repository "SOBR-OnPrem*"
 #>
 [CmdletBinding()]
 param(

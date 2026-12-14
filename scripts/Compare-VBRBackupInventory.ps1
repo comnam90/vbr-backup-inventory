@@ -3,7 +3,7 @@
 .SYNOPSIS
     Compares restore points on two repositories (for example a SOBR offloading to an
     archive tier and an on-prem SOBR receiving backup copies) using the output of
-    Get-VBRRestorePointInventory.ps1.
+    Get-VBRBackupInventory.ps1.
 
 .DESCRIPTION
     Offline: runs anywhere with PowerShell, needs no Veeam module or server access.
@@ -52,7 +52,7 @@
                          object storage CSV
 
 .PARAMETER InventoryPath
-    One or more folders or files from Get-VBRRestorePointInventory.ps1. Folders are searched
+    One or more folders or files from Get-VBRBackupInventory.ps1. Folders are searched
     for RestorePoints_*.csv and ObjectStorageRestorePoints_*.csv. When a folder holds several
     runs from the same server, only the newest run is used.
 
@@ -74,7 +74,7 @@
     Also treat points whose repository could not be resolved as source points.
 
 .EXAMPLE
-    .\Compare-VBRRestorePointInventory.ps1 -InventoryPath C:\temp\VbrRestorePointInventory `
+    .\Compare-VBRBackupInventory.ps1 -InventoryPath C:\temp\VbrBackupInventory `
         -SourceRepository "SOBR-AWS*" -TargetRepository "SOBR-OnPrem*"
 #>
 [CmdletBinding()]

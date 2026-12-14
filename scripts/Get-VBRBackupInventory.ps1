@@ -29,22 +29,22 @@
     Optional credential for a remote VBR server.
 
 .PARAMETER OutputFolder
-    Where to write the output files. Defaults to C:\temp\VbrRestorePointInventory.
+    Where to write the output files. Defaults to C:\temp\VbrBackupInventory.
 
 .PARAMETER BackupName
     Optional: limit collection to backups whose name matches (wildcards allowed).
 
 .EXAMPLE
-    .\Get-VBRRestorePointInventory.ps1
+    .\Get-VBRBackupInventory.ps1
 
 .EXAMPLE
-    .\Get-VBRRestorePointInventory.ps1 -BackupName "SQL*","File*" -OutputFolder D:\export
+    .\Get-VBRBackupInventory.ps1 -BackupName "SQL*","File*" -OutputFolder D:\export
 #>
 [CmdletBinding()]
 param(
     [string]$Server = 'localhost',
     [System.Management.Automation.PSCredential]$Credential,
-    [string]$OutputFolder = 'C:\temp\VbrRestorePointInventory',
+    [string]$OutputFolder = 'C:\temp\VbrBackupInventory',
     [string[]]$BackupName
 )
 
@@ -113,7 +113,7 @@ function Get-Safe {
 }
 
 #region Connect
-Write-Log "Starting restore point inventory against '$Server'. Output: $OutputFolder"
+Write-Log "Starting backup inventory against '$Server'. Output: $OutputFolder"
 try {
     if (-not (Get-Module -Name Veeam.Backup.PowerShell)) {
         Import-Module Veeam.Backup.PowerShell -DisableNameChecking -WarningAction SilentlyContinue

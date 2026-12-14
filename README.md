@@ -11,8 +11,8 @@ There are three scripts:
 
 | Script | Runs on | What it does |
 |---|---|---|
-| [`Get-VBRRestorePointInventory.ps1`](scripts/Get-VBRRestorePointInventory.ps1) | The VBR server | Collects. Read-only; writes CSV files. |
-| [`Compare-VBRRestorePointInventory.ps1`](scripts/Compare-VBRRestorePointInventory.ps1) | Anywhere with PowerShell | Compares restore points on two repositories. |
+| [`Get-VBRBackupInventory.ps1`](scripts/Get-VBRBackupInventory.ps1) | The VBR server | Collects. Read-only; writes CSV files. |
+| [`Compare-VBRBackupInventory.ps1`](scripts/Compare-VBRBackupInventory.ps1) | Anywhere with PowerShell | Compares restore points on two repositories. |
 | [`Measure-VBRSizingInput.ps1`](scripts/Measure-VBRSizingInput.ps1) | Anywhere with PowerShell | Works out storage calculator inputs per job. |
 
 Only the collector needs VBR. The other two work on its CSV files.
@@ -26,21 +26,21 @@ Only the collector needs VBR. The other two work on its CSV files.
 
 **To collect:**
 
-1. Copy `Get-VBRRestorePointInventory.ps1` to the VBR server.
+1. Copy `Get-VBRBackupInventory.ps1` to the VBR server.
 2. Run it from a PowerShell prompt:
 
    ```powershell
-   .\Get-VBRRestorePointInventory.ps1
+   .\Get-VBRBackupInventory.ps1
    ```
 
-   By default it connects to the local VBR server and writes to `C:\temp\VbrRestorePointInventory`. Options:
+   By default it connects to the local VBR server and writes to `C:\temp\VbrBackupInventory`. Options:
 
    ```powershell
    # A different output folder, and only backups whose name matches
-   .\Get-VBRRestorePointInventory.ps1 -OutputFolder D:\export -BackupName "SQL*","File*"
+   .\Get-VBRBackupInventory.ps1 -OutputFolder D:\export -BackupName "SQL*","File*"
 
    # A remote VBR server
-   .\Get-VBRRestorePointInventory.ps1 -Server vbr01 -Credential (Get-Credential)
+   .\Get-VBRBackupInventory.ps1 -Server vbr01 -Credential (Get-Credential)
    ```
 
 3. Zip the output folder and send it back.
@@ -65,7 +65,7 @@ Only the collector needs VBR. The other two work on its CSV files.
 ## Comparing two repositories
 
 ```powershell
-.\Compare-VBRRestorePointInventory.ps1 -InventoryPath .\export `
+.\Compare-VBRBackupInventory.ps1 -InventoryPath .\export `
     -SourceRepository "SOBR-Cloud*" -TargetRepository "SOBR-OnPrem*"
 ```
 
@@ -75,7 +75,7 @@ Each source restore point is given a coverage value:
 - **SameMonthNonGfs:** only a non-GFS point from the same month is on the target. This doesn't count as covered.
 - **None:** nothing on the target.
 
-The script writes detail and summary CSV files, broken down by tier, by workload and by job link. GFS periods are compared in the VBR server's local time. Run `Get-Help .\Compare-VBRRestorePointInventory.ps1 -Full` for the details.
+The script writes detail and summary CSV files, broken down by tier, by workload and by job link. GFS periods are compared in the VBR server's local time. Run `Get-Help .\Compare-VBRBackupInventory.ps1 -Full` for the details.
 
 ## Working out calculator inputs
 

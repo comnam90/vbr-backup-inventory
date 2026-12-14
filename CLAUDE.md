@@ -13,8 +13,8 @@ See [README.md](README.md) for usage.
 
 | Script | Where it runs | Role |
 |---|---|---|
-| `scripts/Get-VBRRestorePointInventory.ps1` | The customer's VBR server | Collector. **Read-only.** Writes CSV files. |
-| `scripts/Compare-VBRRestorePointInventory.ps1` | Offline | Compares two repositories from the collector CSVs. |
+| `scripts/Get-VBRBackupInventory.ps1` | The customer's VBR server | Collector. **Read-only.** Writes CSV files. |
+| `scripts/Compare-VBRBackupInventory.ps1` | Offline | Compares two repositories from the collector CSVs. |
 | `scripts/Measure-VBRSizingInput.ps1` | Offline | Storage calculator inputs per job, from the collector CSVs. |
 
 ## Hard Rules
@@ -47,7 +47,7 @@ When a new fact is verified in a lab or on a customer server, add it to that fil
 - **There's no VBR server here (macOS).** The offline scripts can be run with `pwsh` against lab CSVs. The collector can only be syntax-checked locally:
 
   ```bash
-  pwsh -NoProfile -Command '$null = [System.Management.Automation.Language.Parser]::ParseFile("scripts/Get-VBRRestorePointInventory.ps1", [ref]$null, [ref]$e); $e'
+  pwsh -NoProfile -Command '$null = [System.Management.Automation.Language.Parser]::ParseFile("scripts/Get-VBRBackupInventory.ps1", [ref]$null, [ref]$e); $e'
   ```
 
   Collector changes need a run on a lab VBR server before they're called done. Say which build they were tested on.
