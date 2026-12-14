@@ -155,7 +155,7 @@ Import-Csv (Get-ChildItem Jobs_*.csv).FullName | Select-Object JobName, JobTypeN
 
 **What needs encrypting for a Move or Copy to a Vault**: `EncryptionRollup` `None` or `Partial` on top-level backups. Read a point's `IsEncrypted` with the SOBR's `CapacityTierEncryptionEnabled`: a point offloaded to an encrypted capacity tier still reads the job's value.
 
-**Space on disk against backup sizes**, for the reduction a dedupe appliance gives: compare `UsedBytes` (the console's Used Space, the backups' size) with the space used on disk (`CapacityBytes` minus `FreeBytes`). Use repository and extent rows; SOBR rows are empty. One Vault can be both a performance extent and a capacity extent: count it once. Capacity minus free also counts anything else stored on the device, so a shared appliance shows a lower ratio than Veeam's data alone gets.
+**Space on disk against backup sizes**, for the reduction a dedupe appliance gives: compare `UsedBytes` (the console's Used Space, the backups' size) with the space used on disk (`CapacityBytes` minus `FreeBytes`). Use repository and performance extent rows; SOBR, capacity extent and archive extent rows have no `UsedBytes`. One Vault can be both a performance extent and a capacity extent: count it once. Capacity minus free also counts anything else stored on the device, so a shared appliance shows a lower ratio than Veeam's data alone gets.
 
 ```powershell
 $repos | Where-Object { $_.Kind -ne 'SOBR' -and $_.CapacityBytes -and $_.UsedBytes } | ForEach-Object {

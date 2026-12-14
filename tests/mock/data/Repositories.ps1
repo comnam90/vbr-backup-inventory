@@ -134,3 +134,6 @@ $global:MockVbr.CapacityExtents[$ids.SobrVault] = @(New-MockObject ([ordered]@{ 
 # Vault-Perf-01: unlimited Vault, still has a used figure. Others have no entry and throw.
 [MockVbr.Store]::BackupsSizeById[$ids.RepoCopy] = 3298534883328
 [MockVbr.Store]::BackupsSizeById[$ids.VaultPerfRepo] = 22763326259
+# Capacity and archive extents: VBR's method reads 0 for them on 12.3 and 13.1 although the extent holds data.
+[MockVbr.Store]::BackupsSizeById[$ids.CapExtent] = 0
+[MockVbr.Store]::BackupsSizeById[$ids.ArchExtent] = 0

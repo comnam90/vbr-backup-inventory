@@ -88,3 +88,7 @@ Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoCopy) ([ordered]@{ UsedBytes = '329
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) ([ordered]@{ CapacityBytes = $null; UsedBytes = '22763326259' }) 'unlimited Vault extent: used space without capacity'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoLocal) ([ordered]@{ UsedBytes = $null }) 'unreadable used space: empty'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) ([ordered]@{ UsedBytes = $null }) 'SOBR row: no used space'
+# Capacity and archive extents: the method doesn't count data offloaded to them, so they read empty, not 0.
+Assert-Row (Find-Row $run.Repo 'Id' $ids.CapExtent) ([ordered]@{ UsedBytes = $null }) 'capacity extent: no used space'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.ArchExtent) ([ordered]@{ UsedBytes = $null }) 'archive extent: no used space'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultCapExtent) ([ordered]@{ UsedBytes = $null }) 'Vault capacity extent: no used space'

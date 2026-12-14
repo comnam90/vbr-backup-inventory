@@ -488,6 +488,9 @@ function Get-RepoRowValues {
     $values.Type = Get-Safe { [string]$Repo.$TypeProperty }
     $values.Sobr = $Sobr
     $space = Get-RepoSpaceColumns $Repo
+    # GetRepositoryBackupsSize doesn't count data offloaded to a capacity or archive extent: it read 0 on extents
+    # holding 95-156 GB (12.3.2.3617, 13.1.2.57). Empty says it couldn't be read; 0 would say the extent is empty.
+    if ($Kind -eq 'CapacityExtent' -or $Kind -eq 'ArchiveExtent') { $space.UsedBytes = $null }
     foreach ($k in $space.Keys) { $values[$k] = $space[$k] }
     $values
 }

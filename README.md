@@ -110,7 +110,7 @@ An empty cell means the value doesn't apply or couldn't be read. For how the fil
 | `StandaloneEncryptionEnabled` | Repositories and SOBRs | `True` when the repository encrypts standalone agent and plug-in backups stored in it (the repository's access permissions). On a SOBR row, the value VBR reports for the scale-out repository. Empty on extent rows, and when it couldn't be read. Who has access is not collected. |
 | `CapacityBytes` | Repositories and extents | The repository's capacity in bytes, as VBR last cached it. Empty on SOBR rows, on an object repository with no size limit (the console shows N/A; VBR reports -1), and when it couldn't be read. |
 | `FreeBytes` | Repositories and extents | Free space in bytes, as VBR last cached it. Empty in the same cases as `CapacityBytes`. Capacity minus free is the space used on disk, including any other data on a shared device. |
-| `UsedBytes` | Repositories and extents | The console's Used Space in bytes: the size of the backups stored on the repository, before any deduplication on the device. On a dedupe appliance it can be several times capacity minus free. Read even when there's no size limit. Empty on SOBR rows and when it couldn't be read. |
+| `UsedBytes` | Repositories and extents | The console's Used Space in bytes: the size of the backups stored on the repository, before any deduplication on the device. On a dedupe appliance it can be several times capacity minus free. Read even when there's no size limit. Empty on SOBR rows, on capacity and archive extents (VBR reads 0 there although they hold data), and when it couldn't be read. |
 
 **`Jobs_*.csv`** has one row per job. A setting that's off reads `0` or `False`; a value can also be empty when a property is missing on an older VBR build.
 
