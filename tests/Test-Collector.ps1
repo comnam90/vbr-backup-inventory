@@ -62,6 +62,8 @@ $scenarios = @(
     @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'Log') }
     # VBR 12.3 SOBR properties (tests/mock/scenarios/vbr12.ps1).
     @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'Log') }
+    # An unreadable per-file encryption flag (#38, tests/mock/scenarios/Encryption-Unreadable.ps1).
+    @{ Name = 'Encryption-Unreadable'; Asserts = @('EncryptionUnreadable', 'Log') }
     # Backup server host lookup and platform (#30): one world per case.
     @{ Name = 'BackupServer-ApplianceByName'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-LocalhostCmd'; Asserts = @('BackupServer') }

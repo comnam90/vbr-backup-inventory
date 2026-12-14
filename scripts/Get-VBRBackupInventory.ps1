@@ -894,6 +894,11 @@ foreach ($backup in $backups) {
             CompressRatio      = Get-Safe { [int]$storage.Stats.CompressRatio }
             SourceSizeBytes    = Get-Safe { [int64]$rp.ApproxSize }
             StorageFile        = Get-Safe { [string]$storage.FilePath }
+            # #38: True when the job encrypted this point's own file (CStorage.IsEncrypted; COib has
+            # no encryption flag). Lab-verified 13.1.2.57 and 13.2.0.193. A capacity-tier copy follows
+            # the job too, not the tier's encryption, so read it with the SOBR's
+            # CapacityTierEncryptionEnabled. Empty when the storage or its flag couldn't be read.
+            IsEncrypted        = Get-SafeBool $storage 'IsEncrypted'
         }
         $rows.Add($row)
 
@@ -1026,7 +1031,9 @@ $backupHeader = @(
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
     # #36 storage summary
-    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime'
+    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
+    # #38 encryption rollup
+    'EncryptionRollup', 'EncryptedFileCount'
 )
 foreach ($bkId in @($bkById.Keys)) {
     $bk = $bkById[$bkId]
@@ -1098,6 +1105,28 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.FullFileCount    = $bkFull
     $bkRow.OldestFileTime   = $bkOldest
     $bkRow.NewestFileTime   = $bkNewest
+
+    # ---- #38 encryption rollup: the same files, each once, from each file's own
+    # CStorage.IsEncrypted. Not CBackup.EncryptionState, which reads Decrypted for a partly and a
+    # fully encrypted backup alike (12.3.2.3617), nor IsExistsNonEncryptedObject(). The per-file
+    # flag is lab-verified on 13.1.2.57 and 13.2.0.193; the rollup itself is mock-tested only.
+    # EncryptionRollup: None, Partial (Partial under an encrypted job = encryption switched on
+    # partway) or All. Both cells empty when the files or any file's flag couldn't be read;
+    # EncryptedFileCount 0 and EncryptionRollup empty when there are no files.
+    $bkEncCount = $null; $bkEncRollup = $null
+    if ($null -ne $bkFiles) {
+        $bkEncCount = 0
+        foreach ($st in $bkFiles) {
+            $enc = Get-SafeBool $st 'IsEncrypted'
+            if ($null -eq $enc) { $bkEncCount = $null; break }
+            if ($enc) { $bkEncCount++ }
+        }
+        if ($null -ne $bkEncCount -and $bkFiles.Count -gt 0) {
+            $bkEncRollup = if ($bkEncCount -eq 0) { 'None' } elseif ($bkEncCount -eq $bkFiles.Count) { 'All' } else { 'Partial' }
+        }
+    }
+    $bkRow.EncryptionRollup   = $bkEncRollup
+    $bkRow.EncryptedFileCount = $bkEncCount
 
     $backupRows.Add([pscustomobject]$bkRow)
 }

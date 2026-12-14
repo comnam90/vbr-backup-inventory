@@ -30,21 +30,23 @@ $null = New-MockStorage -Id (Get-MockStorageId $ids.PointAppInc2) -BackupId $ids
 $null = New-MockPoint -Id $ids.PointAppInc2 -BackupId $ids.BackupVmApp -StorageId (Get-MockStorageId $ids.PointAppInc2) `
     -Name 'vm-app-01' -ObjectId $ids.WlApp -CreationUtc '2026-11-03T22:00:00Z' -ApproxSize (100 * $GB)
 
-# vm-db-01 (child of Job-VM-Daily): a full and an increment on the performance tier.
+# vm-db-01 (child of Job-VM-Daily): a full and an increment on the performance tier, both
+# encrypted (vm-app-01 is not, so the parent rolls up Partial; ticket #38).
 $null = New-MockStorage -Id (Get-MockStorageId $ids.PointDbFull) -BackupId $ids.BackupVmDb -CreationUtc '2026-11-01T22:10:00Z' `
-    -FilePath 'vm-db-01D2026-11-01T220000_C9D0.vbk' -BackupSize (30 * $GB) -DataSize (60 * $GB) -DedupRatio 70 -CompressRatio 70
+    -FilePath 'vm-db-01D2026-11-01T220000_C9D0.vbk' -BackupSize (30 * $GB) -DataSize (60 * $GB) -DedupRatio 70 -CompressRatio 70 -IsEncrypted $true
 $null = New-MockPoint -Id $ids.PointDbFull -BackupId $ids.BackupVmDb -StorageId (Get-MockStorageId $ids.PointDbFull) `
     -Name 'vm-db-01' -ObjectId $ids.WlDb -CreationUtc '2026-11-01T22:00:00Z' -Type 'Full' -ApproxSize (200 * $GB)
 
 $null = New-MockStorage -Id (Get-MockStorageId $ids.PointDbInc1) -BackupId $ids.BackupVmDb -CreationUtc '2026-11-02T22:10:00Z' `
-    -FilePath 'vm-db-01D2026-11-02T220000_E1F2.vib' -BackupSize (3 * $GB) -DataSize (6 * $GB) -DedupRatio 90 -CompressRatio 60
+    -FilePath 'vm-db-01D2026-11-02T220000_E1F2.vib' -BackupSize (3 * $GB) -DataSize (6 * $GB) -DedupRatio 90 -CompressRatio 60 -IsEncrypted $true
 $null = New-MockPoint -Id $ids.PointDbInc1 -BackupId $ids.BackupVmDb -StorageId (Get-MockStorageId $ids.PointDbInc1) `
     -Name 'vm-db-01' -ObjectId $ids.WlDb -CreationUtc '2026-11-02T22:00:00Z' -ApproxSize (200 * $GB)
 
 # Job-Copy-01 on Repo-Copy-01: a copy of the vm-app-01 full (same ObjectId and CreationTimeUtc,
 # OriginalOibId = the source point), and a monthly GFS copy with no source point left.
+# Encryption was switched on after the monthly: the newer full is encrypted, the monthly not (#38).
 $null = New-MockStorage -Id (Get-MockStorageId $ids.PointCopyFull) -BackupId $ids.BackupCopy -CreationUtc '2026-11-02T01:00:00Z' `
-    -FilePath 'vm-app-01D2026-11-01T220000_COPY.vbk' -BackupSize (21 * $GB) -DataSize (52 * $GB) -DedupRatio 50 -CompressRatio 80
+    -FilePath 'vm-app-01D2026-11-01T220000_COPY.vbk' -BackupSize (21 * $GB) -DataSize (52 * $GB) -DedupRatio 50 -CompressRatio 80 -IsEncrypted $true
 $null = New-MockPoint -Id $ids.PointCopyFull -BackupId $ids.BackupCopy -StorageId (Get-MockStorageId $ids.PointCopyFull) `
     -Name 'vm-app-01' -ObjectId $ids.WlApp -CreationUtc '2026-11-01T22:00:00Z' -Type 'Full' -OriginalOibId $ids.PointAppFull -ApproxSize (100 * $GB)
 
