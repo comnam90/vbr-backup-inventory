@@ -123,6 +123,7 @@ Each rule has an ID that the fact table below refers to. "Min build" is the firs
 | J8 | Backups on an HPE StoreOnce repository that's a storage-copy target can't be moved. | 12.0 | D1 | Same (v12 names a StoreOnce backup copy target) |
 | J9 | Other exclusions: vSphere Self-Service Portal backups can't be moved. For VMware Cloud Director, only whole jobs or vApps move or copy, not VMs, and only vApps linked to a job. | 12.0 | D1, D2 | Same |
 | J10 | Workloads can't be moved into a job that already processes them. Agent jobs can't move between cluster and server or workstation jobs. | 12.0 | D1, D4 | Same |
+| J11 | Orphaned or detached backups (no live job): Move to another repository works by retargeting the backup's job, so it is probably not offered for a backup with no job (inferred). The Copy limits don't exclude orphaned backups. Neither page says so directly. | 12.0 | D1, D2 (inferred) | Same (inferred) |
 
 ### Job Settings (Move to Another Repository Only)
 
@@ -163,16 +164,16 @@ Each rule has an ID that the fact table below refers to. "Min build" is the firs
 | X5 | Backup copy job kind: legacy periodic vs v12+ | J1 | New | `CBackupJob.JobType`: `BackupSync` vs `SimpleBackupCopyPolicy` (V1). That `BackupSync` means legacy is inferred. Also the job's copy mode (Periodic or Immediate, P3) on `Get-VBRBackupCopyJob` output (property name not documented) | string enum | Medium for JobType (already in Jobs CSV). Low for the legacy meaning |
 | X6 | Agent job mode (managed by the backup server vs by the agent, i.e. policy) | J4, E6 | New | `Mode` on `Get-VBRComputerBackupJob` output (V3) | `ManagedByBackupServer` / `ManagedByAgent` | Medium |
 | X7 | Backup origin type: plug-in, cloud plug-in, Kasten, unstructured, VeeamZIP, VCD, self-service | J3, J5, J6, J9 | Partly collected (`JobType`) | `CBackup.JobType`, `CBackup.TypeToString` (vHC uses `TypeToString` but calls it unreliable). VeeamZIP: a `*VeeamZip*` member (name unknown) | string | Medium for JobType; low for VeeamZIP |
-| X8 | Import state, and whether the import had its .vbm | J2, CP2 | Partly collected (`BackupIsImported`) | Imported without .vbm: unknown. Maybe a metadata path or "no metadata" member on `CBackup` | bool | Low |
+| X8 | Import state, whether the import had its .vbm, and job link state (orphaned or detached) | J2, J11, CP2 | Partly collected (`BackupIsImported`, `JobLinkState`) | Imported without .vbm: unknown. Maybe a metadata path or "no metadata" member on `CBackup` | bool | Low |
 | X9 | Tier per point | T1, T2, T5 | Already collected | `OnPerformanceTier`, `OnCapacityTier`, `OnArchiveTier` | bool | High |
 | X10 | SOBR extent state (Normal, Maintenance, Sealed) | T3, T7 | New | `$ext.Status` on `$sobr.Extent` (P4, `VBRRepositoryExtentStatus`). Same property on capacity extents: TBC | enum | High for performance extents (documented) |
 | X11 | Repository type of target and source (Vault, Cloud Connect, StoreOnce, rotated drives, immutable) | E1, J7, J8, F4 | Partly collected (`Type` in the Repositories CSV) | `CBackupRepository.Type` (Vault = `DataCloudVault` / 6, V4). Rotated drives: `IsRotatedDriveRepository` (vHC `Get-VhcRepository.ps1:93`). Immutable: `GetImmutabilitySettings().IsEnabled` (vHC `Get-VhcRepository.ps1:109`) | enum / bool | Medium |
 | X12 | Job backup method: synthetic full, reverse incremental, compact full | S1 | New | `Options.BackupTargetOptions.Algorithm`, `TransformFullToSyntethic`, `TransformIncrementsToSyntethic` (V2). Compact full: a `*Compact*` member under `Options` (name unknown) | enum / bool | Medium for the first three; low for compact |
-| X13 | Job retention and GFS settings (what a Move or move-to-job keeps) | S2 | New (separate ticket) | `Options.GfsPolicy.*`, `BackupStorageOptions.RetainCycles` / `RetainDaysToKeep` (vHC `Get-VhcJob.ps1:690-706`) | ints / bools | Medium |
+| X13 | Job retention and GFS settings (what a Move or move-to-job keeps) | S2 | New (separate ticket) | `Options.GfsPolicy.*`, `BackupStorageOptions.RetainCycles` / `RetainDaysToKeep` (vHC `Get-VhcJob.ps1:690-709`) | ints / bools | Medium |
 
 ## Probe Snippet
 
-This snippet would go in the collector's `#region Probe dump`, after the backup and job samples. It reuses the collector's `Get-Safe`, `$probe`, `$backupSamples`, `$probeSamples`, `$jobSamples` and `Get-VBRBackupRepository -ScaleOut`. It calls only `Get-*` cmdlets and read-only members. It's pure ASCII and works on Windows PowerShell 5.1.
+This snippet would go in the collector's `#region Probe dump`, after the backup and job samples. It reuses the collector's `Get-Safe`, `$probe`, `$backupSamples`, `$probeSamples`, `$jobSamples` and `Get-VBRBackupRepository -ScaleOut`. It calls only `Get-*` cmdlets and read-only members. It's pure ASCII and uses no syntax that needs PowerShell 7. It was parsed and run with mock objects under PowerShell 7 only, not yet under Windows PowerShell 5.1 or against VBR.
 
 The existing probe already dumps `CBackup`, `CStorage` and job objects with `Format-List *`. So X3, X7 and X8 may already show up in past lab probe files. Check those first. This snippet adds what `Format-List *` misses: nested option objects, child backups, the backup server host and extent status. It also adds a filtered member list per object, so the relevant names are easy to find.
 
@@ -267,3 +268,4 @@ Notes on the snippet:
 - **Q7. Compact full and imported-without-.vbm (X8, X12).** Find the members, or confirm they aren't exposed.
 - **Q8. Capacity extent status.** Do capacity extents expose `Status` (maintenance or sealed) like performance extents (X10)?
 - **Q9. Does Vault count as "another provider" for capacity extents (T7)?** That is, must an S3 or Azure capacity extent be sealed before a Vault capacity extent is added? The docs don't name Vault.
+- **Q10. Are orphaned backups offered for Move or Copy (J11)?** On a 13.1 lab server, check whether Move backup and Copy backup are offered for a backup with `JobLinkState` = NoJob or JobNotFound. Check imported backups too.
