@@ -1,0 +1,7 @@
+"JobId","JobName","JobType","Enabled","Source"
+"c1000000-0000-0000-0000-000000000001","Job-VM-Daily","Backup","True","CBackupJob.GetAll"
+"c1000000-0000-0000-0000-000000000006","Policy-SQL-01\host-sql-01 db backup (Repo-Local-01)","MSSQLPluginBackup","True","Get-VBRPluginJob"
+"c1000000-0000-0000-0000-000000000003","Job-AHV-01","VmbApiPolicyTempJob","True","CBackupJob.GetAll"
+"c1000000-0000-0000-0000-000000000004","Job-Agent-01","Windows","True","Get-VBRComputerBackupJob"
+"c1000000-0000-0000-0000-000000000002","Job-Copy-01","SimpleBackupCopyPolicy","False","CBackupJob.GetAll"
+"c1000000-0000-0000-0000-000000000005","Policy-SQL-01","MSSQL","True","Get-VBRApplicationBackupJob"

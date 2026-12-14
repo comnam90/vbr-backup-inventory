@@ -3,7 +3,7 @@
     Checks the mechanical hard rules from CLAUDE.md against scripts/*.ps1.
 
 .DESCRIPTION
-    Every script under scripts/ and tools/:
+    Every script under scripts/ and tools/, and every script and module under tests/:
       - parses without errors (run under both Windows PowerShell 5.1 and PowerShell 7 in CI)
       - is pure ASCII
 
@@ -56,6 +56,10 @@ function Test-AstAncestor {
 $files = @(Get-ChildItem -Path $scriptsDir -Filter '*.ps1' -File)
 $toolsDir = Join-Path $Root 'tools'
 if (Test-Path $toolsDir) { $files += @(Get-ChildItem -Path $toolsDir -Filter '*.ps1' -File) }
+# The test harness, including the mock VBR module, whose stubs (Connect-VBRServer and the
+# like) are not the collector, so only the ASCII and parse checks apply to it.
+$testsDir = Join-Path $Root 'tests'
+if (Test-Path $testsDir) { $files += @(Get-ChildItem -Path $testsDir -Recurse -File -Include '*.ps1', '*.psm1') }
 if (-not $files) {
     Write-Error "No scripts found under $scriptsDir"
     exit 1
