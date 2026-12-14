@@ -68,6 +68,8 @@ $scenarios = @(
     @{ Name = 'BackupServer-NoHost12'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-NoHost13'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer') }
+    # Job settings that block a Move (#32): values outside the BackupMethod mapping.
+    @{ Name = 'Jobs-MoveUnmapped'; Asserts = @('JobsMoveUnmapped', 'Log') }
 )
 
 #region 1. Surface check

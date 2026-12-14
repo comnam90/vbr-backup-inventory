@@ -70,7 +70,7 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 |---|---|
 | `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). `BackupId` is the top-level backup and `PointBackupId` the backup holding the point (a per-VM child for per-machine chains). AHV, Proxmox and HPE Morpheus VME backups are read through their per-VM child backups, so they have rows like VMware and Hyper-V backups. Application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) have no rows. |
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
-| `Jobs_*.csv` | Every job, whether it's enabled, and its retention settings. |
+| `Jobs_*.csv` | Every job, whether it's enabled, its retention settings, and the settings that block a Move to object storage (encryption, backup method, synthetic and compact full). |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
@@ -115,6 +115,10 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `DeletedItemsRetentionDays` | Days kept after a workload is removed from the job. |
 | `LongTermRetentionType` | NAS jobs only: the long-term retention unit as VBR names it (for example `Yearly`). |
 | `LongTermRetentionValue` | NAS jobs only: how many of that unit are kept. `0` when long-term retention is off. |
+| `EncryptionEnabled` | `True` or `False`: whether the job's next restore points will be encrypted. Empty on replicas, NAS jobs, application policies and plug-in jobs, and on agent jobs listed only by `Get-VBRComputerBackupJob`. |
+| `BackupMethod` | `Incremental` (synthetic fulls on) or `ForeverIncremental` (no synthetic or active full). `ReverseIncremental` is a planned value: until a lab shows how VBR reports it, a reverse incremental job reads empty, as does one with active fulls but no synthetic fulls. Empty on backup copy jobs, replicas, NAS jobs, application policies and plug-in jobs. |
+| `SyntheticFullEnabled` | `True` or `False`: whether the job creates synthetic fulls. Agent jobs: read from the agent job's own settings. Empty on backup copy jobs, replicas, NAS jobs, application policies and plug-in jobs. |
+| `CompactFullEnabled` | `True` or `False`: whether the job compacts its full backup file. Agent jobs: read from the agent job's own settings. Empty on replicas, NAS jobs, application policies and plug-in jobs. |
 
 **`BackupServer_*.csv`** describes the VBR server, never the machine the collector runs on.
 
