@@ -25,7 +25,8 @@ $expectedBackups = @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb, $ids.Back
     $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2, $ids.BackupDetached, $ids.BackupDetachedGet, $ids.BackupProxmox,
     $ids.BackupAhvNoJob, $ids.BackupPluginCopy)
 foreach ($e in $expectedBackups) { Assert-Equal 1 @($run.Backups | Where-Object { $_.BackupId -eq $e }).Count "backup $e has one row" }
-Assert-Equal @($run.Backups | ForEach-Object BackupId | Sort-Object -Unique).Count $run.Backups.Count 'each backup appears once'
+$readable = @($run.Backups | Where-Object { $_.PointsRead -ne 'Locked' })
+Assert-Equal @($readable | ForEach-Object BackupId | Sort-Object -Unique).Count $readable.Count 'each backup appears once'
 Assert-Equal $null (Find-Row $run.Backups 'BackupId' $ids.BackupTape) 'no row for the tape backup'
 
 # Restore points join on their own backup.
@@ -216,4 +217,23 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) ([ordered]@{ Cha
 # Agent, imported agent, application plug-in and hypervisor plug-in backups: not applicable.
 foreach ($e in @($ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupImported, $ids.BackupSql, $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2)) {
     Assert-Row (Find-Row $run.Backups 'BackupId' $e) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) "no chain format on backup $e"
+}
+
+# ---- #43 locked imported backups: one row per Get-VBREncryptedBackup result, which gives only
+# Path (not mapped to a column yet, #22). Known: imported (the cmdlet returns only imported
+# backups), points not readable, retention None as for any imported backup. Everything else is
+# empty: unknown, not False or 0.
+$locked = @($run.Backups | Where-Object { $_.PointsRead -eq 'Locked' })
+Assert-Equal 2 $locked.Count 'one Locked row per locked backup'
+foreach ($l in $locked) {
+    Assert-Row $l (New-Expected 'None' ([ordered]@{
+        VbrServer = 'vbr-mock-01'; JobName = $null; JobType = $null; JobId = $null; JobLinkState = $null
+        JobExists = $null; JobEnabled = $null; BackupIsImported = 'True'; BackupPolicyTag = $null; PolicyTagJobName = $null
+        BackupName = $null; BackupId = $null; RepositoryName = $null; RepositoryIsSobr = $null
+        ParentBackupId = $null; ParentJobName = $null; ParentJobId = $null; PointsRead = 'Locked'
+        RetentionType = $null; RetentionValue = $null; GfsWeekly = $null; GfsMonthly = $null; GfsYearly = $null
+        DeletedItemsRetentionEnabled = $null; DeletedItemsRetentionDays = $null; LongTermRetentionType = $null; LongTermRetentionValue = $null
+        StorageFileCount = $null; BackupSizeBytes = $null; FullFileCount = $null; OldestFileTime = $null; NewestFileTime = $null
+        EncryptionRollup = $null; EncryptedFileCount = $null; ChainFormat = $null; PerVmStateRaw = $null; WorkloadCount = $null
+    })) 'locked imported backup'
 }

@@ -69,3 +69,9 @@ $null = New-MockBackup -Listed -Id $ids.BackupAhvNoJob -Name 'Job-AHV-01 (no job
     -RepositoryId $ids.RepoLocal -BackupPolicyTag $ids.JobAhv
 $null = New-MockBackup -Listed -Id $ids.BackupPluginCopy -Name 'Copy-SQL-01' -JobType 'PluginBackupCopyPolicy' -JobId $ids.JobDeleted `
     -RepositoryId $ids.RepoCopy -BackupPolicyTag $ids.JobCopy
+
+# Locked imported backups (#43): Get-VBREncryptedBackup returns them, Get-VBRBackup doesn't.
+# VBRImportedEncryptedBackup documents only Path; one lab read a name-like Path, another an
+# empty one, so one of each. Paths are synthetic.
+$global:MockVbr.EncryptedBackups.Add((New-MockObject ([ordered]@{ Path = 'Locked-Import-01' })))
+$global:MockVbr.EncryptedBackups.Add((New-MockObject ([ordered]@{ Path = '' })))

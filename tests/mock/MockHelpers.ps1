@@ -29,6 +29,7 @@ $global:MockVbr = @{
     ObjectStoragePoints  = (New-Object System.Collections.Generic.List[object])
     UnstructuredBackups  = (New-Object System.Collections.Generic.List[object])
     EncryptedBackups     = (New-Object System.Collections.Generic.List[object])
+    EncryptedBackupsThrow = $false       # Get-VBREncryptedBackup throws (scenario)
     Calls                = (New-Object System.Collections.Generic.List[string])
 }
 foreach ($c in 'Get-VBRJob', 'Get-VBRBackupCopyJob', 'Get-VBRComputerBackupJob', 'Get-VBRComputerBackupCopyJob',

@@ -4,10 +4,13 @@
 $retentionColumns = @('RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue')
 $moveColumns = @('EncryptionEnabled', 'BackupMethod', 'SyntheticFullEnabled', 'CompactFullEnabled')
-Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns + $moveColumns) 'Jobs'
+# Spec #27 order: copy (#33), target (#32), agent (#33).
+$copyTargetAgentColumns = @('CopyMode', 'CopySourceJobNames', 'CopySourceJobIds', 'CopySourceRepositoryNames', 'CopySourceRepositoryIds',
+    'TargetRepositoryName', 'TargetRepositoryId', 'AgentJobMode')
+Assert-HeaderStartsWith $run.Files.Jobs (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $retentionColumns + $moveColumns + $copyTargetAgentColumns) 'Jobs'
 # Job-VM-Daily is returned by GetAll() and Get-VBRJob, and three more jobs by GetAll() and a
 # typed cmdlet: one row each, from the first source.
-Assert-Equal 12 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
+Assert-Equal 15 $run.Jobs.Count 'Jobs row count (a job listed by two sources counts once)'
 
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobVm) ([ordered]@{ JobName = 'Job-VM-Daily'; JobType = 'Backup'; Enabled = 'True'; Source = 'CBackupJob.GetAll' }) 'VM job'
 Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{ JobName = 'Job-Copy-01'; JobType = 'SimpleBackupCopyPolicy'; Enabled = 'False'; Source = 'CBackupJob.GetAll' }) 'disabled copy job'
@@ -75,4 +78,51 @@ Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgent) ([ordered]@{
 foreach ($c in @(@($ids.JobReplica, 'replica'), @($ids.JobNas, 'NAS job'), @($ids.JobSqlPolicy, 'application policy'), @($ids.JobSqlHost, 'per-host plug-in job'))) {
     Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{
         EncryptionEnabled = $null; BackupMethod = $null; SyntheticFullEnabled = $null; CompactFullEnabled = $null }) "$($c[1]) move settings empty"
+}
+
+# --- Copy job settings (#33) ---
+# Get-VBRBackupCopyJob's Mode wins over the continuous flag; a deleted source job reads
+# (not found), a deleted source repository too; lists keep the Id order.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{
+    CopyMode = 'Periodic'
+    CopySourceJobNames = 'Job-VM-Daily;(not found)'
+    CopySourceJobIds = 'c1000000-0000-0000-0000-000000000001;c1000000-0000-0000-0000-0000000000ff'
+    CopySourceRepositoryNames = 'SOBR-Main;(not found)'
+    CopySourceRepositoryIds = 'a1000000-0000-0000-0000-000000000010;a1000000-0000-0000-0000-0000000000fe' }) 'copy job sources and mode'
+# Worker (GetAll only): continuous flag on = Immediate; no LinkedRepositoryIds = empty.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopyWorker) ([ordered]@{
+    JobType = 'SimpleBackupCopyParentWorker'; CopyMode = 'Immediate'
+    CopySourceJobNames = 'Job-Agent-Managed-01'; CopySourceJobIds = 'c1000000-0000-0000-0000-000000000008'
+    CopySourceRepositoryNames = $null; CopySourceRepositoryIds = $null }) 'copy worker: mode from the continuous flag'
+# Legacy BackupSync: LegacyPeriodic; sources from Get-VBRLegacyBackupCopySourceJob.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopyLegacy) ([ordered]@{
+    CopyMode = 'LegacyPeriodic'; CopySourceJobNames = 'Job-VM-Daily'; CopySourceJobIds = 'c1000000-0000-0000-0000-000000000001' }) 'legacy periodic copy job'
+# Nothing readable: empty cells, the run completes.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopyBlank) ([ordered]@{
+    CopyMode = $null; CopySourceJobNames = $null; CopySourceJobIds = $null; CopySourceRepositoryNames = $null; CopySourceRepositoryIds = $null
+    TargetRepositoryName = $null; TargetRepositoryId = $null; AgentJobMode = $null }) 'copy job with unreadable settings'
+# Copy columns don't apply to other jobs.
+foreach ($c in @(@($ids.JobVm, 'VM job'), @($ids.JobAgentManaged, 'agent job'), @($ids.JobNas, 'NAS job'), @($ids.JobSqlPolicy, 'application policy'))) {
+    Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{
+        CopyMode = $null; CopySourceJobNames = $null; CopySourceJobIds = $null; CopySourceRepositoryNames = $null; CopySourceRepositoryIds = $null }) "$($c[1]) copy columns empty"
+}
+
+# --- Target repository (#32) ---
+# SOBR target: the SOBR's Id, which joins to Repositories.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobVm) ([ordered]@{ TargetRepositoryName = 'SOBR-Main'; TargetRepositoryId = 'a1000000-0000-0000-0000-000000000010' }) 'VM job target (SOBR)'
+Assert-True ($null -ne (Find-Row $run.Repo 'Id' 'a1000000-0000-0000-0000-000000000010')) 'SOBR target Id joins to Repositories'
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobCopy) ([ordered]@{ TargetRepositoryName = 'Repo-Copy-01'; TargetRepositoryId = 'a1000000-0000-0000-0000-000000000002' }) 'copy job target'
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgentManaged) ([ordered]@{ TargetRepositoryName = 'Repo-Local-01'; TargetRepositoryId = 'a1000000-0000-0000-0000-000000000001' }) 'agent job target'
+# A repository that no longer exists: Id kept, name empty.
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAhv) ([ordered]@{ TargetRepositoryName = $null; TargetRepositoryId = 'a1000000-0000-0000-0000-0000000000fe' }) 'target repository not found'
+# Empty Guid (replica), no Info (NAS job) and typed-only jobs: empty.
+foreach ($c in @(@($ids.JobReplica, 'replica'), @($ids.JobNas, 'NAS job without Info'), @($ids.JobAgent, 'typed-only agent job'), @($ids.JobSqlPolicy, 'application policy'))) {
+    Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{ TargetRepositoryName = $null; TargetRepositoryId = $null }) "$($c[1]) target empty"
+}
+
+# --- Agent job mode (#33) ---
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgentManaged) ([ordered]@{ AgentJobMode = 'ManagedByBackupServer' }) 'agent job mode (VBR-managed)'
+Assert-Row (Find-Row $run.Jobs 'JobId' $ids.JobAgent) ([ordered]@{ AgentJobMode = 'ManagedByAgent' }) 'agent job mode (agent-managed)'
+foreach ($c in @(@($ids.JobVm, 'VM job'), @($ids.JobCopy, 'copy job'), @($ids.JobSqlPolicy, 'application policy'))) {
+    Assert-Row (Find-Row $run.Jobs 'JobId' $c[0]) ([ordered]@{ AgentJobMode = $null }) "$($c[1]) agent mode empty"
 }
