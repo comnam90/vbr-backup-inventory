@@ -72,6 +72,8 @@ $scenarios = @(
     @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer') }
     # Job settings that block a Move (#32): values outside the BackupMethod mapping.
     @{ Name = 'Jobs-MoveUnmapped'; Asserts = @('JobsMoveUnmapped', 'Log') }
+    # Chain format edge cases (#39): mixed, format 2, unrecognised state, unreadable state.
+    @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
 )
 
 #region 1. Surface check
