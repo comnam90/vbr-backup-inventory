@@ -190,5 +190,8 @@ $ids = @{
     JobAzureAmb1      = 'c1000000-0000-0000-0000-000000000820'  # Azure-IaaS-04 job, carries AzureAmbTag
     JobAzureAmb2      = 'c1000000-0000-0000-0000-000000000821'  # another job carrying AzureAmbTag
     AzureAmbTag       = 'c1000000-0000-0000-0000-0000000008fd'  # policy tag two jobs carry
-    JobHiddenOther    = 'c1000000-0000-0000-0000-000000000822'  # unlisted job that is no copy worker
+    JobHiddenOther    = 'c1000000-0000-0000-0000-000000000822'  # unlisted job whose ParentJobId names no listed job
+    JobHiddenAgent    = 'c1000000-0000-0000-0000-000000000823'  # unlisted per-machine agent job, IsChildWorkerJob False
+    JobGone           = 'c1000000-0000-0000-0000-000000000824'  # a job Id no listing holds
+    RepoExternalAws   = 'a1000000-0000-0000-0000-000000000803'  # External-Aws-01: Veeam Vault on AWS, external
 }

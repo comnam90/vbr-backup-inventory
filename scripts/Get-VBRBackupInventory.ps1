@@ -337,7 +337,7 @@ function New-RepoRow {
     $row = [ordered]@{}
     foreach ($c in $repoColumns) { $row[$c] = $Values[$c] }
     # Empty when the type couldn't be read.
-    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'VeeamVaultAws', 'DataCloudVault', 'VeeamVaultAzureArchive', 'VeeamVaultAzureExternal') -contains [string]$row.Type } else { $null }
+    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'VeeamVaultAws', 'DataCloudVault', 'VeeamVaultAzureArchive', 'VeeamVaultAzureExternal', 'VeeamVaultAwsExternal') -contains [string]$row.Type } else { $null }
     [pscustomobject]$row
 }
 
@@ -2110,19 +2110,19 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.OwnJobId         = if ($ownJob -and $ownJob -ne [string][guid]::Empty) { $ownJob } else { $null }
     # A backup copy's per-VM child carries the Id of a hidden per-VM worker job (JobType
     # SimpleBackupCopyWorker, IsChildWorkerJob True) that CBackupJob.GetAll leaves out of Jobs_*.csv;
-    # only a job reading IsChildWorkerJob True counts;
+    # a per-machine agent child's hidden job (IsChildWorkerJob False) has the listed agent policy job
+    # as ParentJobId the same way (13.1.2.57);
     # CBackupJob.Get(Id) returns it, and its ParentJobId is the listed SimpleBackupCopyParentWorker
     # job (13.1.2.57). OwnParentJobId is that ParentJobId, so the ParentWorker job joins to its
-    # backups. Empty when OwnJobId is empty or already a listed job, and when Get or ParentJobId
-    # can't be read or reads all zeros.
+    # backups. Empty when OwnJobId is empty or already a listed job, when Get or ParentJobId
+    # can't be read, and when ParentJobId names no listed job (all zeros included).
     $bkRow.OwnParentJobId   = $null
     if ($bkRow.OwnJobId -and -not $jobById.ContainsKey($bkRow.OwnJobId)) {
         if (-not $ownParentJobIdCache.ContainsKey($bkRow.OwnJobId)) {
             $ownWorker = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$bkRow.OwnJobId) }
-            # Only a copy worker's parent: a deleted or other unlisted job can carry a ParentJobId too.
-            $isWorker = if ($null -ne $ownWorker) { (Get-SafeBool $ownWorker 'IsChildWorkerJob') -eq $true } else { $false }
-            $ownParent = if ($isWorker) { Get-Safe { $v = $ownWorker.ParentJobId; if ($null -ne $v) { [string]$v } else { $null } } } else { $null }
-            $ownParentJobIdCache[$bkRow.OwnJobId] = if ($ownParent -and $ownParent -ne [string][guid]::Empty) { $ownParent } else { $null }
+            $ownParent = if ($null -ne $ownWorker) { Get-Safe { $v = $ownWorker.ParentJobId; if ($null -ne $v) { [string]$v } else { $null } } } else { $null }
+            # Only a listed job: a ParentJobId that names no Jobs_*.csv row joins nothing.
+            $ownParentJobIdCache[$bkRow.OwnJobId] = if ($ownParent -and $jobById.ContainsKey($ownParent)) { $ownParent } else { $null }
         }
         $bkRow.OwnParentJobId = $ownParentJobIdCache[$bkRow.OwnJobId]
     }

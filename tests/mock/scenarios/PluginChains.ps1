@@ -47,13 +47,16 @@ foreach ($kid in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
 $mixCopy = New-MockBackup -Listed -Id $ids.BackupMixCopy -Name 'Copy-Mixed-01' -JobType 'SimpleBackupCopyPolicy' `
     -RepositoryId $ids.RepoCopy -VmbApiPlatform $false
 Add-MockMethod $mixCopy 'GetPerVmState' $pcLegacyWorker
-# Its first child's own job is unlisted but no copy worker (IsChildWorkerJob False), though it
-# carries a ParentJobId: no OwnParentJobId.
+# Its first child's own job is unlisted and its ParentJobId names no listed job: no OwnParentJobId.
 $null = Add-MockJob -NotInGetAll (New-MockCBackupJob $ids.JobHiddenOther 'Hidden-Other-01' 'EndpointBackup' $true `
-    @{ ParentJobId = [guid]$ids.JobPxCopyWorker; IsWorkerJob = $false; IsChildWorkerJob = $false })
+    @{ ParentJobId = [guid]$ids.JobGone; IsWorkerJob = $false; IsChildWorkerJob = $false })
+# Its second child's own job is a hidden per-machine agent job: IsChildWorkerJob False, ParentJobId
+# the listed agent policy job (13.1.2.57), so OwnParentJobId is that job.
+$null = Add-MockJob -NotInGetAll (New-MockCBackupJob $ids.JobHiddenAgent 'Hidden-Agent-01' 'EndpointBackup' $true `
+    @{ ParentJobId = [guid]$ids.JobPxVm1; IsWorkerJob = $false; IsChildWorkerJob = $false })
 $null = New-MockBackup -Id $ids.BackupMixCopyVm1 -Name 'Copy-Mixed-01 - 1' -JobType 'SimpleBackupCopyPolicy' -JobId $ids.JobHiddenOther `
     -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupMixCopy -VmbApiPlatform $true
-$null = New-MockBackup -Id $ids.BackupMixCopyVm2 -Name 'Copy-Mixed-01 - 2' -JobType 'SimpleBackupCopyPolicy' `
+$null = New-MockBackup -Id $ids.BackupMixCopyVm2 -Name 'Copy-Mixed-01 - 2' -JobType 'SimpleBackupCopyPolicy' -JobId $ids.JobHiddenAgent `
     -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupMixCopy
 
 # VmbApiPolicyTempJob backup whose platform can't be read: no chain format.
@@ -69,6 +72,8 @@ Add-MockContainer $extRepo (5 * $GB) 0
 [MockVbr.Store]::BackupsSizeById[$ids.RepoExternal] = 5 * $GB
 # Its object lock can't be read.
 $null = Add-MockExternalRepository $ids.RepoExternalGet 'External-Azure-02' -NotInGetAll -NoObjectLock
+# A Veeam Data Cloud Vault on AWS as an external repository (Type VeeamVaultAwsExternal, 13.1.2.57).
+$null = Add-MockExternalRepository $ids.RepoExternalAws 'External-Aws-01' -Type 'VeeamVaultAwsExternal'
 
 # Azure IaaS backup: imported, JobId all zeros, a policy tag that is no job's Id, platform False,
 # its repository known only to Get-VBRExternalRepository. Its job (JobType VmbApiPolicyTempJob)

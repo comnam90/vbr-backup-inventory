@@ -59,7 +59,7 @@ Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalGet) ([ordered]@{
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureDup) ([ordered]@{ RepositoryName = 'External-Azure-02'; RepositoryIsSobr = 'False' }) 'backup on an external repository found by Get'
 
 # ---- Probe section.
-Assert-True ($run.Probe -match '==== External repositories: CExternalRepository.GetAll returned 1') 'probe dumps the external repositories and their source'
+Assert-True ($run.Probe -match '==== External repositories: CExternalRepository.GetAll returned 2') 'probe dumps the external repositories and their source'
 Assert-True ($run.Probe -match "==== LinkedByPolicyTag: 'Azure-IaaS-01'") 'probe dumps the job a backup is linked to by policy tag'
 Assert-True ($run.Probe -match "==== LinkedByName: 'Azure-IaaS-03'") 'probe dumps the job a backup is linked to by name'
 Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'
@@ -83,8 +83,10 @@ Assert-Equal 1 @($run.Jobs | Where-Object { $_.JobId -eq $ids.JobPxCopyWorker })
 Assert-Equal 0 @($run.Jobs | Where-Object { $_.JobId -eq $ids.JobPxCopyVm1 }).Count 'hidden worker job is not in Jobs'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzure) ([ordered]@{ JobId = $zero; OwnJobId = $null }) 'all-zero job Id: OwnJobId empty'
 
-# ---- OwnParentJobId only for a hidden copy worker: an unlisted job that isn't one stays empty.
-Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupMixCopyVm1) ([ordered]@{ OwnJobId = $ids.JobHiddenOther; OwnParentJobId = $null }) 'unlisted job that is no copy worker: empty'
+# ---- OwnParentJobId only when the hidden job's ParentJobId is a listed job; a hidden agent job
+# (IsChildWorkerJob False) whose parent is listed fills it.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupMixCopyVm1) ([ordered]@{ OwnJobId = $ids.JobHiddenOther; OwnParentJobId = $null }) 'hidden job whose parent is not listed: empty'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupMixCopyVm2) ([ordered]@{ OwnJobId = $ids.JobHiddenAgent; OwnParentJobId = $ids.JobPxVm1 }) 'hidden agent job: its listed policy job'
 
 # ---- A policy tag on two jobs: no link, even though one job has the backup's name.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureAmbTag) ([ordered]@{
@@ -100,3 +102,4 @@ foreach ($b in @($ids.BackupAzureDup, $ids.BackupPxPlat, $ids.BackupPxCopyVm1)) 
 
 # ---- Object lock unreadable on an external repository: immutability empty, not the generic read.
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalGet) ([ordered]@{ ImmutabilityEnabled = $null }) 'external repository with no object lock flag'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalAws) ([ordered]@{ Kind = 'ExternalRepository'; Type = 'VeeamVaultAwsExternal'; IsVault = 'True' }) 'Vault on AWS external repository'
