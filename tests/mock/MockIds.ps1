@@ -20,6 +20,7 @@ $ids = @{
     VaultPerfExtent = 'a1000000-0000-0000-0000-000000000021'   # its performance extent entry
     VaultPerfRepo   = 'a1000000-0000-0000-0000-000000000022'   # Vault-Perf-01 (Type VeeamVault)
     VaultCapExtent  = 'a1000000-0000-0000-0000-000000000023'   # Vault-Cap-01 (Type DataCloudVault; extent Id = repository Id)
+    RepoMissing     = 'a1000000-0000-0000-0000-0000000000fe'   # named by jobs; no such repository
 
     # Jobs
     JobVm           = 'c1000000-0000-0000-0000-000000000001'   # Job-VM-Daily (CBackupJob, also Get-VBRJob)
@@ -33,6 +34,9 @@ $ids = @{
     JobReplica      = 'c1000000-0000-0000-0000-000000000009'   # Job-Replica-01 (retention doesn't apply)
     JobNasMissing   = 'c1000000-0000-0000-0000-00000000000a'   # Job-NAS-02: GetAll only, NAS cmdlet doesn't return it
     JobNasOnly      = 'c1000000-0000-0000-0000-00000000000b'   # Job-NAS-03: only Get-VBRUnstructuredBackupJob, long-term off
+    JobCopyWorker   = 'c1000000-0000-0000-0000-00000000000c'   # Job-Copy-01\Worker: GetAll-only SimpleBackupCopyParentWorker
+    JobCopyLegacy   = 'c1000000-0000-0000-0000-00000000000d'   # Job-Copy-Legacy-01: BackupSync (legacy periodic)
+    JobCopyBlank    = 'c1000000-0000-0000-0000-00000000000e'   # Job-Copy-02: copy settings unreadable
     JobDeleted      = 'c1000000-0000-0000-0000-0000000000ff'   # named by the orphaned backup; no such job
 
     # Backups

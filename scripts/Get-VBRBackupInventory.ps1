@@ -648,6 +648,117 @@ function Get-JobMoveSettings {
     return $r
 }
 
+# Jobs_*.csv copy, target and agent columns, in spec order (#27):
+#   CopyMode                   copy jobs: Immediate / Periodic / LegacyPeriodic. VBRBackupCopyJob.Mode
+#                              (Get-VBRBackupCopyJob), else ScheduleOptions.OptionsContinuous.Enabled
+#                              (True = Immediate, False = Periodic); JobType BackupSync = LegacyPeriodic
+#                              (provisional: from the docs, no lab has one). Not PeriodicModeScheduleEnabled,
+#                              which reads True on Immediate jobs. Mode Immediate and the continuous flag
+#                              True verified on 12.3.2.3617, 13.1.2.57, 13.2.0.193; no lab has a periodic job.
+#   CopySourceJobNames/Ids     copy jobs: ';'-separated, same order. CBackupJob.LinkedJobIds (filled on
+#                              disabled jobs too; joins to JobId, 12.3.2.3617 and 13.2.0.193); BackupSync
+#                              jobs: Get-VBRLegacyBackupCopySourceJob. An Id with no job = (not found).
+#   CopySourceRepositoryNames/Ids  same, from CBackupJob.LinkedRepositoryIds (joins to Repositories.Id,
+#                              12.3.2.3617). An Id with no repository = (not found) (not in the spec; README).
+#   TargetRepositoryName/Id    every job: CBackupJob.Info.TargetRepositoryId, else VBRBackupCopyJob
+#                              TargetRepository.Id (equal, 13.1.2.57 and 13.2.0.193); the SOBR's Id for a
+#                              SOBR target, so it joins to Repositories.Id. Name from the repository map;
+#                              empty when the Id isn't there. An empty Guid = empty.
+#   AgentJobMode               agent jobs: ManagedByBackupServer / ManagedByAgent, Mode on
+#                              Get-VBRComputerBackupJob (13.1.2.57, 13.2.0.193; 12.3.2.3617).
+$jobCopyColumns   = @('CopyMode', 'CopySourceJobNames', 'CopySourceJobIds', 'CopySourceRepositoryNames', 'CopySourceRepositoryIds')
+$jobTargetColumns = @('TargetRepositoryName', 'TargetRepositoryId')
+$jobAgentColumns  = @('AgentJobMode')
+$jobCopyTypes     = @('SimpleBackupCopyPolicy', 'SimpleBackupCopyParentWorker', 'SimpleBackupCopyWorker', 'BackupSync')
+
+# Names for a list of Ids, from a map of Id -> object with a name property; '(not found)'
+# for an Id that isn't in the map.
+function Get-NameList {
+    param([string[]]$Ids, [hashtable]$Map, [string]$NameProperty)
+    @($Ids | ForEach-Object { if ($Map.ContainsKey($_) -and $Map[$_].$NameProperty) { [string]$Map[$_].$NameProperty } else { '(not found)' } }) -join ';'
+}
+
+# A list of Guids as lowercase strings; $null when unreadable. Empty Guids are dropped.
+function ConvertTo-IdList {
+    param($Values)
+    if ($null -eq $Values) { return $null }
+    @(@($Values) | ForEach-Object { [string]$_ } | Where-Object { $_ -and $_ -ne [string][guid]::Empty } | ForEach-Object { $_.ToLowerInvariant() })
+}
+
+# Copy settings of one job (#33) from its source objects ($jobObjectsById entry). Needs the
+# full $jobById and $repoById for the names, so it runs in the second pass.
+function Get-JobCopySettings {
+    param([string]$JobType, [System.Collections.IDictionary]$Objects)
+    $r = [ordered]@{}
+    if ($null -eq $Objects) { return $r }
+    $tree    = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $copy    = $Objects['Get-VBRBackupCopyJob']
+    $nasCopy = $Objects['Get-VBRNASBackupCopyJob']
+    $isCopy  = $copy -or $nasCopy -or $Objects['Get-VBRComputerBackupCopyJob'] -or $JobType -eq 'NasBackupCopy' -or $jobCopyTypes -contains $JobType
+    if (-not $isCopy) { return $r }
+
+    # Mode. NAS backup copy jobs: no source names their mode, so only a typed Mode that reads.
+    if ($JobType -eq 'BackupSync') { $r.CopyMode = 'LegacyPeriodic' }
+    else {
+        foreach ($t in @($copy, $Objects['Get-VBRComputerBackupCopyJob'], $nasCopy)) {
+            if ($null -eq $t) { continue }
+            $m = Get-Safe { [string]$t.Mode }
+            if (@('Immediate', 'Periodic') -contains $m) { $r.CopyMode = $m; break }
+        }
+        if (-not $r.Contains('CopyMode') -and $tree -and -not ($nasCopy -or $JobType -eq 'NasBackupCopy')) {
+            $cont = Get-Safe { ConvertTo-NullableBool $tree.ScheduleOptions.OptionsContinuous.Enabled }
+            if ($null -ne $cont) { $r.CopyMode = if ($cont) { 'Immediate' } else { 'Periodic' } }
+        }
+    }
+
+    # Source jobs: legacy jobs from their cmdlet, the rest from LinkedJobIds.
+    $jobIds = $null
+    if ($JobType -eq 'BackupSync') {
+        if ($tree) {
+            $src = Get-Safe { @(Get-VBRLegacyBackupCopySourceJob -Job $tree -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
+            if ($null -ne $src) { $jobIds = ConvertTo-IdList @($src | ForEach-Object { Get-Safe { $_.Id } }) }
+        }
+    } elseif ($tree) {
+        $jobIds = ConvertTo-IdList (Get-Safe { $tree.LinkedJobIds })
+    }
+    if ($null -ne $jobIds -and $jobIds.Count -gt 0) {
+        $r.CopySourceJobNames = Get-NameList $jobIds $jobById 'JobName'
+        $r.CopySourceJobIds   = $jobIds -join ';'
+    }
+    $repoIds = if ($tree) { ConvertTo-IdList (Get-Safe { $tree.LinkedRepositoryIds }) } else { $null }
+    if ($null -ne $repoIds -and $repoIds.Count -gt 0) {
+        $r.CopySourceRepositoryNames = Get-NameList $repoIds $repoById 'Name'
+        $r.CopySourceRepositoryIds   = $repoIds -join ';'
+    }
+    return $r
+}
+
+# Target repository of one job (#32): every job type the Id can be read for.
+function Get-JobTargetRepository {
+    param([System.Collections.IDictionary]$Objects)
+    $r = [ordered]@{}
+    if ($null -eq $Objects) { return $r }
+    $tree = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $id = $null
+    if ($tree) { $id = Get-Safe { [string]$tree.Info.TargetRepositoryId } }
+    if (-not $id -and $Objects['Get-VBRBackupCopyJob']) { $id = Get-Safe { [string]$Objects['Get-VBRBackupCopyJob'].TargetRepository.Id } }
+    if (-not $id -or $id -eq [string][guid]::Empty) { return $r }
+    $id = $id.ToLowerInvariant()
+    $r.TargetRepositoryId = $id
+    if ($repoById.ContainsKey($id)) { $r.TargetRepositoryName = [string]$repoById[$id].Name }
+    return $r
+}
+
+# Agent job mode (#33): only the two named values; anything else stays empty.
+function Get-JobAgentMode {
+    param([System.Collections.IDictionary]$Objects)
+    $r = [ordered]@{}
+    if ($null -eq $Objects -or -not $Objects['Get-VBRComputerBackupJob']) { return $r }
+    $m = Get-Safe { [string]$Objects['Get-VBRComputerBackupJob'].Mode }
+    if (@('ManagedByBackupServer', 'ManagedByAgent') -contains $m) { $r.AgentJobMode = $m }
+    return $r
+}
+
 $jobQueries = [ordered]@{
     'CBackupJob.GetAll'             = { [Veeam.Backup.Core.CBackupJob]::GetAll() }
     'Get-VBRJob'                    = { Get-VBRJob -WarningAction SilentlyContinue }
@@ -680,7 +791,7 @@ foreach ($src in $jobQueries.Keys) {
             Source     = $src
         }
         # Settings columns, filled after every source has been read (see below).
-        foreach ($c in ($jobRetentionColumns + $jobMoveColumns)) { $row | Add-Member -NotePropertyName $c -NotePropertyValue $null }
+        foreach ($c in ($jobRetentionColumns + $jobMoveColumns + $jobCopyColumns + $jobTargetColumns + $jobAgentColumns)) { $row | Add-Member -NotePropertyName $c -NotePropertyValue $null }
         $jobById[$jid] = $row
     }
 }
@@ -697,11 +808,19 @@ foreach ($jid in @($jobById.Keys)) {
     # Move-blocking settings (#32). Off is False; empty = doesn't apply or couldn't be read.
     $mv = Get-JobMoveSettings $row.JobType $objs
     foreach ($c in $jobMoveColumns) { if ($mv.Contains($c)) { $row.$c = $mv[$c] } }
+    # Copy (#33), target (#32) and agent (#33) settings. Empty on rows they don't apply to;
+    # on their own rows, empty = couldn't be read.
+    $set = Get-JobCopySettings $row.JobType $objs
+    $tg = Get-JobTargetRepository $objs
+    $ag = Get-JobAgentMode $objs
+    foreach ($c in $jobCopyColumns)   { if ($set.Contains($c)) { $row.$c = $set[$c] } }
+    foreach ($c in $jobTargetColumns) { if ($tg.Contains($c))  { $row.$c = $tg[$c] } }
+    foreach ($c in $jobAgentColumns)  { if ($ag.Contains($c))  { $row.$c = $ag[$c] } }
 }
 
 $jobListLoaded = $jobById.Count -gt 0
 $jobCsv = Join-Path $OutputFolder "Jobs_${safeServer}_$stamp.csv"
-Export-InventoryCsv @($jobById.Values) $jobCsv (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $jobRetentionColumns + $jobMoveColumns)
+Export-InventoryCsv @($jobById.Values) $jobCsv (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $jobRetentionColumns + $jobMoveColumns + $jobCopyColumns + $jobTargetColumns + $jobAgentColumns)
 Write-Log ("Found {0} jobs ({1})." -f $jobById.Count, ($jobSources -join ', '))
 if (-not $jobListLoaded) { Write-Log 'No jobs could be listed; JobLinkState will be Unknown.' 'WARNING' }
 #endregion
