@@ -95,10 +95,12 @@ function Add-MockTypedJob {
 # Description, Type, Group ExternalRepository, Path/FriendlyPath, ObjectLockEnabled, IsReadOnly.
 function Add-MockExternalRepository {
     param([Parameter(Mandatory = $true)][string]$Id, [Parameter(Mandatory = $true)][string]$Name,
-        [string]$Type = 'VeeamVaultAzureExternal', [switch]$NotInGetAll)
+        [string]$Type = 'VeeamVaultAzureExternal', [switch]$NotInGetAll, [switch]$NoObjectLock)
     $path = 'azureBlob://vault-mock/' + $Name.ToLowerInvariant()
-    $repo = New-MockObject ([ordered]@{ Id = [guid]$Id; Name = $Name; Description = ''; Type = $Type; Group = 'ExternalRepository'
-        Path = $path; FriendlyPath = $path; ObjectLockEnabled = $true; IsReadOnly = $true })
+    $props = [ordered]@{ Id = [guid]$Id; Name = $Name; Description = ''; Type = $Type; Group = 'ExternalRepository'
+        Path = $path; FriendlyPath = $path; ObjectLockEnabled = $true; IsReadOnly = $true }
+    if ($NoObjectLock) { $props.Remove('ObjectLockEnabled') }
+    $repo = New-MockObject $props
     if (-not $NotInGetAll) { [void][MockVbr.Store]::ExternalRepos.Add($repo) }
     [MockVbr.Store]::ExternalRepoById[$Id.ToLowerInvariant()] = $repo
     $repo

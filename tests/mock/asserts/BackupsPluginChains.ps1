@@ -82,3 +82,21 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxCopy) ([ordered]@{ Own
 Assert-Equal 1 @($run.Jobs | Where-Object { $_.JobId -eq $ids.JobPxCopyWorker }).Count 'parent worker job is in Jobs'
 Assert-Equal 0 @($run.Jobs | Where-Object { $_.JobId -eq $ids.JobPxCopyVm1 }).Count 'hidden worker job is not in Jobs'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzure) ([ordered]@{ JobId = $zero; OwnJobId = $null }) 'all-zero job Id: OwnJobId empty'
+
+# ---- OwnParentJobId only for a hidden copy worker: an unlisted job that isn't one stays empty.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupMixCopyVm1) ([ordered]@{ OwnJobId = $ids.JobHiddenOther; OwnParentJobId = $null }) 'unlisted job that is no copy worker: empty'
+
+# ---- A policy tag on two jobs: no link, even though one job has the backup's name.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureAmbTag) ([ordered]@{
+    JobLinkState = 'NoJob'; JobExists = 'False'; RetentionSource = 'None'; LinkedJobId = $null }) 'Azure IaaS backup with an ambiguous policy tag'
+
+# ---- LinkedJobId: the job a LinkedByPolicyTag or LinkedByName backup was matched to, so its job
+# joins to Jobs; empty on every other row.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzure) ([ordered]@{ LinkedJobId = $ids.JobAzure }) 'LinkedJobId by policy tag'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureName) ([ordered]@{ LinkedJobId = $ids.JobAzureName }) 'LinkedJobId by name'
+foreach ($b in @($ids.BackupAzureDup, $ids.BackupPxPlat, $ids.BackupPxCopyVm1)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ LinkedJobId = $null }) "no LinkedJobId on $b"
+}
+
+# ---- Object lock unreadable on an external repository: immutability empty, not the generic read.
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalGet) ([ordered]@{ ImmutabilityEnabled = $null }) 'external repository with no object lock flag'

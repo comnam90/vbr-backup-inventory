@@ -498,8 +498,8 @@ function Get-RepoRowValues {
     # read above doesn't see.
     if ($Kind -eq 'ExternalRepository') {
         $space.CapacityBytes = $null; $space.FreeBytes = $null
-        $lock = Get-SafeBool $Repo 'ObjectLockEnabled'
-        if ($null -ne $lock) { $values.ImmutabilityEnabled = $lock }
+        # The generic read gives False there whatever the lock: empty when the flag can't be read.
+        $values.ImmutabilityEnabled = Get-SafeBool $Repo 'ObjectLockEnabled'
     }
     foreach ($k in $space.Keys) { $values[$k] = $space[$k] }
     $values
@@ -572,8 +572,8 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
 # Vault on Azure repositories (Type VeeamVaultAzureExternal, Group ExternalRepository) while
 # Get-VBRExternalRepository threw ("The specified external repository type is invalid"). The
 # cmdlet is a fallback when GetAll() fails or returns nothing. Name, Id and Type are read where
-# they exist; space columns are whatever Get-RepoSpaceColumns reads, anything unreadable stays
-# empty. Both failing adds no rows.
+# they exist; capacity and free space stay empty (Get-RepoRowValues), used space is
+# GetRepositoryBackupsSize, anything unreadable stays empty. Both failing adds no rows.
 $extRepos = @(Get-Safe { [Veeam.Backup.ExternalRepository.CExternalRepository]::GetAll() } | Where-Object { $null -ne $_ })
 $extReposSource = 'CExternalRepository.GetAll'   # which source listed them, for the probe
 $extReposError = $null   # the cmdlet's error message, for the probe; $null when it ran or wasn't needed
@@ -1056,6 +1056,10 @@ function Get-VmbApiPlatformFlag {
     Get-Safe { ConvertTo-NullableBool $Backup.BackupPlatform.IsVmbAPIPlatform }
 }
 
+# Link states of a backup matched to a listed job it carries no Id of (Resolve-BackupContext):
+# their job applies retention, and LinkedJobId names it.
+$jobMatchedLinkStates = @('LinkedByPolicyTag', 'LinkedByName')
+
 # Job and repository context for one backup. The parent carries the job identity for
 # per-machine chains; the repository is taken from the backup itself first, then its
 # parent, and an extent resolves up to its SOBR.
@@ -1103,20 +1107,23 @@ function Resolve-BackupContext {
     # is listed with JobType VmbApiPolicyTempJob (13.1.2.57). JobId stays as VBR reports it.
     #   LinkedByPolicyTag: exactly one listed job carries the same BackupPolicyTag on its own
     #     object and has the same JobType (the Azure IaaS job does, 13.1.2.57). Tried first.
-    #   LinkedByName: else exactly one listed job has both the name and the JobType. The name is
-    #     the only link left (as vHC links such backups).
+    #   LinkedByName: else, when no job carries the tag, exactly one listed job has both the name
+    #     and the JobType. The name is the only link left (as vHC links such backups).
     $matchedJobId = $null
+    $tagMatches = 0
     if ($linkState -eq 'NoJob' -and $jobListLoaded -and $isImported -eq $true -and $jobType -eq 'VmbApiPolicyTempJob' -and
         (Get-VmbApiPlatformFlag $parent) -ne $true) {
         if ($policyTag -and $jobIdsByPolicyTag.ContainsKey($policyTag)) {
             $byTag = @($jobIdsByPolicyTag[$policyTag] | Where-Object { $jobById.ContainsKey($_) -and $jobById[$_].JobType -ceq $jobType })
+            $tagMatches = $byTag.Count
             if ($byTag.Count -eq 1) {
                 $job = $jobById[$byTag[0]]
                 $matchedJobId = $job.JobId
                 $linkState = 'LinkedByPolicyTag'
             }
         }
-        if ($linkState -eq 'NoJob' -and $jobName) {
+        # Two or more jobs carrying the tag is conflicting evidence: no link, the name isn't tried.
+        if ($linkState -eq 'NoJob' -and $tagMatches -eq 0 -and $jobName) {
             $byName = @($jobById.Values | Where-Object { $_.JobName -ceq $jobName -and $_.JobType -ceq $jobType })
             if ($byName.Count -eq 1) {
                 $job = $byName[0]
@@ -1811,7 +1818,7 @@ function Get-BackupRetention {
     if ($null -eq $Context) { return $r }
     # LinkedByPolicyTag and LinkedByName backups read IsImported True, yet their job still applies
     # retention: the job's, like Linked, before the imported shortcut.
-    $linkedId = if ($Context.JobLinkState -in @('LinkedByPolicyTag', 'LinkedByName')) { $Context.MatchedJobId } else { $null }
+    $linkedId = if ($Context.JobLinkState -in $jobMatchedLinkStates) { $Context.MatchedJobId } else { $null }
     if (-not $linkedId) {
         if ($Context.BackupIsImported -eq $true) { $r.RetentionSource = 'None'; return $r }
         if ($Context.JobLinkState -eq 'Linked') { $linkedId = $Context.JobId }
@@ -1901,9 +1908,9 @@ function Get-BackupChainFormat {
         # Children from both child calls, plus every collected backup whose parent is this one:
         # a linked SimpleBackupCopyPolicy's workers were reached by neither call (13.1.2.57).
         $kidMap = Get-ChildBackupMap $Parent
-        if ($key) {
-            foreach ($bid in @($bkById.Keys)) {
-                if (-not $kidMap.Contains($bid) -and $bid -ne $key -and (Get-BackupParentId $bkById[$bid]) -eq $key) { $kidMap[$bid] = $bkById[$bid] }
+        if ($key -and $bkChildIds.ContainsKey($key)) {
+            foreach ($bid in $bkChildIds[$key]) {
+                if (-not $kidMap.Contains($bid) -and $bid -ne $key) { $kidMap[$bid] = $bkById[$bid] }
             }
         }
         $kids = @($kidMap.Values)
@@ -1971,7 +1978,9 @@ $backupHeader = @(
     # The row's own backup's job (last block): JobId describes the top-level backup's job
     'OwnJobId',
     # The parent job of a hidden worker job (OwnJobId not in Jobs_*.csv)
-    'OwnParentJobId'
+    'OwnParentJobId',
+    # The job a public cloud backup was matched to (JobLinkState LinkedByPolicyTag or LinkedByName)
+    'LinkedJobId'
 )
 # OwnJobId -> its job's ParentJobId ($null when unreadable), read once per Id (OwnParentJobId).
 $ownParentJobIdCache = @{}
@@ -2101,6 +2110,7 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.OwnJobId         = if ($ownJob -and $ownJob -ne [string][guid]::Empty) { $ownJob } else { $null }
     # A backup copy's per-VM child carries the Id of a hidden per-VM worker job (JobType
     # SimpleBackupCopyWorker, IsChildWorkerJob True) that CBackupJob.GetAll leaves out of Jobs_*.csv;
+    # only a job reading IsChildWorkerJob True counts;
     # CBackupJob.Get(Id) returns it, and its ParentJobId is the listed SimpleBackupCopyParentWorker
     # job (13.1.2.57). OwnParentJobId is that ParentJobId, so the ParentWorker job joins to its
     # backups. Empty when OwnJobId is empty or already a listed job, and when Get or ParentJobId
@@ -2109,11 +2119,16 @@ foreach ($bkId in @($bkById.Keys)) {
     if ($bkRow.OwnJobId -and -not $jobById.ContainsKey($bkRow.OwnJobId)) {
         if (-not $ownParentJobIdCache.ContainsKey($bkRow.OwnJobId)) {
             $ownWorker = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$bkRow.OwnJobId) }
-            $ownParent = if ($null -ne $ownWorker) { Get-Safe { $v = $ownWorker.ParentJobId; if ($null -ne $v) { [string]$v } else { $null } } } else { $null }
+            # Only a copy worker's parent: a deleted or other unlisted job can carry a ParentJobId too.
+            $isWorker = if ($null -ne $ownWorker) { (Get-SafeBool $ownWorker 'IsChildWorkerJob') -eq $true } else { $false }
+            $ownParent = if ($isWorker) { Get-Safe { $v = $ownWorker.ParentJobId; if ($null -ne $v) { [string]$v } else { $null } } } else { $null }
             $ownParentJobIdCache[$bkRow.OwnJobId] = if ($ownParent -and $ownParent -ne [string][guid]::Empty) { $ownParent } else { $null }
         }
         $bkRow.OwnParentJobId = $ownParentJobIdCache[$bkRow.OwnJobId]
     }
+    # A public cloud backup carries no job Id (JobId all zeros); LinkedJobId is the listed job it
+    # was matched to by policy tag or name, so that job joins to its backups. Empty otherwise.
+    $bkRow.LinkedJobId = if ($bkCtx -and $bkCtx.JobLinkState -in $jobMatchedLinkStates) { $bkCtx.MatchedJobId } else { $null }
 
     $backupRows.Add([pscustomobject]$bkRow)
 }
@@ -3113,7 +3128,7 @@ Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
         $isExt = @($extIds | Where-Object { $_ -eq $miss }).Count -gt 0
         [void]$probe.AppendLine("  $miss external=$isExt")
     }
-    $byLink = @(foreach ($state in @('LinkedByPolicyTag', 'LinkedByName')) {
+    $byLink = @(foreach ($state in $jobMatchedLinkStates) {
         $contextByBackupId.Values | Where-Object { $null -ne $_ -and $_.JobLinkState -eq $state } | Select-Object -First 2
     })
     foreach ($ctx in $byLink) {

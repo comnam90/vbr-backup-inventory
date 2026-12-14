@@ -26,6 +26,8 @@ erDiagram
 | `Backups`, `RestorePoints` | `Jobs` | `JobId` = `JobId` | The top-level backup's job. Empty or unmatched when the backup has no live job (see `JobLinkState`). |
 | `Backups`, `RestorePoints` | `Repositories` | `RepositoryName` = `Name` | There's no repository ID on these rows. For a scale-out repository it's the SOBR's name, so the row to read is the `SOBR` row and its extents (`Sobr` = that name). |
 | `Jobs` | `Repositories` | `TargetRepositoryId` = `Id` | Also `CopySourceRepositoryIds`, a semicolon-separated list. |
+| `Backups` | `Jobs` | `OwnJobId` = `JobId`, `OwnParentJobId` = `JobId` | The row's own backup's job: per-VM child jobs, and the copy worker jobs whose per-VM workers `Jobs` doesn't list. With `JobId`, every job with backups joins. |
+| `Backups` | `Jobs` | `LinkedJobId` = `JobId` | Public cloud backups (Azure IaaS), which carry no job Id, matched to their job by policy tag or name (`JobLinkState` `LinkedByPolicyTag` or `LinkedByName`). |
 | `Backups` | `Jobs` | `PolicyId` = `JobId` | Application plug-in backups matched to their application policy by name (`RetentionSource` `PolicyByName`). |
 | `ObjectStorageRestorePoints` | `RestorePoints` | `MatchedRestorePointId` = `RestorePointId` | Matched on `ObjectId` + `CreationTimeUtc`. A cross-check for capacity and archive tier placement. |
 | `RestorePoints` | `RestorePoints` | `ObjectId` + `CreationTimeUtc` | The same point in time of the same workload, on different repositories: a backup copy keeps its source point's `CreationTimeUtc`. |

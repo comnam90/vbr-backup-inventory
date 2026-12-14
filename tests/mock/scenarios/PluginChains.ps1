@@ -47,7 +47,11 @@ foreach ($kid in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
 $mixCopy = New-MockBackup -Listed -Id $ids.BackupMixCopy -Name 'Copy-Mixed-01' -JobType 'SimpleBackupCopyPolicy' `
     -RepositoryId $ids.RepoCopy -VmbApiPlatform $false
 Add-MockMethod $mixCopy 'GetPerVmState' $pcLegacyWorker
-$null = New-MockBackup -Id $ids.BackupMixCopyVm1 -Name 'Copy-Mixed-01 - 1' -JobType 'SimpleBackupCopyPolicy' `
+# Its first child's own job is unlisted but no copy worker (IsChildWorkerJob False), though it
+# carries a ParentJobId: no OwnParentJobId.
+$null = Add-MockJob -NotInGetAll (New-MockCBackupJob $ids.JobHiddenOther 'Hidden-Other-01' 'EndpointBackup' $true `
+    @{ ParentJobId = [guid]$ids.JobPxCopyWorker; IsWorkerJob = $false; IsChildWorkerJob = $false })
+$null = New-MockBackup -Id $ids.BackupMixCopyVm1 -Name 'Copy-Mixed-01 - 1' -JobType 'SimpleBackupCopyPolicy' -JobId $ids.JobHiddenOther `
     -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupMixCopy -VmbApiPlatform $true
 $null = New-MockBackup -Id $ids.BackupMixCopyVm2 -Name 'Copy-Mixed-01 - 2' -JobType 'SimpleBackupCopyPolicy' `
     -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupMixCopy
@@ -63,7 +67,8 @@ $extRepo = Add-MockExternalRepository $ids.RepoExternal 'External-Azure-01'
 # Its container reads capacity = used and free 0 (13.1.2.57; 0 and 0 on 12.3.2.3617): no real capacity.
 Add-MockContainer $extRepo (5 * $GB) 0
 [MockVbr.Store]::BackupsSizeById[$ids.RepoExternal] = 5 * $GB
-$null = Add-MockExternalRepository $ids.RepoExternalGet 'External-Azure-02' -NotInGetAll
+# Its object lock can't be read.
+$null = Add-MockExternalRepository $ids.RepoExternalGet 'External-Azure-02' -NotInGetAll -NoObjectLock
 
 # Azure IaaS backup: imported, JobId all zeros, a policy tag that is no job's Id, platform False,
 # its repository known only to Get-VBRExternalRepository. Its job (JobType VmbApiPolicyTempJob)
@@ -89,3 +94,10 @@ $null = Add-MockJob (New-MockCBackupJob $ids.JobAzureName 'Azure-IaaS-03' 'VmbAp
     -Options (New-MockOptionTree -Days 5 -Cycles 5 -Gfs @{ On = $false; Weekly = @($false, 1); Monthly = @($false, 1); Yearly = @($false, 1) }))
 $null = New-MockBackup -Listed -Id $ids.BackupAzureName -Name 'Azure-IaaS-03' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
     -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
+
+# Two jobs carry the fourth Azure backup's policy tag, and one of them has its name: conflicting
+# evidence, so no link (the name isn't tried once the tag matched more than one job).
+$null = Add-MockJob (New-MockCBackupJob $ids.JobAzureAmb1 'Azure-IaaS-04' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup'; BackupPolicyTag = [guid]$ids.AzureAmbTag })
+$null = Add-MockJob (New-MockCBackupJob $ids.JobAzureAmb2 'Azure-IaaS-04-other' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup'; BackupPolicyTag = [guid]$ids.AzureAmbTag })
+$null = New-MockBackup -Listed -Id $ids.BackupAzureAmbTag -Name 'Azure-IaaS-04' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
+    -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzureAmbTag -IsImported $true -VmbApiPlatform $false

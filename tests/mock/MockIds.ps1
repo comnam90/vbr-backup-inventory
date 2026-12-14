@@ -186,4 +186,9 @@ $ids = @{
     PointAzure        = 'd1000000-0000-0000-0000-00000000080b'
     StorageAzure      = 'e1000000-0000-0000-0000-00000000080b'
     WlAzure           = 'f1000000-0000-0000-0000-000000000801'
+    BackupAzureAmbTag = 'b1000000-0000-0000-0000-000000000820'  # Azure-IaaS-04: its tag on two jobs, its name on one
+    JobAzureAmb1      = 'c1000000-0000-0000-0000-000000000820'  # Azure-IaaS-04 job, carries AzureAmbTag
+    JobAzureAmb2      = 'c1000000-0000-0000-0000-000000000821'  # another job carrying AzureAmbTag
+    AzureAmbTag       = 'c1000000-0000-0000-0000-0000000008fd'  # policy tag two jobs carry
+    JobHiddenOther    = 'c1000000-0000-0000-0000-000000000822'  # unlisted job that is no copy worker
 }
