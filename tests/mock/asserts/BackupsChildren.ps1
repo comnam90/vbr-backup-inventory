@@ -20,3 +20,10 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvVm2) ([ordered]@{ Poi
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupHiddenKid) ([ordered]@{
     BackupName = 'Job-VM-Daily - vm-hidden-01'; ParentBackupId = $ids.BackupVm; JobName = 'Job-VM-Daily'; PointsRead = 'Yes' }) 'child found only by GetAllChildBackupsIncludingThis'
 Assert-Equal 1 @($run.Backups | Where-Object { $_.BackupId -eq $ids.BackupVm }).Count 'the parent itself appears once'
+
+# Chain format on backup copy jobs of every copy JobType: the mock's Legacy / SingleStorage state.
+foreach ($b in @($ids.BackupCopyWorker, $ids.BackupCopySync)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{
+        ChainFormat = 'SingleFile'; PerVmStateRaw = 'Legacy (JobLvl backup is not TruePerVm container); SingleStorage (SplitState by actual backup)'
+    }) "chain format of copy backup $b"
+}

@@ -1380,9 +1380,10 @@ function Get-BackupRetention {
 }
 
 # Chain format of a top-level backup (#39): ChainFormat and PerVmStateRaw, read once per parent
-# and copied to its children. Only VM backup and backup copy jobs: elsewhere GetPerVmState()
-# reads Legacy without meaning a legacy format (docs/vbr-sdk-notes.md, Chain Format).
-$chainFormatJobTypes = @('PerVmParentBackup', 'Backup', 'SimpleBackupCopyPolicy')
+# and copied to its children. Only VM backup and backup copy jobs (every copy JobType in
+# $jobCopyTypes): elsewhere GetPerVmState() reads Legacy without meaning a legacy format
+# (docs/vbr-sdk-notes.md, Chain Format).
+$chainFormatJobTypes = @('PerVmParentBackup', 'Backup') + $jobCopyTypes
 $chainFormatByParentId = @{}
 function Get-BackupChainFormat {
     param($Parent, [string]$JobType)

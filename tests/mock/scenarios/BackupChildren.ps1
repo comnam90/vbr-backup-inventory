@@ -24,3 +24,10 @@ Add-MockMethod $vmParent 'GetAllChildBackupsIncludingThis' {
     $id = [string]$this.Id
     foreach ($b in $global:MockVbr.AllBackups) { if ([string]$b.ParentBackupId -eq $id) { $b } }
 }
+
+# Top-level backups of backup copy jobs whose JobType is a copy worker or a legacy periodic copy
+# (spec #27: chain format is filled for VM backup and backup copy jobs).
+$null = New-MockBackup -Listed -Id $ids.BackupCopyWorker -Name 'Job-Copy-01\Worker' -JobType 'SimpleBackupCopyWorker' `
+    -JobId $ids.JobCopyWorker -RepositoryId $ids.RepoCopy
+$null = New-MockBackup -Listed -Id $ids.BackupCopySync -Name 'Job-Copy-Legacy-01' -JobType 'BackupSync' `
+    -JobId $ids.JobCopyLegacy -RepositoryId $ids.RepoCopy
