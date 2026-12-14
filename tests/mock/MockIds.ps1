@@ -88,4 +88,13 @@ $ids = @{
     WlAhv1          = 'f1000000-0000-0000-0000-000000000040'   # ahv-vm-01
     PointAhvFull    = 'd1000000-0000-0000-0000-000000000041'   # ahv-vm-01 full
     PointAhvInc     = 'd1000000-0000-0000-0000-000000000042'   # ahv-vm-01 increment
+    # Refused plug-in backups and their storage files (ticket #41)
+    WlSqlDb          = 'f1000000-0000-0000-0000-000000000141'   # ObjectId on the SQL full file
+    BackupPlugCopy   = 'b1000000-0000-0000-0000-000000000141'   # plug-in backup copy parent, refused, no job
+    BackupPlugCopyWk = 'b1000000-0000-0000-0000-000000000142'   # its Oracle RMAN copy worker child, refused
+    StoragePcFull    = 'e1000000-0000-0000-0000-000000000301'   # copy worker files: full on the performance tier
+    StoragePcCap     = 'e1000000-0000-0000-0000-000000000302'   # on the capacity tier
+    StoragePcArch    = 'e1000000-0000-0000-0000-000000000303'   # on the archive tier, monthly GFS, encrypted
+    StoragePcBad     = 'e1000000-0000-0000-0000-000000000304'   # its size can't be read
+    StoragePcShadow  = 'e1000000-0000-0000-0000-000000000305'   # capacity-tier shadow of the copy worker's full
 }
