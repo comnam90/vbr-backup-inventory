@@ -35,3 +35,19 @@ $null = New-MockBackup -Listed -Id $ids.BackupTape -Name 'Tape-Weekly' -JobType 
 # What Get-VBRSOBRObjectStorageBackup lists: JobId all zeros (VBR 13.1), so its points are
 # matched back on ObjectId + CreationTimeUtc.
 $global:MockVbr.ObjectStorageBackups.Add([pscustomobject][ordered]@{ Id = [guid]$ids.BackupObjStore; Name = 'Job-VM-Daily'; JobId = [guid]::Empty; RepositoryId = [guid]$ids.CapExtent })
+
+# Agent backup: an EpAgentBackup parent and its EpAgentManagement child. Get-VBRBackup lists the
+# child too, with IsChildBackup False although ParentBackupId is set (seen on 13.2.0.193). The
+# parent's GetAllStorages() also returns the child's files, so each must be counted once.
+$null = New-MockBackup -Listed -Id $ids.BackupAgent -Name 'Job-Agent-01' -JobType 'EpAgentBackup' -JobId $ids.JobAgent `
+    -RepositoryId $ids.RepoLocal -BackupPolicyTag $ids.JobAgent
+$agentChild = New-MockBackup -Listed -Id $ids.BackupAgentHost -Name 'Job-Agent-01 - host-agent-01' -JobType 'EpAgentManagement' `
+    -JobName 'Job-Agent-01' -RepositoryId $ids.RepoLocal -ParentBackupId $ids.BackupAgent -BackupPolicyTag $ids.JobAgent
+$agentChild.IsChildBackup = $false
+Add-MockMethod (Get-MockBackupById $ids.BackupAgent) 'GetAllStorages' ([scriptblock]::Create(
+    "`$global:MockVbr.StoragesByBackup['$($ids.BackupAgentHost)'].ToArray()"))
+
+# A backup whose restore points and storage files both fail to read (not a plug-in refusal).
+$broken = New-MockBackup -Listed -Id $ids.BackupBroken -Name 'Broken-Files-01' -JobType 'Backup' -RepositoryId $ids.RepoLocal `
+    -RefuseMessage 'The backup metadata could not be read.'
+Add-MockMethod $broken 'GetAllStorages' { throw 'Storage metadata unavailable.' }

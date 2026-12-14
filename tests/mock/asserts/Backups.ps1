@@ -1,5 +1,97 @@
-# Backups_*.csv: not written by the collector yet (spec #27). Its ticket adds the header and row
-# assertions here; until then, check the file is absent so its arrival is noticed.
+# Backups_*.csv: one row per backup object, parents and children (spec #27, ticket #36).
 # Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
 
-Assert-Equal $null $run.Files.Backups 'Backups_*.csv not written yet'
+Assert-HeaderStartsWith $run.Files.Backups @(
+    'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
+    'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
+    'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
+    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime') 'Backups'
+
+# Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken (the tape backup
+# is skipped). Found through FindChildBackups: the two per-VM children. The agent child is both
+# listed and found as a child, and appears once.
+Assert-Equal 10 $run.Backups.Count 'Backups row count'
+Assert-Equal @($run.Backups | ForEach-Object BackupId | Sort-Object -Unique).Count $run.Backups.Count 'each backup appears once'
+Assert-Equal $null (Find-Row $run.Backups 'BackupId' $ids.BackupTape) 'no row for the tape backup'
+
+# Restore points join on their own backup.
+$rpOwners = @($run.Rp | ForEach-Object PointBackupId | Sort-Object -Unique)
+foreach ($o in $rpOwners) { Assert-True ($null -ne (Find-Row $run.Backups 'BackupId' $o)) "restore point owner $o has a Backups row" }
+
+# Per-machine parent: covers both children's files (4 + 2), each once.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVm) ([ordered]@{
+    VbrServer = 'vbr-mock-01'; JobName = 'Job-VM-Daily'; JobType = 'PerVmParentBackup'; JobId = $ids.JobVm
+    JobLinkState = 'Linked'; JobExists = 'True'; JobEnabled = 'True'; BackupIsImported = 'False'
+    BackupPolicyTag = $ids.JobVm; PolicyTagJobName = 'Job-VM-Daily'; BackupName = 'Job-VM-Daily'
+    RepositoryName = 'SOBR-Main'; RepositoryIsSobr = 'True'
+    ParentBackupId = $null; ParentJobName = $null; ParentJobId = $null; PointsRead = 'Yes'
+    StorageFileCount = '6'; BackupSizeBytes = '83751862272'; FullFileCount = '3'
+    OldestFileTime = '2026-01-01T22:05:00Z'; NewestFileTime = '2026-11-03T22:05:00Z'
+}) 'Job-VM-Daily parent'
+
+# Per-machine child: its own identity, its parent and the parent's job; its own files only.
+# Its points were read through the parent, so it takes the parent's PointsRead.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVmApp) ([ordered]@{
+    JobName = 'Job-VM-Daily'; JobType = 'PerVmParentBackup'; JobId = $ids.JobVm; JobLinkState = 'Linked'
+    BackupName = 'Job-VM-Daily - vm-app-01'; RepositoryName = 'SOBR-Main'; RepositoryIsSobr = 'True'
+    ParentBackupId = $ids.BackupVm; ParentJobName = 'Job-VM-Daily'; ParentJobId = $ids.JobVm; PointsRead = 'Yes'
+    StorageFileCount = '4'; BackupSizeBytes = '48318382080'; FullFileCount = '2'
+    OldestFileTime = '2026-01-01T22:05:00Z'; NewestFileTime = '2026-11-03T22:05:00Z'
+}) 'vm-app-01 child'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVmDb) ([ordered]@{
+    BackupName = 'Job-VM-Daily - vm-db-01'; ParentBackupId = $ids.BackupVm; PointsRead = 'Yes'
+    StorageFileCount = '2'; BackupSizeBytes = '35433480192'; FullFileCount = '1'
+    OldestFileTime = '2026-11-01T22:10:00Z'; NewestFileTime = '2026-11-02T22:10:00Z'
+}) 'vm-db-01 child'
+
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupCopy) ([ordered]@{
+    JobName = 'Job-Copy-01'; JobType = 'SimpleBackupCopyPolicy'; JobId = $ids.JobCopy; JobEnabled = 'False'
+    RepositoryName = 'Repo-Copy-01'; RepositoryIsSobr = 'False'; ParentBackupId = $null; PointsRead = 'Yes'
+    StorageFileCount = '2'; BackupSizeBytes = '42949672960'; FullFileCount = '2'
+    OldestFileTime = '2026-10-01T01:00:00Z'; NewestFileTime = '2026-11-02T01:00:00Z'
+}) 'Job-Copy-01'
+
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupImported) ([ordered]@{
+    JobLinkState = 'NoJob'; BackupIsImported = 'True'; BackupPolicyTag = $ids.JobAgent; PolicyTagJobName = 'Job-Agent-01'
+    BackupName = 'Imported-Agent-01'; RepositoryName = 'Repo-Local-01'; PointsRead = 'Yes'
+    StorageFileCount = '1'; BackupSizeBytes = '8589934592'; FullFileCount = '1'
+    OldestFileTime = '2025-06-01T10:05:00Z'; NewestFileTime = '2025-06-01T10:05:00Z'
+}) 'imported backup'
+
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupOrphan) ([ordered]@{
+    JobId = $ids.JobDeleted; JobLinkState = 'JobNotFound'; JobExists = 'False'; BackupIsImported = 'False'
+    PointsRead = 'Yes'; StorageFileCount = '1'; BackupSizeBytes = '5368709120'; FullFileCount = '1'
+}) 'orphaned backup'
+
+# SQL plug-in backup: Get-VBRRestorePoint refuses it. PointsRead stays empty until RefusedPlugin
+# (#41); its files are still summarised.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupSql) ([ordered]@{
+    JobType = 'MSSQLPluginBackup'; PointsRead = $null
+    StorageFileCount = '2'; BackupSizeBytes = '13958643712'; FullFileCount = '1'
+    OldestFileTime = '2026-11-01T23:00:00Z'; NewestFileTime = '2026-11-02T23:00:00Z'
+}) 'SQL plug-in backup'
+
+# Agent pair: Get-VBRBackup lists the child, whose IsChildBackup reads False; ParentBackupId still
+# makes it a child. The parent's GetAllStorages() returns the child's files too; each counts once.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAgentHost) ([ordered]@{
+    JobName = 'Job-Agent-01'; JobType = 'EpAgentBackup'; JobId = $ids.JobAgent; JobLinkState = 'Linked'
+    BackupName = 'Job-Agent-01 - host-agent-01'; ParentBackupId = $ids.BackupAgent
+    ParentJobName = 'Job-Agent-01'; ParentJobId = $ids.JobAgent; PointsRead = 'Yes'
+    StorageFileCount = '2'; BackupSizeBytes = '11811160064'; FullFileCount = '1'
+    OldestFileTime = '2026-11-05T01:00:00Z'; NewestFileTime = '2026-11-06T01:00:00Z'
+}) 'agent child (listed, IsChildBackup False)'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAgent) ([ordered]@{
+    BackupName = 'Job-Agent-01'; ParentBackupId = $null; PointsRead = 'Yes'
+    StorageFileCount = '2'; BackupSizeBytes = '11811160064'; FullFileCount = '1'
+}) 'agent parent'
+
+# Restore points and storage files both unreadable: PointsRead Error, summary cells empty
+# (not 0), and the run still completes.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) ([ordered]@{
+    BackupName = 'Broken-Files-01'; PointsRead = 'Error'
+    StorageFileCount = $null; BackupSizeBytes = $null; FullFileCount = $null; OldestFileTime = $null; NewestFileTime = $null
+}) 'backup with unreadable points and files'
+
+# Totals: rows with no parent count every file once (6 + 2 + 1 + 1 + 2 + 2 files).
+$top = @($run.Backups | Where-Object { -not $_.ParentBackupId })
+Assert-Equal 14 (($top | Where-Object { $_.StorageFileCount } | Measure-Object StorageFileCount -Sum).Sum) 'files counted once across rows with no parent'

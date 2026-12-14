@@ -113,7 +113,8 @@ function New-MockBackup {
     }
     Add-MockMethod $b 'FindChildBackups' { $id = [string]$this.Id; @($global:MockVbr.AllBackups | Where-Object { [string]$_.ParentBackupId -eq $id }) }
     Add-MockMethod $b 'GetAllChildBackupsIncludingThis' { @($this) + @($this.FindChildBackups()) }
-    Add-MockMethod $b 'GetAllStorages' { $id = [string]$this.Id; if ($global:MockVbr.StoragesByBackup.ContainsKey($id)) { @($global:MockVbr.StoragesByBackup[$id]) } else { @() } }
+    # No @() inside if/else here: PowerShell 7.7 throws "Argument types do not match" on it.
+    Add-MockMethod $b 'GetAllStorages' { $list = $global:MockVbr.StoragesByBackup[[string]$this.Id]; if ($null -ne $list) { $list.ToArray() } }
     Add-MockMethod $b 'GetAllChildrenStorages' { @($this.FindChildBackups() | ForEach-Object { $_.GetAllStorages() }) }
     Add-MockMethod $b 'GetJob' {
         $j = [Veeam.Backup.Core.CBackupJob]::Get($this.JobId)
@@ -150,6 +151,8 @@ function New-MockStorage {
         [int]$CompressRatio = 0,
         [bool]$IsEncrypted = $false,
         [bool]$IsAvailable = $true,
+        # CStorage.IsFull: True on .vbk files, False on .vib and plug-in .vab files (lab probes).
+        $IsFull = $null,
         [string]$ShadowOn,
         [string]$ShadowId
     )
@@ -164,6 +167,7 @@ function New-MockStorage {
         GfsPeriod         = $GfsPeriod
         GfsDates          = @()
         IsAvailable       = $IsAvailable
+        IsFull            = if ($null -ne $IsFull) { [bool]$IsFull } else { [bool]($FilePath -like '*.vbk') }
         IsEncrypted       = $IsEncrypted
         IsImmutable       = $false
         Stats             = [pscustomobject]@{ BackupSize = $BackupSize; DataSize = $DataSize; DedupRatio = $DedupRatio; CompressRatio = $CompressRatio }

@@ -72,3 +72,9 @@ $global:MockVbr.ObjectStoragePoints.Add([pscustomobject][ordered]@{
 $global:MockVbr.ObjectStoragePoints.Add([pscustomobject][ordered]@{
     Id = [guid]$ids.OsPointArch; BackupId = [guid]$ids.BackupObjStore; Name = 'vm-app-01'; ObjectId = [guid]$ids.WlApp
     CreationTime = ConvertTo-MockUtc '2026-01-01T22:00:00Z'; Type = 'Full'; IsCapacity = $false; IsArchive = $true; IsCorrupted = $false })
+
+# Files of the agent child (Backups.ps1). No restore points: the Backups row only needs files.
+$null = New-MockStorage -Id $ids.StorageAgentFull -BackupId $ids.BackupAgentHost -CreationUtc '2026-11-05T01:00:00Z' `
+    -FilePath 'host-agent-01D2026-11-05T010000_AG01.vbk' -BackupSize (10 * $GB) -DataSize (20 * $GB) -DedupRatio 80 -CompressRatio 60
+$null = New-MockStorage -Id $ids.StorageAgentInc -BackupId $ids.BackupAgentHost -CreationUtc '2026-11-06T01:00:00Z' `
+    -FilePath 'host-agent-01D2026-11-06T010000_AG02.vib' -BackupSize (1 * $GB) -DataSize (2 * $GB) -DedupRatio 90 -CompressRatio 60

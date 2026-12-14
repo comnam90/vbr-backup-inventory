@@ -71,11 +71,30 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 | `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). |
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
 | `Jobs_*.csv` | Every job and whether it's enabled. |
+| `Backups_*.csv` | One row per backup object, parents and children: job link, parent, whether its restore points could be read, and a summary of its storage files. Columns below. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
 | `Log_*.txt` | Progress and warnings, including any backup that couldn't be read. |
 
 > The output contains server, job, workload and repository names. Treat it as customer data.
+
+### `Backups_*.csv` columns
+
+One row per backup the restore point collection covers (the `-BackupName` filter applies; tape backups are skipped), plus each one's child backups, each backup once. An empty cell means the value doesn't apply or couldn't be read; the log names any backup that couldn't be read.
+
+| Column | Meaning |
+|---|---|
+| `VbrServer`, `JobName`, `JobType`, `JobId`, `JobLinkState`, `JobExists`, `JobEnabled`, `BackupIsImported`, `BackupPolicyTag`, `PolicyTagJobName`, `RepositoryName`, `RepositoryIsSobr` | As in `RestorePoints_*.csv`. The job columns describe the top-level backup's job, so a child reads its parent's job. |
+| `BackupName`, `BackupId` | The row's own backup. Restore points join on `RestorePoints.PointBackupId` = `BackupId` (`RestorePoints.BackupId` is the top-level backup). |
+| `ParentBackupId` | The parent backup's Id. Empty on a top-level backup. Levels come from this, not from VBR's child flag, which can read False on a real child. |
+| `ParentJobName`, `ParentJobId` | The parent backup's job name and Id. Empty on a top-level backup. |
+| `PointsRead` | `Yes`: restore points read (there may be none). `Error`: reading them failed; the log says why. A child that wasn't read on its own takes its parent's value. Empty: not read yet (refused plug-in backups, until `RefusedPlugin` is added). |
+| `StorageFileCount` | Storage files under this backup: its own and its children's, each file once. Empty if any of them couldn't be listed. |
+| `BackupSizeBytes` | Total size of those files on disk. |
+| `FullFileCount` | How many of those files are fulls. Plug-in files (`.vab`) read as not full, so plug-in backups can show 0. |
+| `OldestFileTime`, `NewestFileTime` | Creation time (UTC) of the oldest and newest of those files. |
+
+> **To total sizes, filter to rows with an empty `ParentBackupId`.** A parent's storage summary already includes its children's files, so adding child rows counts them twice.
 
 ## Comparing two repositories
 

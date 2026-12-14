@@ -6,6 +6,9 @@
 $expectedWarnings = @(
     # The SQL plug-in backup is refused by Get-VBRRestorePoint (Backups.ps1).
     "^Backup 'Policy-SQL-01\\host-sql-01 db backup \(Repo-Local-01\)' \[$($ids.BackupSql)\] skipped, restore points could not be read: .*enterprise application plug-in"
+    # Broken-Files-01 (Backups.ps1): its points and its storage files both fail to read.
+    "^Backup 'Broken-Files-01' \[$($ids.BackupBroken)\] skipped, restore points could not be read: The backup metadata could not be read\.$"
+    "^Backup 'Broken-Files-01' \[$($ids.BackupBroken)\]: storage files could not be read: .*Storage metadata unavailable\."
 )
 
 Assert-True ($run.Log.Count -gt 0) 'log written'
