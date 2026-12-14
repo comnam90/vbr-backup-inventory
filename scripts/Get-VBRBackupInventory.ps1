@@ -14,7 +14,7 @@
 
       <OutputFolder>\RestorePoints_<server>_<timestamp>.csv   one row per restore point
       <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories
-      <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs, with enabled state
+      <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs, with enabled state and retention
       <OutputFolder>\ObjectStorageRestorePoints_<server>_<timestamp>.csv
                                                               capacity/archive tier points
       <OutputFolder>\Probe_<server>_<timestamp>.txt           raw object dumps of a few
@@ -249,6 +249,11 @@ Write-Log "Mapped $($repoRows.Count) repositories/extents."
 # A backup whose JobId is empty or names no existing job is what the console shows under
 # Disk (Imported) or Orphaned: nothing applies retention to it any more.
 $jobById     = @{}
+# JobId -> { source name -> that source's raw job object }. $jobById keeps one row per job
+# (first source wins), but the same job comes back as a different typed object from each
+# cmdlet (NAS, copy, agent), and some settings live only on one of them. Every source's
+# object is kept here for the settings columns.
+$jobObjectsById = @{}
 $jobSources  = [System.Collections.Generic.List[string]]::new()
 $jobSamples  = [ordered]@{}   # first job from each source, dumped to the probe file
 
@@ -260,6 +265,98 @@ function Get-FirstProperty {
         if ($p -and $null -ne $p.Value -and [string]$p.Value -ne '') { return $p.Value }
     }
     return $null
+}
+
+# Jobs_*.csv retention columns, in spec order (#27):
+#   RetentionType                 Days or RestorePoints (VBR's Cycles).
+#   RetentionValue                the number RetentionType names.
+#   GfsWeekly/GfsMonthly/GfsYearly  how many to keep; 0 when off. On only when the GFS policy
+#                                 switch and the period's switch are both on (they can disagree).
+#   DeletedItemsRetentionEnabled  True/False; DeletedItemsRetentionDays: days.
+#   LongTermRetentionType/Value   NAS only: VBR's long-term unit (e.g. Yearly) and count; 0 when off.
+$jobRetentionColumns = @('RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
+    'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue')
+
+# A GFS period's count: 0 when the policy or the period is off, $null when either switch or
+# the count can't be read (Get-Safe gives $null, which must not read as off).
+function Get-GfsCount {
+    param($PolicyOn, $PeriodOn, $Count)
+    if ($null -eq $PolicyOn) { return $null }
+    if (-not [bool]$PolicyOn) { return 0 }
+    if ($null -eq $PeriodOn) { return $null }
+    if (-not [bool]$PeriodOn) { return 0 }
+    if ($null -eq $Count) { return $null }
+    return [int]$Count
+}
+
+# Retention of one job from its source objects ($jobObjectsById entry). Returns the columns
+# it could read; the rest stay empty.
+function Get-JobRetention {
+    param([string]$JobType, [System.Collections.IDictionary]$Objects)
+    $r = [ordered]@{}
+    if ($null -eq $Objects) { return $r }
+    $nas  = $Objects['Get-VBRUnstructuredBackupJob']
+    $app  = $Objects['Get-VBRApplicationBackupJob']
+    $tree = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+
+    # Replicas: doesn't apply (#13). NAS backup copy: its option tree is unverified and the
+    # NAS job's is known to be wrong, so it stays empty until a lab shows the right source.
+    if ($JobType -like '*Replica*' -or $JobType -eq 'NasBackupCopy') { return $r }
+
+    # NAS: Get-VBRUnstructuredBackupJob, even when GetAll listed the job first; its option
+    # tree holds a default (7 days against a real 28). No NAS object = unreadable.
+    if ($nas -or $JobType -eq 'NasBackup') {
+        if (-not $nas) { return $r }
+        $stType = Get-Safe { [string]$nas.ShortTermRetentionType }
+        if ($stType -eq 'Daily') {
+            $r.RetentionType  = 'Days'
+            $r.RetentionValue = Get-Safe { $v = $nas.ShortTermRetentionPeriod; if ($null -ne $v) { [int]$v } else { $null } }
+        }
+        # The long-term type and period are filled even when long-term is off (filler).
+        $ltOn = Get-Safe { $nas.LongTermRetentionPeriodEnabled }
+        $r.LongTermRetentionType  = Get-Safe { $v = [string]$nas.LongTermRetentionType; if ($v) { $v } else { $null } }
+        $r.LongTermRetentionValue = if ($null -eq $ltOn) { $null } elseif (-not [bool]$ltOn) { 0 } else { Get-Safe { $v = $nas.LongTermRetentionPeriod; if ($null -ne $v) { [int]$v } else { $null } } }
+        return $r
+    }
+
+    # Application policy (VBRApplicationBackupJob): RetentionPolicy is days; GFS from
+    # GFSOptions. No policy-level GFS switch is known, so each period's own switch decides.
+    if ($app) {
+        $days = Get-Safe { $app.RetentionPolicy }
+        if ($null -ne $days) { $r.RetentionType = 'Days'; $r.RetentionValue = [int]$days }
+        $g = Get-Safe { $app.GFSOptions }
+        if ($null -ne $g) {
+            $r.GfsWeekly  = Get-GfsCount $true (Get-Safe { $g.WeeklyGFSEnabled })  (Get-Safe { $g.WeeklyOptions.RetentionPeriod })
+            $r.GfsMonthly = Get-GfsCount $true (Get-Safe { $g.MonthlyGFSEnabled }) (Get-Safe { $g.MonthlyOptions.RetentionPeriod })
+            $r.GfsYearly  = Get-GfsCount $true (Get-Safe { $g.YearlyGFSEnabled })  (Get-Safe { $g.YearlyOptions.RetentionPeriod })
+        }
+        return $r
+    }
+
+    # Standalone and per-host plug-in jobs: retention is set on the plug-in side.
+    if ($Objects['Get-VBRPluginJob']) { return $r }
+
+    # VM, agent, backup copy, hypervisor plug-in: the CBackupJob option tree. The three
+    # BackupStorageOptions paths hold identical values; GenerationPolicy is filler.
+    if (-not $tree) { return $r }
+    $so = Get-Safe { $tree.Options.BackupStorageOptions }
+    if ($null -eq $so) { $so = Get-Safe { $tree.BackupStorageOptions } }
+    if ($null -ne $so) {
+        switch (Get-Safe { [string]$so.RetentionType }) {
+            'Days'   { $r.RetentionType = 'Days';          $r.RetentionValue = Get-Safe { $v = $so.RetainDaysToKeep; if ($null -ne $v) { [int]$v } else { $null } } }
+            'Cycles' { $r.RetentionType = 'RestorePoints'; $r.RetentionValue = Get-Safe { $v = $so.RetainCycles; if ($null -ne $v) { [int]$v } else { $null } } }
+        }
+        $r.DeletedItemsRetentionEnabled = Get-Safe { $v = $so.EnableDeletedVmDataRetention; if ($null -ne $v) { [bool]$v } else { $null } }
+        $r.DeletedItemsRetentionDays    = Get-Safe { $v = $so.RetainDays; if ($null -ne $v) { [int]$v } else { $null } }
+    }
+    $gfs = Get-Safe { $tree.Options.GfsPolicy }
+    if ($null -ne $gfs) {
+        $on = Get-Safe { $gfs.IsEnabled }
+        $r.GfsWeekly  = Get-GfsCount $on (Get-Safe { $gfs.Weekly.IsEnabled })  (Get-Safe { $gfs.Weekly.KeepBackupsForNumberOfWeeks })
+        $r.GfsMonthly = Get-GfsCount $on (Get-Safe { $gfs.Monthly.IsEnabled }) (Get-Safe { $gfs.Monthly.KeepBackupsForNumberOfMonths })
+        $r.GfsYearly  = Get-GfsCount $on (Get-Safe { $gfs.Yearly.IsEnabled })  (Get-Safe { $gfs.Yearly.KeepBackupsForNumberOfYears })
+    }
+    return $r
 }
 
 $jobQueries = [ordered]@{
@@ -281,8 +378,11 @@ foreach ($src in $jobQueries.Keys) {
     if ($found.Count -gt 0) { $jobSamples[$src] = $found[0] }
     foreach ($j in $found) {
         $jid = Get-Safe { [string]$j.Id }
-        if (-not $jid -or $jid -eq [string][guid]::Empty -or $jobById.ContainsKey($jid)) { continue }
-        $jobById[$jid] = [pscustomobject][ordered]@{
+        if (-not $jid -or $jid -eq [string][guid]::Empty) { continue }
+        if (-not $jobObjectsById.ContainsKey($jid)) { $jobObjectsById[$jid] = [ordered]@{} }
+        if (-not $jobObjectsById[$jid].Contains($src)) { $jobObjectsById[$jid][$src] = $j }
+        if ($jobById.ContainsKey($jid)) { continue }
+        $row = [pscustomobject][ordered]@{
             JobId      = $jid
             JobName    = Get-Safe { [string]$j.Name }
             JobType    = Get-Safe { [string](Get-FirstProperty $j @('JobType', 'Type', 'TypeToString', 'ApplicationType')) }
@@ -290,11 +390,26 @@ foreach ($src in $jobQueries.Keys) {
             Enabled    = Get-Safe { $v = Get-FirstProperty $j @('IsScheduleEnabled', 'JobEnabled', 'IsEnabled', 'Enabled', 'ScheduleEnabled'); if ($null -ne $v) { [bool]$v } else { $null } }
             Source     = $src
         }
+        # Settings columns, filled after every source has been read (see below).
+        foreach ($c in $jobRetentionColumns) { $row | Add-Member -NotePropertyName $c -NotePropertyValue $null }
+        $jobById[$jid] = $row
     }
 }
+
+# Retention (#31). Off is 0/False; an empty cell means the column doesn't apply to the job
+# (replica, plug-in-side retention, NAS-only columns) or couldn't be read. Sources are in
+# docs/vbr-sdk-notes.md "Job Settings" (13.1.2.57, 13.2.0.193); NAS names from lab probes
+# (12.3.2.3617, 13.1.2.57, 13.2.0.193).
+foreach ($jid in @($jobById.Keys)) {
+    $row  = $jobById[$jid]
+    $objs = $jobObjectsById[$jid]
+    $ret  = Get-JobRetention $row.JobType $objs
+    foreach ($c in $jobRetentionColumns) { if ($ret.Contains($c)) { $row.$c = $ret[$c] } }
+}
+
 $jobListLoaded = $jobById.Count -gt 0
 $jobCsv = Join-Path $OutputFolder "Jobs_${safeServer}_$stamp.csv"
-Export-InventoryCsv @($jobById.Values) $jobCsv @('JobId', 'JobName', 'JobType', 'Enabled', 'Source')
+Export-InventoryCsv @($jobById.Values) $jobCsv (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $jobRetentionColumns)
 Write-Log ("Found {0} jobs ({1})." -f $jobById.Count, ($jobSources -join ', '))
 if (-not $jobListLoaded) { Write-Log 'No jobs could be listed; JobLinkState will be Unknown.' 'WARNING' }
 #endregion

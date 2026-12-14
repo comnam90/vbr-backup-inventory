@@ -77,6 +77,23 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 
 > The output contains server, job, workload and repository names. Treat it as customer data.
 
+### `Jobs_*.csv` columns
+
+One row per job. A setting that's off reads `0` or `False`. An empty cell means the column doesn't apply to the job, or the value couldn't be read (for example a property missing on an older VBR build).
+
+| Column | Values |
+|---|---|
+| `JobId`, `JobName`, `JobType` | The job's Id, name and VBR job type (`ApplicationType` for application policies). |
+| `Enabled` | `True` or `False`: whether the job's schedule is on. |
+| `Source` | The query that listed the job first. |
+| `RetentionType` | `Days` or `RestorePoints`. Empty on replicas, NAS backup copies, and standalone and per-host plug-in jobs, whose retention is set on the plug-in side. |
+| `RetentionValue` | The number of days or restore points `RetentionType` names. NAS jobs: the short-term retention. Application policies: their retention in days. |
+| `GfsWeekly`, `GfsMonthly`, `GfsYearly` | How many weekly, monthly and yearly GFS backups are kept. `0` when off: a period counts only when both the job's GFS switch and the period's switch are on. Empty on NAS jobs and where retention is empty. |
+| `DeletedItemsRetentionEnabled` | `True` or `False`: whether data of workloads removed from the job is deleted after `DeletedItemsRetentionDays`. Empty on NAS jobs and application policies. |
+| `DeletedItemsRetentionDays` | Days kept after a workload is removed from the job. |
+| `LongTermRetentionType` | NAS jobs only: the long-term retention unit as VBR names it (for example `Yearly`). |
+| `LongTermRetentionValue` | NAS jobs only: how many of that unit are kept. `0` when long-term retention is off. |
+
 ## Comparing two repositories
 
 ```powershell
