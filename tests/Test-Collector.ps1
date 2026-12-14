@@ -112,6 +112,11 @@ $scenarios = @(
     # Per-backup fallback where an empty backup's read returns every point (13.1.2.57).
     @{ Name = 'EmptyBackupFallback'; Asserts = @('RestorePointsFallback') }
     @{ Name = 'EmptyBackupFallback-NameFilter'; Asserts = @('RestorePointsFallbackNameFilter') }
+    # Hypervisor plug-in chain format by structure, an Azure IaaS backup linked to its job by
+    # name, and an external repository (spec #27). Adds backups, so the default counts don't apply.
+    @{ Name = 'PluginChains'; Asserts = @('BackupsPluginChains') }
+    # Get-VBRExternalRepository throws: the run completes with no ExternalRepository rows.
+    @{ Name = 'ExternalRepository-Unreadable'; Asserts = @('ExternalRepositoryUnreadable') }
 )
 
 #region 1. Surface check

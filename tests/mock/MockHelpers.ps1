@@ -36,6 +36,8 @@ $global:MockVbr = @{
     UnstructuredBackups  = (New-Object System.Collections.Generic.List[object])
     EncryptedBackups     = (New-Object System.Collections.Generic.List[object])
     EncryptedBackupsThrow = $false       # Get-VBREncryptedBackup throws (scenario)
+    ExternalRepositories = (New-Object System.Collections.Generic.List[object])   # what Get-VBRExternalRepository lists
+    ExternalRepositoriesThrow = $false   # Get-VBRExternalRepository throws (scenario)
     Calls                = (New-Object System.Collections.Generic.List[string])
 }
 foreach ($c in 'Get-VBRJob', 'Get-VBRBackupCopyJob', 'Get-VBRComputerBackupJob', 'Get-VBRComputerBackupCopyJob',
@@ -106,6 +108,9 @@ function New-MockBackup {
         [bool]$IsTruePerVmContainer = $false,
         [bool]$IsTapeBackup = $false,
         [string]$TypeToString,
+        # CBackup.BackupPlatform.IsVmbAPIPlatform: True on Proxmox, AHV and Morpheus backups, False
+        # on Azure IaaS (13.1.2.57, 13.2.0.193). $null leaves BackupPlatform off the backup.
+        $VmbApiPlatform = $null,
         [hashtable]$Extra,
         [switch]$Listed,
         [string]$RefuseMessage
@@ -126,6 +131,10 @@ function New-MockBackup {
         IsTapeBackup         = $IsTapeBackup
         EncryptionState      = 'Unencrypted'
         VmCount              = 0
+    }
+    if ($null -ne $VmbApiPlatform) {
+        $b | Add-Member -NotePropertyName 'BackupPlatform' -NotePropertyValue ([pscustomobject][ordered]@{
+            Platform = if ($VmbApiPlatform) { 'EVmb' } else { 'EAzure' }; PlatformId = [guid]::NewGuid(); IsVmbAPIPlatform = [bool]$VmbApiPlatform })
     }
     if ($Extra) { foreach ($k in $Extra.Keys) { $b | Add-Member -NotePropertyName $k -NotePropertyValue $Extra[$k] -Force } }
     Add-MockMethod $b 'GetParentOrThis' {

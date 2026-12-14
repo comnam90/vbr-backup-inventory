@@ -1,0 +1,48 @@
+# Hypervisor plug-in chain format, the Azure IaaS link by name and external repositories
+# (spec #27), scenario tests/mock/scenarios/PluginChains.ps1.
+# Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
+$mockLegacy = 'Legacy (JobLvl backup is not TruePerVm container); SingleStorage (SplitState by actual backup)'
+$workerLegacy = 'Legacy (JobLvl backup is true per vm, but worker backups is not); SingleStorage (By worker backup)'
+
+# ---- Chain format by structure.
+# Plug-in parent reading IsVmbAPIPlatform True: PerMachine on it and its children, whatever
+# GetPerVmState() reads (its text still kept).
+foreach ($b in @($ids.BackupPxPlat, $ids.BackupPxPlatVm1, $ids.BackupPxPlatVm2)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ ChainFormat = 'PerMachine'; PerVmStateRaw = $mockLegacy }) "plug-in chain format $b"
+}
+# A copy whose children all read True: PerMachine, not the SingleFile GetPerVmState() suggests.
+foreach ($b in @($ids.BackupPxCopy, $ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ ChainFormat = 'PerMachine'; PerVmStateRaw = $workerLegacy }) "copy of plug-in backups $b"
+}
+# Not every child reads True: GetPerVmState() decides, as for any copy.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupMixCopy) ([ordered]@{ ChainFormat = 'SingleFile'; PerVmStateRaw = $workerLegacy }) 'copy with a child not read as plug-in'
+# Platform unreadable, and Azure IaaS (platform False): empty.
+foreach ($b in @($ids.BackupVmbNoPlat, $ids.BackupAzure, $ids.BackupAzureDup)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) "no chain format on $b"
+}
+
+# ---- Azure IaaS backup linked to its job by name.
+$zero = [string][guid]::Empty
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzure) ([ordered]@{
+    JobName = 'Azure-IaaS-01'; JobId = $zero; JobLinkState = 'LinkedByName'; JobExists = 'True'; JobEnabled = 'True'
+    BackupIsImported = 'True'; PolicyTagJobName = $null
+    RetentionSource = 'Job'; RetentionType = 'Days'; RetentionValue = '7'; GfsWeekly = '0'; GfsMonthly = '0'; GfsYearly = '0'
+    RepositoryName = 'External-Azure-01'; RepositoryIsSobr = 'False'
+}) 'Azure IaaS backup linked by name'
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAzure) ([ordered]@{
+    JobLinkState = 'LinkedByName'; JobExists = 'True'; JobId = $zero; RepositoryName = 'External-Azure-01'
+}) 'Azure IaaS point'
+# Two jobs of that name: no link, imported retention.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureDup) ([ordered]@{
+    JobLinkState = 'NoJob'; JobExists = 'False'; JobEnabled = $null; RetentionSource = 'None'
+}) 'Azure IaaS backup with an ambiguous name'
+
+# ---- External repository: a Repositories row, and backups on it resolve to it.
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternal) ([ordered]@{
+    Kind = 'ExternalRepository'; Name = 'External-Azure-01'; Type = 'AzureBlob'; Sobr = $null }) 'external repository row'
+Assert-Equal 1 @($run.Repo | Where-Object { $_.Id -eq $ids.RepoExternal }).Count 'external repository listed once'
+
+# ---- Probe section.
+Assert-True ($run.Probe -match '==== External repositories: Get-VBRExternalRepository returned 1') 'probe dumps the external repositories'
+Assert-True ($run.Probe -match "==== LinkedByName: 'Azure-IaaS-01'") 'probe dumps the job a backup is linked to by name'
+Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'

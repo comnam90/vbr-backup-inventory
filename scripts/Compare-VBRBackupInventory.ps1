@@ -45,6 +45,8 @@
 
     Job link (collector columns JobLinkState and BackupIsImported, blank in older CSVs):
       Linked             the backup belongs to a job that still exists
+      LinkedByName       a public cloud backup (Azure IaaS) VBR flags as imported, with no job
+                         Id, matched to the one job of the same name and type
       NoJob              no job: "NoJob (imported)" when VBR flags the backup as imported,
                          otherwise detached from its job (orphaned)
       JobNotFound        the job the backup names has been deleted
@@ -159,12 +161,13 @@ function Resolve-InventoryFile {
 }
 
 # Job link label for one collector row: the JobLinkState, with "(imported)" added when VBR
-# flags the backup as imported.
+# flags the backup as imported. Not on LinkedByName: every such backup reads imported, and its
+# job still applies retention.
 function Get-JobLinkLabel {
     param($Row)
     if (-not ($Row.PSObject.Properties['JobLinkState'] -and $Row.JobLinkState)) { return 'NotCollected' }
     $label = $Row.JobLinkState
-    if ($Row.PSObject.Properties['BackupIsImported'] -and $Row.BackupIsImported -eq 'True') { $label += ' (imported)' }
+    if ($label -ne 'LinkedByName' -and $Row.PSObject.Properties['BackupIsImported'] -and $Row.BackupIsImported -eq 'True') { $label += ' (imported)' }
     return $label
 }
 
@@ -337,7 +340,7 @@ $detail = foreach ($s in $source) {
         CreationTimeServerLocal = if ($s.LocalTime) { $s.LocalTime.ToString('yyyy-MM-ddTHH:mm:ss') } else { $null }
         SourceRepository        = $s.RepositoryName
         SourceJob               = $s.JobName
-        # Linked | NoJob | NoJob (imported) | JobNotFound | Unknown | NotCollected
+        # Linked | LinkedByName | NoJob | NoJob (imported) | JobNotFound | Unknown | NotCollected
         SourceJobLinkState      = $s.JobLinkState
         # The job the backup was created under (policy tag), when that job still exists.
         SourcePolicyTagJob      = $s.PolicyTagJobName

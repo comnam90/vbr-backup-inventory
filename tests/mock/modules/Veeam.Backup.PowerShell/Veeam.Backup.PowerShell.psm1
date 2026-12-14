@@ -180,6 +180,14 @@ function Get-VBREncryptedBackup {
     if ($global:MockVbr.EncryptedBackupsThrow) { throw 'Mock: encrypted backups could not be listed.' }
     Get-MockList 'EncryptedBackups'
 }
+
+# External repositories (Azure, AWS, Google). Never run in a lab: the object shape is synthetic.
+function Get-VBRExternalRepository {
+    [CmdletBinding()] param()
+    Add-MockCall 'Get-VBRExternalRepository'
+    if ($global:MockVbr.ExternalRepositoriesThrow) { throw 'Mock: external repositories could not be listed.' }
+    Get-MockList 'ExternalRepositories'
+}
 #endregion
 
 Export-ModuleMember -Function '*-VBR*'

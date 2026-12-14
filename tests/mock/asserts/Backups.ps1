@@ -213,8 +213,15 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupOrphan) ([ordered]@{
 }) 'chain format of a single-file Backup job'
 # GetPerVmState() throws and the parent isn't a per-machine container: both empty, run completes.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) 'chain format unreadable'
-# Agent, imported agent, application plug-in and hypervisor plug-in backups: not applicable.
-foreach ($e in @($ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupImported, $ids.BackupSql, $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2)) {
+# Hypervisor plug-in backups reading BackupPlatform.IsVmbAPIPlatform True: PerMachine by structure
+# (a parent with one child per VM), whatever GetPerVmState() reads; its text is still kept.
+foreach ($e in @($ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2, $ids.BackupProxmox, $ids.BackupAhvNoJob)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $e) ([ordered]@{
+        ChainFormat = 'PerMachine'; PerVmStateRaw = 'Legacy (JobLvl backup is not TruePerVm container); SingleStorage (SplitState by actual backup)'
+    }) "hypervisor plug-in chain format $e"
+}
+# Agent, imported agent and application plug-in backups: not applicable.
+foreach ($e in @($ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupImported, $ids.BackupSql)) {
     Assert-Row (Find-Row $run.Backups 'BackupId' $e) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) "no chain format on backup $e"
 }
 

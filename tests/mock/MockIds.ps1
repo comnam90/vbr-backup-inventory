@@ -157,4 +157,25 @@ $ids = @{
     PointNoRepo       = 'd1000000-0000-0000-0000-000000000706'
     StorageTapeVmOwn  = 'e1000000-0000-0000-0000-000000000702'  # a file of the tape-held parent itself
     WlTape            = 'f1000000-0000-0000-0000-000000000701'
+    # Hypervisor plug-in chains and Azure IaaS job link (spec #27; scenarios PluginChains, ExternalRepository-Unreadable)
+    BackupPxPlat      = 'b1000000-0000-0000-0000-000000000801'  # Proxmox-like parent, BackupPlatform.IsVmbAPIPlatform True
+    BackupPxPlatVm1   = 'b1000000-0000-0000-0000-000000000802'  # its per-VM children
+    BackupPxPlatVm2   = 'b1000000-0000-0000-0000-000000000803'
+    BackupPxCopy      = 'b1000000-0000-0000-0000-000000000804'  # copy of plug-in backups: parent reads False, children True
+    BackupPxCopyVm1   = 'b1000000-0000-0000-0000-000000000805'
+    BackupPxCopyVm2   = 'b1000000-0000-0000-0000-000000000806'
+    BackupMixCopy     = 'b1000000-0000-0000-0000-000000000807'  # copy whose children read True and False
+    BackupMixCopyVm1  = 'b1000000-0000-0000-0000-000000000808'
+    BackupMixCopyVm2  = 'b1000000-0000-0000-0000-000000000809'
+    BackupVmbNoPlat   = 'b1000000-0000-0000-0000-00000000080a'  # VmbApiPolicyTempJob, no BackupPlatform property
+    BackupAzure       = 'b1000000-0000-0000-0000-00000000080b'  # Azure-IaaS-01: imported, zero JobId, platform False
+    BackupAzureDup    = 'b1000000-0000-0000-0000-00000000080c'  # Azure-IaaS-02: two jobs share its name
+    JobAzure          = 'c1000000-0000-0000-0000-000000000801'  # Azure-IaaS-01 job (GetAll), 7 days
+    JobAzureDup1      = 'c1000000-0000-0000-0000-000000000802'  # Azure-IaaS-02 job
+    JobAzureDup2      = 'c1000000-0000-0000-0000-000000000803'  # another Azure-IaaS-02 job
+    AzurePolicyTag    = 'c1000000-0000-0000-0000-0000000008ff'  # the Azure backups' policy tag: names no job
+    RepoExternal      = 'a1000000-0000-0000-0000-000000000801'  # External-Azure-01 (Get-VBRExternalRepository)
+    PointAzure        = 'd1000000-0000-0000-0000-00000000080b'
+    StorageAzure      = 'e1000000-0000-0000-0000-00000000080b'
+    WlAzure           = 'f1000000-0000-0000-0000-000000000801'
 }

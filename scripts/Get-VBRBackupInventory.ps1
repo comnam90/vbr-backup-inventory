@@ -555,6 +555,24 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
         New-ExtentRow $a 'ArchiveExtent' $sobr $sobrId -TypeProperty 'ArchiveType'
     }
 }
+# External repositories (Azure, AWS, Google; Get-VBRExternalRepository, VBR 13 docs): where a
+# public cloud backup's files live (an Azure IaaS backup's RepositoryId is in no other listing and
+# CBackupRepository.Get doesn't find it, 13.1.2.57). Each gets a row of Kind ExternalRepository and a
+# $repoById entry, so a backup on it resolves to it. The cmdlet has never run in a lab (mock-tested
+# only): Name, Id and Type are read where they exist, anything unreadable stays empty. A missing
+# cmdlet or an error adds no rows.
+$extRepos = @()
+try { $extRepos = @(Get-VBRExternalRepository -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
+catch { Write-Log "External repositories not listed (Get-VBRExternalRepository): $($_.Exception.Message)" }
+foreach ($er in $extRepos) {
+    $erId = Get-Safe { $v = [string]$er.Id; if ($v -and $v -ne [string][guid]::Empty) { $v } else { $null } }
+    if ($erId -and $repoById.ContainsKey($erId)) { continue }
+    $values = Get-RepoRowValues $er 'ExternalRepository' $erId $null
+    $repoRows.Add((New-RepoRow $values))
+    if ($erId) { $repoById[$erId] = [pscustomobject]@{ Name = $values.Name; Kind = 'ExternalRepository'; Sobr = $null } }
+}
+if ($extRepos.Count -gt 0) { Write-Log "Found $($extRepos.Count) external repositories." }
+
 # A repository Id that no listing above holds: looked up with CBackupRepository.Get and added
 # to Repositories. A Veeam Data Cloud Vault Archive repository a NAS job backs up to directly is
 # such a repository: Get-VBRBackupRepository, Get-VBRObjectStorageRepository and
@@ -988,6 +1006,13 @@ $rows = [System.Collections.Generic.List[object]]::new()
 $probeSamples = @{}   # one sample per tier combination, dumped to the probe file
 $i = 0
 
+# CBackup.BackupPlatform.IsVmbAPIPlatform as a bool; $null when it can't be read. True on
+# Proxmox, AHV and Morpheus backups and their children, False on Azure IaaS (13.1.2.57, 13.2.0.193).
+function Get-VmbApiPlatformFlag {
+    param($Backup)
+    Get-Safe { ConvertTo-NullableBool $Backup.BackupPlatform.IsVmbAPIPlatform }
+}
+
 # Job and repository context for one backup. The parent carries the job identity for
 # per-machine chains; the repository is taken from the backup itself first, then its
 # parent, and an extent resolves up to its SOBR.
@@ -1010,7 +1035,8 @@ function Resolve-BackupContext {
     $isSobr = [bool]($repoInfo -and $repoInfo.Kind -eq 'SOBR')
 
     # Job link: NoJob = no JobId (imported, or detached from its job); JobNotFound = the
-    # JobId names a job that no longer exists (deleted job, or a standalone agent's own job).
+    # JobId names a job that no longer exists (deleted job, or a standalone agent's own job);
+    # LinkedByName below.
     $jobId   = Get-Safe { [string]$parent.JobId }
     $hasJob  = $jobId -and $jobId -ne [string][guid]::Empty
     $job     = if ($hasJob -and $jobById.ContainsKey($jobId)) { $jobById[$jobId] } else { $null }
@@ -1019,6 +1045,28 @@ function Resolve-BackupContext {
                  elseif (-not $jobListLoaded) { 'Unknown' }
                  else { 'JobNotFound' }
     $jobType = Get-Safe { [string]$parent.JobType }
+    # CBackup.IsImported (undocumented, lab-verified on VBR 13.1: True on an imported backup
+    # with an all-zero JobId, False on a live per-machine child). Checked on the parent and
+    # on the backup itself; blank only if neither exposes the property.
+    $isImported = Get-Safe {
+        $vals = @(foreach ($b in @($parent, $Backup)) { ConvertTo-NullableBool (Get-FirstProperty $b @('IsImported')) })
+        if ($vals.Count -gt 0) { $vals -contains $true } else { $null }
+    }
+    # LinkedByName: a public cloud backup (Azure IaaS) carries no job link at all: JobId all
+    # zeros, IsImported True, a BackupPolicyTag that names no job, and BackupPlatform.IsVmbAPIPlatform
+    # False, while its job is listed under the same name and JobType VmbApiPolicyTempJob
+    # (13.1.2.57). The name is its only link (as vHC links such backups). Linked only when exactly
+    # one listed job has both the name and the JobType; JobId stays as VBR reports it.
+    $matchedJobId = $null
+    if ($linkState -eq 'NoJob' -and $jobListLoaded -and $isImported -eq $true -and $jobType -eq 'VmbApiPolicyTempJob' -and
+        (Get-VmbApiPlatformFlag $parent) -ne $true -and $jobName) {
+        $byName = @($jobById.Values | Where-Object { $_.JobName -ceq $jobName -and $_.JobType -ceq $jobType })
+        if ($byName.Count -eq 1) {
+            $job = $byName[0]
+            $matchedJobId = $job.JobId
+            $linkState = 'LinkedByName'
+        }
+    }
     # The console's job type label: CBackup.TypeToString of the top-level backup ('VMware
     # Backup', 'Nutanix AHV Backup', 'Backup Copy', 'Microsoft SQL Server Backup'), else the
     # job's TypeToString (Jobs_*.csv JobTypeName).
@@ -1042,20 +1090,16 @@ function Resolve-BackupContext {
         JobType     = $jobType
         JobTypeName = $jobTypeName
         JobId       = $jobId
+        # The job a LinkedByName backup was matched to (internal: not a column).
+        MatchedJobId = $matchedJobId
         JobLinkState = $linkState
         JobExists   = if ($linkState -eq 'Unknown') { $null } else { [bool]$job }
         JobEnabled  = if ($job) { $job.Enabled } else { $null }
-        # CBackup.IsImported (undocumented, lab-verified on VBR 13.1: True on an imported backup
-        # with an all-zero JobId, False on a live per-machine child). Checked on the parent and
-        # on the backup itself; blank only if neither exposes the property.
         # Job Id the backup was created under. Kept on an imported backup whose JobId is all
         # zeros (lab-verified for an agent policy), so it links imported sets to their origin job.
         BackupPolicyTag = $policyTag
         PolicyTagJobName = if ($policyTag -and $jobById.ContainsKey($policyTag)) { $jobById[$policyTag].JobName } else { $null }
-        BackupIsImported = Get-Safe {
-            $vals = @(foreach ($b in @($parent, $Backup)) { ConvertTo-NullableBool (Get-FirstProperty $b @('IsImported')) })
-            if ($vals.Count -gt 0) { $vals -contains $true } else { $null }
-        }
+        BackupIsImported = $isImported
         Resolved    = [bool]$repoInfo
         RepoName    = if ($repoInfo) { $repoInfo.Name } else { 'Unknown (orphaned/imported?)' }
         IsSobr      = $isSobr
@@ -1416,7 +1460,8 @@ foreach ($pair in $pointPairs) {
         JobName            = $ctx.JobName
         JobType            = $ctx.JobType
         JobId              = $ctx.JobId
-        # Linked | NoJob (imported or detached) | JobNotFound (job deleted) | Unknown
+        # Linked | LinkedByName (public cloud backup matched to its job by name, see
+        # Resolve-BackupContext) | NoJob (imported or detached) | JobNotFound (job deleted) | Unknown
         JobLinkState       = $ctx.JobLinkState
         JobExists          = $ctx.JobExists
         JobEnabled         = $ctx.JobEnabled
@@ -1699,11 +1744,17 @@ function Get-BackupRetention {
     $r.PolicyName = $null
     $r.PolicyId = $null
     if ($null -eq $Context) { return $r }
-    if ($Context.BackupIsImported -eq $true) { $r.RetentionSource = 'None'; return $r }
-    if ($Context.JobLinkState -eq 'Linked') {
-        $objs = $jobObjectsById[$Context.JobId]
+    # LinkedByName backups read IsImported True, yet their job still applies retention: the
+    # job's, like Linked, before the imported shortcut.
+    $linkedId = if ($Context.JobLinkState -eq 'LinkedByName') { $Context.MatchedJobId } else { $null }
+    if (-not $linkedId) {
+        if ($Context.BackupIsImported -eq $true) { $r.RetentionSource = 'None'; return $r }
+        if ($Context.JobLinkState -eq 'Linked') { $linkedId = $Context.JobId }
+    }
+    if ($linkedId) {
+        $objs = $jobObjectsById[$linkedId]
         if ($objs -and $objs.Contains('Get-VBRPluginJob')) { return (Get-PluginJobRetention $objs['Get-VBRPluginJob'] $r) }
-        $job = $jobById[$Context.JobId]
+        $job = $jobById[$linkedId]
         foreach ($c in $jobRetentionColumns) { $r[$c] = $job.$c }
         $r.RetentionSource = 'Job'
         return $r
@@ -1760,17 +1811,35 @@ function Get-TopBackupRetention {
 }
 
 # Chain format of a top-level backup (#39): ChainFormat and PerVmStateRaw, read once per parent
-# and copied to its children. Only VM backup and backup copy jobs (every copy JobType in
-# $jobCopyTypes): elsewhere GetPerVmState() reads Legacy without meaning a legacy format
-# (docs/vbr-sdk-notes.md, Chain Format).
+# and copied to its children. From GetPerVmState() for VM backup and backup copy jobs (every copy
+# JobType in $jobCopyTypes): elsewhere it reads Legacy without meaning a legacy format
+# (docs/vbr-sdk-notes.md, Chain Format). Hypervisor plug-in backups (Proxmox, AHV, Morpheus) are
+# PerMachine by structure instead, a parent with one child backup per VM: a VmbApiPolicyTempJob
+# backup whose BackupPlatform.IsVmbAPIPlatform reads True, and a backup copy whose children all
+# read True (its own parent reads False, and its GetPerVmState() reads Legacy / SingleStorage like
+# an agent backup's). 13.1.2.57 and 13.2.0.193. VmbApiPolicyTempJob also covers public cloud
+# (Azure IaaS), which reads False: it stays empty, as does a platform that can't be read.
 $chainFormatJobTypes = @('PerVmParentBackup', 'Backup') + $jobCopyTypes
 $chainFormatByParentId = @{}
 function Get-BackupChainFormat {
     param($Parent, [string]$JobType)
     $none = [pscustomobject]@{ ChainFormat = $null; PerVmStateRaw = $null }
-    if ($null -eq $Parent -or $chainFormatJobTypes -notcontains $JobType) { return $none }
+    if ($null -eq $Parent) { return $none }
+    $isVmbApi = $JobType -eq 'VmbApiPolicyTempJob'
+    if (-not $isVmbApi -and $chainFormatJobTypes -notcontains $JobType) { return $none }
     $key = Get-Safe { [string]$Parent.Id }
     if ($key -and $chainFormatByParentId.ContainsKey($key)) { return $chainFormatByParentId[$key] }
+
+    $pluginChain = $false
+    if ($isVmbApi) { $pluginChain = (Get-VmbApiPlatformFlag $Parent) -eq $true }
+    elseif ($jobCopyTypes -contains $JobType) {
+        $kids = @((Get-ChildBackupMap $Parent).Values)
+        $pluginChain = $kids.Count -gt 0 -and @($kids | Where-Object { (Get-VmbApiPlatformFlag $_) -ne $true }).Count -eq 0
+    }
+    if ($isVmbApi -and -not $pluginChain) {
+        if ($key) { $chainFormatByParentId[$key] = $none }
+        return $none
+    }
 
     # GetPerVmState(): PerVmState reads e.g. 'TruePerVm (JobLvl backup and all child is TruePerVm)'
     # or 'Legacy (JobLvl backup is not TruePerVm container)'; a Legacy state also has SplitState,
@@ -1788,7 +1857,8 @@ function Get-BackupChainFormat {
     $mixed = Get-Safe { [bool]$Parent.IsMixedSplitVmSingleStorageBackup() }
 
     $format = $null
-    if ($mixed -eq $true) { $format = 'Mixed' }
+    if ($pluginChain) { $format = 'PerMachine' }
+    elseif ($mixed -eq $true) { $format = 'Mixed' }
     elseif ($stateRead) {
         if ($perVmToken -eq 'TruePerVm') { $format = 'PerMachine' }
         elseif ($perVmToken -eq 'Legacy' -and $splitToken -eq 'SingleStorage') { $format = 'SingleFile' }
@@ -2922,6 +2992,34 @@ Invoke-ProbeSection 'Application Backup Repository (ABR)' {
         $abRepo = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$ab.RepositoryId) }
         [void]$probe.AppendLine("-- its repository ($(Get-Safe { $abRepo.GetType().FullName }))")
         if ($null -ne $abRepo) { [void]$probe.AppendLine((Get-Safe { $abRepo | Format-ProbeDump })) }
+    }
+}
+
+Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
+    # Get-VBRExternalRepository has never run in a lab: its objects, the repository Ids no listing
+    # or CBackupRepository.Get resolved (and whether an external repository has that Id), and the
+    # raw job objects LinkedByName backups were matched to, to confirm what links them.
+    $extList = @(Get-Safe { Get-VBRExternalRepository -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+    [void]$probe.AppendLine("==== External repositories: Get-VBRExternalRepository returned $($extList.Count)")
+    foreach ($x in ($extList | Select-Object -First 3)) {
+        [void]$probe.AppendLine("-- type $(Get-Safe { $x.GetType().FullName })")
+        [void]$probe.AppendLine((Get-Safe { $x | Format-ProbeDump }))
+    }
+    $extIds = @($extList | ForEach-Object { Get-Safe { [string]$_.Id } } | Where-Object { $_ })
+    [void]$probe.AppendLine("==== Unresolved repository Ids: $($repoLookupMisses.Count)")
+    foreach ($miss in $repoLookupMisses) {
+        $isExt = @($extIds | Where-Object { $_ -eq $miss }).Count -gt 0
+        [void]$probe.AppendLine("  $miss external=$isExt")
+    }
+    $byName = @($contextByBackupId.Values | Where-Object { $null -ne $_ -and $_.JobLinkState -eq 'LinkedByName' } | Select-Object -First 2)
+    foreach ($ctx in $byName) {
+        [void]$probe.AppendLine("==== LinkedByName: '$($ctx.BackupName)' [$($ctx.BackupId)] -> job $($ctx.MatchedJobId)")
+        $objs = $jobObjectsById[[string]$ctx.MatchedJobId]
+        if ($null -eq $objs) { continue }
+        foreach ($src in $objs.Keys) {
+            [void]$probe.AppendLine("-- from $src ($(Get-Safe { $objs[$src].GetType().FullName }))")
+            [void]$probe.AppendLine((Get-Safe { $objs[$src] | Format-ProbeDump }))
+        }
     }
 }
 

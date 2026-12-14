@@ -1,0 +1,59 @@
+# Hypervisor plug-in chains and the Azure IaaS job link (spec #27), on top of tests/mock/data.
+# All names and Ids synthetic. Lab facts behind them (13.1.2.57, 13.2.0.193): JobType
+# VmbApiPolicyTempJob covers Proxmox, AHV, Morpheus and Azure IaaS; BackupPlatform.IsVmbAPIPlatform
+# reads True on the first three (parent and children) and False on Azure IaaS. A backup copy of
+# Proxmox backups reads False on its parent and True on its children, and its GetPerVmState()
+# reads the same Legacy / SingleStorage text an agent backup gives.
+$pcLegacyWorker = { [pscustomobject]@{ PerVmState = 'Legacy (JobLvl backup is true per vm, but worker backups is not)'; SplitState = 'SingleStorage (By worker backup)' } }
+
+# Proxmox-like backup: a parent with one child per VM, every one reading True.
+$null = New-MockBackup -Listed -Id $ids.BackupPxPlat -Name 'Job-Proxmox-02' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Proxmox Backup' `
+    -JobId $ids.JobProxmox -RepositoryId $ids.RepoLocal -VmbApiPlatform $true
+foreach ($kid in @($ids.BackupPxPlatVm1, $ids.BackupPxPlatVm2)) {
+    $null = New-MockBackup -Id $kid -Name "Job-Proxmox-02 - $kid" -JobType 'VmbApiPolicyTempJob' -JobId $ids.JobProxmox `
+        -RepositoryId $ids.RepoLocal -ParentBackupId $ids.BackupPxPlat -VmbApiPlatform $true
+}
+
+# Backup copy of plug-in backups: the parent reads False, both children True.
+$pxCopy = New-MockBackup -Listed -Id $ids.BackupPxCopy -Name 'Copy-Proxmox-01' -JobType 'SimpleBackupCopyPolicy' `
+    -RepositoryId $ids.RepoCopy -VmbApiPlatform $false
+Add-MockMethod $pxCopy 'GetPerVmState' $pcLegacyWorker
+foreach ($kid in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
+    $null = New-MockBackup -Id $kid -Name "Copy-Proxmox-01 - $kid" -JobType 'SimpleBackupCopyPolicy' `
+        -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupPxCopy -VmbApiPlatform $true
+}
+
+# Backup copy whose children don't all read True (one True, one with no BackupPlatform): the
+# format comes from GetPerVmState() as before.
+$mixCopy = New-MockBackup -Listed -Id $ids.BackupMixCopy -Name 'Copy-Mixed-01' -JobType 'SimpleBackupCopyPolicy' `
+    -RepositoryId $ids.RepoCopy -VmbApiPlatform $false
+Add-MockMethod $mixCopy 'GetPerVmState' $pcLegacyWorker
+$null = New-MockBackup -Id $ids.BackupMixCopyVm1 -Name 'Copy-Mixed-01 - 1' -JobType 'SimpleBackupCopyPolicy' `
+    -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupMixCopy -VmbApiPlatform $true
+$null = New-MockBackup -Id $ids.BackupMixCopyVm2 -Name 'Copy-Mixed-01 - 2' -JobType 'SimpleBackupCopyPolicy' `
+    -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupMixCopy
+
+# VmbApiPolicyTempJob backup whose platform can't be read: no chain format.
+$null = New-MockBackup -Listed -Id $ids.BackupVmbNoPlat -Name 'Job-Vmb-Unknown-01' -JobType 'VmbApiPolicyTempJob' `
+    -JobId $ids.JobProxmox -RepositoryId $ids.RepoLocal
+
+# External repository (Get-VBRExternalRepository): never run in a lab, so this shape is synthetic.
+$global:MockVbr.ExternalRepositories.Add((New-MockObject ([ordered]@{ Id = [guid]$ids.RepoExternal; Name = 'External-Azure-01'; Type = 'AzureBlob' })))
+
+# Azure IaaS backup: imported, JobId all zeros, a policy tag that names no job, platform False,
+# its repository known only to Get-VBRExternalRepository. One job of the same name and JobType.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobAzure 'Azure-IaaS-01' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup' } `
+    -Options (New-MockOptionTree -Days 7 -Cycles 7 -Gfs @{ On = $false; Weekly = @($false, 1); Monthly = @($false, 1); Yearly = @($false, 1) }))
+$null = New-MockBackup -Listed -Id $ids.BackupAzure -Name 'Azure-IaaS-01' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
+    -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
+$null = New-MockStorage -Id $ids.StorageAzure -BackupId $ids.BackupAzure -CreationUtc '2026-11-05T03:00:00Z' `
+    -FilePath 'azure-vm-01.vbk' -BackupSize (2 * $GB) -DataSize (4 * $GB)
+$null = New-MockPoint -Id $ids.PointAzure -BackupId $ids.BackupAzure -StorageId $ids.StorageAzure `
+    -Name 'azure-vm-01' -ObjectId $ids.WlAzure -CreationUtc '2026-11-05T03:00:00Z' -Type 'Full'
+
+# Two jobs share the second Azure backup's name: no link by name.
+foreach ($jid in @($ids.JobAzureDup1, $ids.JobAzureDup2)) {
+    $null = Add-MockJob (New-MockCBackupJob $jid 'Azure-IaaS-02' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup' })
+}
+$null = New-MockBackup -Listed -Id $ids.BackupAzureDup -Name 'Azure-IaaS-02' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
+    -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
