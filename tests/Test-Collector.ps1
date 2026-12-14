@@ -86,6 +86,10 @@ $scenarios = @(
     # GetAllChildBackupsIncludingThis returns. Adds refused backups, so the default Log
     # warnings don't apply.
     @{ Name = 'BackupChildren'; Asserts = @('BackupsChildren') }
+    # Lab findings on spec #27 (PR #45): points of backups no listing or child call reaches (F1),
+    # children whose own context reads other retention than their parent's (F2). Adds backups,
+    # so the default Log counts don't apply.
+    @{ Name = 'LabFindings'; Asserts = @('BackupsLabFindings') }
 )
 
 #region 1. Surface check

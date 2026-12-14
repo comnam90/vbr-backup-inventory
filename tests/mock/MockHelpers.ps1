@@ -23,6 +23,7 @@ $global:MockVbr = @{
     AllBackups           = (New-Object System.Collections.Generic.List[object])   # listed and child backups
     RefusedBackups       = @{}           # backup Id -> message Get-VBRRestorePoint throws
     Points               = (New-Object System.Collections.Generic.List[object])
+    ForeignPoints        = @{}           # backup Id -> other backups' points its Get-VBRRestorePoint also returns
     Storages             = @{}           # storage Id -> storage
     StoragesByBackup     = @{}           # backup Id -> its storages, for GetAllStorages()
     ObjectStorageBackups = (New-Object System.Collections.Generic.List[object])

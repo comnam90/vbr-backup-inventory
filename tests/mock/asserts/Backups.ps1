@@ -25,13 +25,13 @@ $expectedBackups = @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb, $ids.Back
     $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2, $ids.BackupDetached, $ids.BackupDetachedGet, $ids.BackupProxmox,
     $ids.BackupAhvNoJob, $ids.BackupPluginCopy)
 foreach ($e in $expectedBackups) { Assert-Equal 1 @($run.Backups | Where-Object { $_.BackupId -eq $e }).Count "backup $e has one row" }
-$readable = @($run.Backups | Where-Object { $_.PointsRead -ne 'Locked' })
-Assert-Equal @($readable | ForEach-Object BackupId | Sort-Object -Unique).Count $readable.Count 'each backup appears once'
+Assert-Equal @($run.Backups | ForEach-Object BackupId | Sort-Object -Unique).Count @($run.Backups).Count 'each backup appears once, locked ones included'
 Assert-Equal $null (Find-Row $run.Backups 'BackupId' $ids.BackupTape) 'no row for the tape backup'
 
-# Restore points join on their own backup.
-$rpOwners = @($run.Rp | ForEach-Object PointBackupId | Sort-Object -Unique)
-foreach ($o in $rpOwners) { Assert-True ($null -ne (Find-Row $run.Backups 'BackupId' $o)) "restore point owner $o has a Backups row" }
+# Restore points join on their own backup (PointBackupId) and on their top-level backup (BackupId).
+foreach ($col in 'PointBackupId', 'BackupId') {
+    foreach ($o in @($run.Rp | ForEach-Object $col | Sort-Object -Unique)) { Assert-True ($null -ne (Find-Row $run.Backups 'BackupId' $o)) "RestorePoints.$col $o has a Backups row" }
+}
 
 # Per-machine parent: covers both children's files (4 + 2), each once.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVm) ([ordered]@{
@@ -218,21 +218,22 @@ foreach ($e in @($ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupImported, $i
     Assert-Row (Find-Row $run.Backups 'BackupId' $e) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) "no chain format on backup $e"
 }
 
-# ---- #43 locked imported backups: one row per Get-VBREncryptedBackup result, which gives only
-# Path (not mapped to a column yet, #22). Known: imported (the cmdlet returns only imported
-# backups), points not readable, retention None as for any imported backup. Everything else is
-# empty: unknown, not False or 0.
+# ---- #43 locked imported backups: one row per Get-VBREncryptedBackup result. Its
+# VBRImportedEncryptedBackup gives Id and Name (13.1.2.57, 13.2.0.193): BackupId and BackupName.
+# Known besides: imported (the cmdlet returns only imported backups), points not readable,
+# retention None as for any imported backup. Everything else is empty: unknown, not False or 0.
+$lockedExpected = @{ $ids.BackupLocked1 = 'Locked-Import-01'; $ids.BackupLocked2 = 'Locked-Import-02' }
 $locked = @($run.Backups | Where-Object { $_.PointsRead -eq 'Locked' })
 Assert-Equal 2 $locked.Count 'one Locked row per locked backup'
-foreach ($l in $locked) {
-    Assert-Row $l (Join-Expected ([ordered]@{ RetentionSource = 'None' }) ([ordered]@{
+foreach ($lid in $lockedExpected.Keys) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $lid) (Join-Expected ([ordered]@{ RetentionSource = 'None' }) ([ordered]@{
         VbrServer = 'vbr-mock-01'; JobName = $null; JobType = $null; JobId = $null; JobLinkState = $null
         JobExists = $null; JobEnabled = $null; BackupIsImported = 'True'; BackupPolicyTag = $null; PolicyTagJobName = $null
-        BackupName = $null; BackupId = $null; RepositoryName = $null; RepositoryIsSobr = $null
+        BackupName = $lockedExpected[$lid]; BackupId = $lid; RepositoryName = $null; RepositoryIsSobr = $null
         ParentBackupId = $null; ParentJobName = $null; ParentJobId = $null; PointsRead = 'Locked'
         RetentionType = $null; RetentionValue = $null; GfsWeekly = $null; GfsMonthly = $null; GfsYearly = $null
         DeletedItemsRetentionEnabled = $null; DeletedItemsRetentionDays = $null; LongTermRetentionType = $null; LongTermRetentionValue = $null
         StorageFileCount = $null; BackupSizeBytes = $null; FullFileCount = $null; OldestFileTime = $null; NewestFileTime = $null
         EncryptionRollup = $null; EncryptedFileCount = $null; ChainFormat = $null; PerVmStateRaw = $null; WorkloadCount = $null
-    })) 'locked imported backup'
+    })) "locked imported backup $lid"
 }

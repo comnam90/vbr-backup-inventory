@@ -36,7 +36,8 @@ Assert-Row (Find-Row $run.Repo 'Id' $ids.CapExtent) ([ordered]@{ ImmutabilityEna
 Assert-Row (Find-Row $run.Repo 'Id' $ids.ArchExtent) ([ordered]@{ ImmutabilityEnabled = 'False'; ImmutabilityDays = $null; ImmutabilityMode = 'BackupRetention'; ExtentStatus = 'Normal'; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'archive extent with flag off and a period'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) ([ordered]@{ ImmutabilityEnabled = 'True'; ImmutabilityDays = '7'; ImmutabilityMode = 'ByRepositorySettings'; ExtentStatus = 'Normal'; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'Vault performance extent immutability'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultCapExtent) ([ordered]@{ ImmutabilityEnabled = 'True'; ImmutabilityDays = '14'; ImmutabilityMode = 'BackupRetention'; ExtentStatus = 'Normal'; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'Vault capacity extent: period without a flag'
-Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) $immSobr 'SOBR row: no immutability or status'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) (Join-Expected ([ordered]@{ StandaloneEncryptionEnabled = 'False' }) ([ordered]@{
+    ImmutabilityEnabled = $null; ImmutabilityDays = $null; ImmutabilityMode = $null; ExtentStatus = $null; SizeLimitGB = $null })) 'SOBR row: no immutability or status; standalone encryption read on the SOBR'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.SobrVault) $immSobr 'Vault SOBR row: no immutability or status'
 
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoLocal) (Join-Expected ([ordered]@{ Kind = 'Repository'; Name = 'Repo-Local-01'; Type = 'WinLocal'; Sobr = $null; IsVault = 'False' }) $tierEmpty) 'simple repository'

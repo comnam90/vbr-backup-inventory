@@ -27,6 +27,9 @@ $global:MockVbr.EPPermissions[$ids.RepoLocal] = 'throw'
 # permission object also carries the users and type the collector must not export.
 $global:MockVbr.Repositories.Add((New-MockRepository $ids.RepoCopy 'Repo-Copy-01' 'LinuxHardened' -Immutability ([ordered]@{ IsEnabled = $true; IntervalDays = 30; ImmutabilityMode = 'ByRetentionSettings' })))
 $global:MockVbr.EPPermissions[$ids.RepoCopy] = [pscustomobject][ordered]@{ RepositoryId = [guid]$ids.RepoCopy; PermissionType = 'Everyone'; Users = @('MOCK\user1'); IsEncryptionEnabled = $true; EncryptionKey = 'mock-key' }
+# SOBR-Main: Get-VBREPPermission -Repository <SOBR> returns IsEncryptionEnabled False, no error
+# (13.1.2.57, 13.2.0.193). SOBR-Vault has no permission object: empty.
+$global:MockVbr.EPPermissions[$ids.Sobr] = [pscustomobject][ordered]@{ RepositoryId = [guid]$ids.Sobr; PermissionType = 'Everyone'; Users = @(); IsEncryptionEnabled = $false; EncryptionKey = $null }
 
 # Extent-Perf-01: VBR 12 shaped settings (no ImmutabilityMode), immutability off; in maintenance.
 $perfRepo = New-MockRepository $ids.PerfExtentRepo 'Extent-Perf-01' 'WinLocal' -Immutability ([ordered]@{ IsEnabled = $false; IntervalDays = 7 })
