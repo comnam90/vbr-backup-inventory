@@ -13,7 +13,7 @@
     PowerShell window, pass -Server (and -Credential if needed). Writes:
 
       <OutputFolder>\RestorePoints_<server>_<timestamp>.csv   one row per restore point
-      <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories, SOBR tier policy, IsVault
+      <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories, SOBR tier policy, immutability, IsVault
       <OutputFolder>\Jobs_<server>_<timestamp>.csv            jobs, with enabled state and retention
       <OutputFolder>\BackupServer_<server>_<timestamp>.csv    build and platform of the server
       <OutputFolder>\Backups_<server>_<timestamp>.csv         one row per backup object,
@@ -274,13 +274,25 @@ $archiveExtentsBySobr  = @{}
 # - The SOBR tier policy columns are filled on SOBR rows only (empty elsewhere). They read the
 #   undocumented VBRScaleOutBackupRepository properties in docs/vbr-sdk-notes.md ("Scale-Out
 #   Tiers", verified on 12.3.2.3617, 13.1.2.57, 13.2.0.193; #16, #22).
+# - ImmutabilityEnabled/Days/Mode are on Repository and extent rows (see Get-ImmutabilityColumns).
+# - ExtentStatus is on extent rows: the extent's Status as VBR reports it (Normal, Maintenance;
+#   Sealed is provisional, #22). Seen on 12.3.2.3617 and 13.x probe dumps.
+# - SizeLimitGB is on capacity extent rows: the object repository's SizeLimit when
+#   SizeLimitEnabled is True, unconverted (GiB, #22); empty when there's no limit. SizeLimit and
+#   SizeLimitEnabled sit on the capacity extent's Repository (12.3.2.3617, 13.1.2.57, 13.2.0.193).
 # - IsVault is on every row: True when Type is VeeamVault (a Vault as a repository or
 #   performance extent) or DataCloudVault (the same Vault as a capacity extent). Same notes.
+# - StandaloneEncryptionEnabled is on Repository rows: "Encrypt standalone application backups
+#   stored in this repository" from Get-VBREPPermission's IsEncryptionEnabled. Documented but
+#   not yet seen in a lab (provisional, #22). The cmdlet takes a CBackupRepository, so SOBR and
+#   extent rows stay empty. Its users, permission type and key are never collected.
 $repoColumns = @('Kind', 'Name', 'Id', 'Type', 'Sobr',
     'CapacityTierEnabled', 'CapacityTierCopy', 'CapacityTierMove', 'OperationalRestoreDays',
     'CapacityOverrideEnabled', 'CapacityOverrideThresholdPct', 'ArchiveTierEnabled', 'ArchiveTierCopy',
     'ArchiveTierMove', 'ArchiveOlderThanDays', 'CostOptimizedArchive', 'ArchiveFullBackupMode',
-    'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled', 'IsVault')
+    'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled',
+    'ImmutabilityEnabled', 'ImmutabilityDays', 'ImmutabilityMode', 'ExtentStatus', 'SizeLimitGB',
+    'IsVault', 'StandaloneEncryptionEnabled')
 
 function New-RepoRow {
     param([hashtable]$Values)
@@ -307,6 +319,46 @@ function Get-EffectiveTierFlag {
     $flag = Get-SafeBool $Object $Name
     if ($null -eq $TierEnabled -or $null -eq $flag) { return $null }
     return $flag
+}
+
+# Immutability columns for a repository or an extent's repository (docs/vbr-sdk-notes.md
+# "Scale-Out Tiers"; 12.3.2.3617, 13.1.2.57, 13.2.0.193). The source is picked by which
+# properties the object has:
+# - BackupImmutabilityEnabled (object repositories with a flag): that flag, even when a period
+#   is set (AzureArchive reads False with a period). Days from ImmutabilityPeriod.
+# - else ImmutabilityPeriod (a DataCloudVault capacity repository has no flag): enabled when the
+#   period is above 0.
+# - else GetImmutabilitySettings() (block repositories, performance extents): IsEnabled; days
+#   from IntervalDays, which is set even when immutability is off.
+# ImmutabilityDays is only filled when immutability is on. ImmutabilityMode is the SDK value as
+# is (the block and object enums differ); VBR 12 has none, so it reads empty there.
+function Get-ImmutabilityColumns {
+    param($Repo)
+    $out = @{ ImmutabilityEnabled = $null; ImmutabilityDays = $null; ImmutabilityMode = $null }
+    if ($null -eq $Repo) { return $out }
+    $hasFlag   = Get-Safe { [bool]$Repo.PSObject.Properties['BackupImmutabilityEnabled'] }
+    $hasPeriod = Get-Safe { [bool]$Repo.PSObject.Properties['ImmutabilityPeriod'] }
+    if ($hasFlag -or $hasPeriod) {
+        $period = Get-Safe { $Repo.ImmutabilityPeriod }
+        $out.ImmutabilityEnabled = if ($hasFlag) { Get-SafeBool $Repo 'BackupImmutabilityEnabled' }
+                                   elseif ($null -ne $period) { [int]$period -gt 0 } else { $null }
+        $out.ImmutabilityMode = Get-Safe { $m = $Repo.ImmutabilityMode; if ($null -ne $m) { [string]$m } else { $null } }
+    } else {
+        $settings = Get-Safe { $Repo.GetImmutabilitySettings() }
+        if ($null -eq $settings) { return $out }
+        $period = Get-Safe { $settings.IntervalDays }
+        $out.ImmutabilityEnabled = Get-SafeBool $settings 'IsEnabled'
+        $out.ImmutabilityMode = Get-Safe { $m = $settings.ImmutabilityMode; if ($null -ne $m) { [string]$m } else { $null } }
+    }
+    if ($out.ImmutabilityEnabled -eq $true) { $out.ImmutabilityDays = $period }
+    $out
+}
+
+# A capacity extent's size limit in GiB; empty when no limit is set (see $repoColumns).
+function Get-SizeLimitGB {
+    param($Repo)
+    if ((Get-SafeBool $Repo 'SizeLimitEnabled') -ne $true) { return $null }
+    Get-Safe { $Repo.SizeLimit }
 }
 
 # SOBR tier policy columns (see $repoColumns).
@@ -339,7 +391,13 @@ function Get-SobrTierColumns {
 foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) {
     if ($null -eq $r) { continue }
     $repoById[[string]$r.Id] = [pscustomobject]@{ Name = $r.Name; Kind = 'Repository'; Sobr = $null }
-    $repoRows.Add((New-RepoRow @{ Kind = 'Repository'; Name = $r.Name; Id = $r.Id; Type = [string]$r.Type; Sobr = $null }))
+    $values = Get-ImmutabilityColumns $r
+    $values.Kind = 'Repository'; $values.Name = $r.Name; $values.Id = $r.Id; $values.Type = [string]$r.Type; $values.Sobr = $null
+    $values.StandaloneEncryptionEnabled = Get-Safe {
+        $perm = Get-VBREPPermission -Repository $r -WarningAction SilentlyContinue
+        if ($null -ne $perm) { Get-SafeBool @($perm)[0] 'IsEncryptionEnabled' } else { $null }
+    }
+    $repoRows.Add((New-RepoRow $values))
 }
 
 foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
@@ -355,7 +413,10 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
     # SOBR, so a backup whose RepositoryId names an extent still resolves to its SOBR.
     foreach ($ext in @(Get-Safe { $sobr.Extent })) {
         if ($null -eq $ext) { continue }
-        $repoRows.Add((New-RepoRow @{ Kind = 'PerformanceExtent'; Name = $ext.Repository.Name; Id = $ext.Id; Type = [string]$ext.Repository.Type; Sobr = $sobr.Name }))
+        $values = Get-ImmutabilityColumns (Get-Safe { $ext.Repository })
+        $values.Kind = 'PerformanceExtent'; $values.Name = $ext.Repository.Name; $values.Id = $ext.Id; $values.Type = [string]$ext.Repository.Type; $values.Sobr = $sobr.Name
+        $values.ExtentStatus = Get-Safe { [string]$ext.Status }
+        $repoRows.Add((New-RepoRow $values))
         foreach ($k in @([string]$ext.Id, [string](Get-Safe { $ext.Repository.Id }))) {
             if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $ext.Repository.Name; Kind = 'PerformanceExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
         }
@@ -364,7 +425,11 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
     $cap = @(Get-Safe { Get-VBRCapacityExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $capacityExtentsBySobr[$sobrId] = $cap
     foreach ($c in $cap) {
-        $repoRows.Add((New-RepoRow @{ Kind = 'CapacityExtent'; Name = $c.Repository.Name; Id = $c.Id; Type = [string]$c.Repository.Type; Sobr = $sobr.Name }))
+        $values = Get-ImmutabilityColumns (Get-Safe { $c.Repository })
+        $values.Kind = 'CapacityExtent'; $values.Name = $c.Repository.Name; $values.Id = $c.Id; $values.Type = [string]$c.Repository.Type; $values.Sobr = $sobr.Name
+        $values.ExtentStatus = Get-Safe { [string]$c.Status }
+        $values.SizeLimitGB = Get-SizeLimitGB (Get-Safe { $c.Repository })
+        $repoRows.Add((New-RepoRow $values))
         foreach ($k in @([string]$c.Id, [string](Get-Safe { $c.Repository.Id }))) {
             if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $c.Repository.Name; Kind = 'CapacityExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
         }
@@ -373,7 +438,10 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
     $arch = @(Get-Safe { Get-VBRArchiveExtent -Repository $sobr -WarningAction SilentlyContinue } | Where-Object { $_ })
     $archiveExtentsBySobr[$sobrId] = $arch
     foreach ($a in $arch) {
-        $repoRows.Add((New-RepoRow @{ Kind = 'ArchiveExtent'; Name = $a.Repository.Name; Id = $a.Id; Type = [string]$a.Repository.ArchiveType; Sobr = $sobr.Name }))
+        $values = Get-ImmutabilityColumns (Get-Safe { $a.Repository })
+        $values.Kind = 'ArchiveExtent'; $values.Name = $a.Repository.Name; $values.Id = $a.Id; $values.Type = [string]$a.Repository.ArchiveType; $values.Sobr = $sobr.Name
+        $values.ExtentStatus = Get-Safe { [string]$a.Status }
+        $repoRows.Add((New-RepoRow $values))
         foreach ($k in @([string]$a.Id, [string](Get-Safe { $a.Repository.Id }))) {
             if ($k -and $k -ne $sobrId) { $repoById[$k] = [pscustomobject]@{ Name = $a.Repository.Name; Kind = 'ArchiveExtent'; Sobr = $sobr.Name; SobrId = $sobrId } }
         }
@@ -826,6 +894,11 @@ foreach ($backup in $backups) {
             CompressRatio      = Get-Safe { [int]$storage.Stats.CompressRatio }
             SourceSizeBytes    = Get-Safe { [int64]$rp.ApproxSize }
             StorageFile        = Get-Safe { [string]$storage.FilePath }
+            # #38: True when the job encrypted this point's own file (CStorage.IsEncrypted; COib has
+            # no encryption flag). Lab-verified 13.1.2.57 and 13.2.0.193. A capacity-tier copy follows
+            # the job too, not the tier's encryption, so read it with the SOBR's
+            # CapacityTierEncryptionEnabled. Empty when the storage or its flag couldn't be read.
+            IsEncrypted        = Get-SafeBool $storage 'IsEncrypted'
         }
         $rows.Add($row)
 
@@ -1004,6 +1077,8 @@ $backupHeader = @(
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
     # #36 storage summary
     'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
+    # #38 encryption rollup
+    'EncryptionRollup', 'EncryptedFileCount',
     # #39 chain format
     'ChainFormat', 'PerVmStateRaw'
 )
@@ -1077,6 +1152,28 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.FullFileCount    = $bkFull
     $bkRow.OldestFileTime   = $bkOldest
     $bkRow.NewestFileTime   = $bkNewest
+
+    # ---- #38 encryption rollup: the same files, each once, from each file's own
+    # CStorage.IsEncrypted. Not CBackup.EncryptionState, which reads Decrypted for a partly and a
+    # fully encrypted backup alike (12.3.2.3617), nor IsExistsNonEncryptedObject(). The per-file
+    # flag is lab-verified on 13.1.2.57 and 13.2.0.193; the rollup itself is mock-tested only.
+    # EncryptionRollup: None, Partial (Partial under an encrypted job = encryption switched on
+    # partway) or All. Both cells empty when the files or any file's flag couldn't be read;
+    # EncryptedFileCount 0 and EncryptionRollup empty when there are no files.
+    $bkEncCount = $null; $bkEncRollup = $null
+    if ($null -ne $bkFiles) {
+        $bkEncCount = 0
+        foreach ($st in $bkFiles) {
+            $enc = Get-SafeBool $st 'IsEncrypted'
+            if ($null -eq $enc) { $bkEncCount = $null; break }
+            if ($enc) { $bkEncCount++ }
+        }
+        if ($null -ne $bkEncCount -and $bkFiles.Count -gt 0) {
+            $bkEncRollup = if ($bkEncCount -eq 0) { 'None' } elseif ($bkEncCount -eq $bkFiles.Count) { 'All' } else { 'Partial' }
+        }
+    }
+    $bkRow.EncryptionRollup   = $bkEncRollup
+    $bkRow.EncryptedFileCount = $bkEncCount
 
     # ---- #39 chain format, read on the top-level backup (the one JobType names) and copied to
     # its children. PerMachine / PerMachineSingleMetadata (provisional) / SingleFile / Mixed;
@@ -1505,6 +1602,11 @@ Invoke-ProbeSection 'Tier immutability and extent types (#8)' {
     foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
         if ($null -eq $sobr) { continue }
         $sobrId = [string]$sobr.Id
+        # Does standalone encryption read on a SOBR (#35)? Only IsEncryptionEnabled is printed:
+        # never the permission's users, type or key.
+        $sobrPermErr = $null
+        $sobrPerm = try { @(Get-VBREPPermission -Repository $sobr -WarningAction SilentlyContinue)[0] } catch { $sobrPermErr = $_.Exception.Message; $null }
+        [void]$probe.AppendLine(("==== SOBR '{0}': Get-VBREPPermission IsEncryptionEnabled={1} error={2}" -f $sobr.Name, (Get-Safe { $sobrPerm.IsEncryptionEnabled }), $sobrPermErr))
         foreach ($ext in @(Get-Safe { $sobr.Extent })) {
             if ($null -eq $ext) { continue }
             $r = Get-Safe { $ext.Repository }
