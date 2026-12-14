@@ -15,6 +15,7 @@ $global:MockVbr = @{
     ScaleOut             = (New-Object System.Collections.Generic.List[object])
     CapacityExtents      = @{}           # SOBR Id -> capacity extents
     ArchiveExtents       = @{}           # SOBR Id -> archive extents
+    EPPermissions        = @{}           # repository Id -> Get-VBREPPermission result ('throw' to throw)
     TypedJobs            = @{}           # cmdlet name -> jobs it returns
     LegacyCopySources    = @{}           # copy job Id -> source jobs
     Backups              = (New-Object System.Collections.Generic.List[object])   # what Get-VBRBackup lists
@@ -163,6 +164,8 @@ function New-MockStorage {
         [int]$CompressRatio = 0,
         [bool]$IsEncrypted = $false,
         [bool]$IsAvailable = $true,
+        # CStorage.IsFull: True on .vbk files, False on .vib and plug-in .vab files (lab probes).
+        $IsFull = $null,
         [string]$ShadowOn,
         [string]$ShadowId
     )
@@ -177,6 +180,7 @@ function New-MockStorage {
         GfsPeriod         = $GfsPeriod
         GfsDates          = @()
         IsAvailable       = $IsAvailable
+        IsFull            = if ($null -ne $IsFull) { [bool]$IsFull } else { [bool]($FilePath -like '*.vbk') }
         IsEncrypted       = $IsEncrypted
         IsImmutable       = $false
         Stats             = [pscustomobject]@{ BackupSize = $BackupSize; DataSize = $DataSize; DedupRatio = $DedupRatio; CompressRatio = $CompressRatio }

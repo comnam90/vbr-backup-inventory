@@ -45,6 +45,9 @@ $ids = @{
     BackupSql       = 'b1000000-0000-0000-0000-000000000007'   # SQL plug-in backup, points refused
     BackupTape      = 'b1000000-0000-0000-0000-000000000008'   # tape backup, skipped
     BackupObjStore  = 'b1000000-0000-0000-0000-000000000009'   # Get-VBRSOBRObjectStorageBackup entry
+    BackupAgent     = 'b1000000-0000-0000-0000-00000000000a'   # Job-Agent-01, EpAgentBackup parent
+    BackupAgentHost = 'b1000000-0000-0000-0000-00000000000b'   # its EpAgentManagement child, listed, IsChildBackup False
+    BackupBroken    = 'b1000000-0000-0000-0000-00000000000c'   # points and storage files both unreadable
 
     # Workloads (ObjectId)
     WlApp           = 'f1000000-0000-0000-0000-000000000001'   # vm-app-01
@@ -70,6 +73,8 @@ $ids = @{
     StorageShadow   = 'e1000000-0000-0000-0000-0000000000c2'   # capacity-tier shadow of the app full
     StorageSqlFull  = 'e1000000-0000-0000-0000-000000000101'
     StorageSqlLog   = 'e1000000-0000-0000-0000-000000000102'
+    StorageAgentFull = 'e1000000-0000-0000-0000-000000000201'  # host-agent-01 files in the agent child
+    StorageAgentInc  = 'e1000000-0000-0000-0000-000000000202'
 
     # Host records (Get-VBRServer). The backup server's fixed host Id is VBR's own, not synthetic.
     HostBackupServer = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'   # the backup server's fixed host Id

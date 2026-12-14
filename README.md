@@ -71,6 +71,7 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 | `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). `BackupId` is the top-level backup and `PointBackupId` the backup holding the point (a per-VM child for per-machine chains). AHV, Proxmox and HPE Morpheus VME backups are read through their per-VM child backups, so they have rows like VMware and Hyper-V backups. Application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) have no rows. |
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
 | `Jobs_*.csv` | Every job, whether it's enabled, its retention settings, and the settings that block a Move to object storage (encryption, backup method, synthetic and compact full). |
+| `Backups_*.csv` | One row per backup object, parents and children: job link, parent, whether its restore points could be read, and a summary of its storage files. Columns below. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
@@ -98,8 +99,14 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `ArchiveTierCopy`, `ArchiveTierMove` | SOBR | As for the capacity tier: `False` whenever the archive tier is off. Empty on VBR 12, which doesn't report them. |
 | `ArchiveOlderThanDays` | SOBR | GFS backups older than this many days go to the archive tier. Empty when the archive tier is off. |
 | `CostOptimizedArchive`, `ArchiveFullBackupMode` | SOBR | The archive tier's cost-optimised storage and full-backup-only settings. |
-| `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Each tier's own encryption setting. |
+| `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Each tier's own encryption setting. A restore point's `IsEncrypted` is its job's encryption, not this. |
+| `ImmutabilityEnabled` | Repositories and extents | `True` when backups are locked. Object storage repositories with an immutability flag use that flag, even when a period is set. A Vault capacity extent has no flag and reads `True` when it has a period. Others use the repository's immutability settings. Empty on SOBR rows and when the setting couldn't be read. |
+| `ImmutabilityDays` | Repositories and extents | Days backups are locked. Only filled when `ImmutabilityEnabled` is `True`. |
+| `ImmutabilityMode` | Repositories and extents | As VBR reports it, for example `ByRepositorySettings` or `ByRetentionSettings` on block repositories and `RepositoryRetention` or `BackupRetention` on object storage. Filled even when immutability is off. Empty on VBR 12, which doesn't report it. |
+| `ExtentStatus` | Extents | As VBR reports it, for example `Normal` or `Maintenance`. `Sealed` is expected but not yet seen. Empty on other rows. |
+| `SizeLimitGB` | Capacity extents | The capacity tier's size limit in GiB. Empty when no limit is set, and on other rows. |
 | `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows; empty when the type couldn't be read. |
+| `StandaloneEncryptionEnabled` | Repositories | `True` when the repository encrypts standalone agent and plug-in backups stored in it (the repository's access permissions). Empty on SOBR and extent rows, and when it couldn't be read. Who has access is not collected. |
 
 **`Jobs_*.csv`** has one row per job. A setting that's off reads `0` or `False`; a value can also be empty when a property is missing on an older VBR build.
 
@@ -131,6 +138,22 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `OsName` | Windows: the OS as VBR names it, such as `WinServer2025_24H2`. Appliance: the Linux distribution, such as `Rocky`. | `Platform` came from the build, or the OS couldn't be read. |
 | `OsVersion` | Appliance: the distribution version, such as `9.6.0.0`. | Always on Windows (VBR reports the version only in `OsName`), or it couldn't be read. |
 | `PlatformSource` | How `Platform` was decided: `HostRecord` (read from the server's host record) or `BuildFallback` (VBR 12 or earlier, which runs only on Windows). | `Platform` is empty. |
+
+**`Backups_*.csv`** has one row per backup the restore point collection covers (the `-BackupName` filter applies; tape backups are skipped), plus each one's child backups, each backup once. An empty cell means the value doesn't apply or couldn't be read; the log names any backup that couldn't be read.
+
+| Column | Meaning |
+|---|---|
+| `VbrServer`, `JobName`, `JobType`, `JobId`, `JobLinkState`, `JobExists`, `JobEnabled`, `BackupIsImported`, `BackupPolicyTag`, `PolicyTagJobName`, `RepositoryName`, `RepositoryIsSobr` | As in `RestorePoints_*.csv`. The job columns describe the top-level backup's job, so a child reads its parent's job. |
+| `BackupName`, `BackupId` | The row's own backup. Restore points join on `RestorePoints.PointBackupId` = `BackupId` (`RestorePoints.BackupId` is the top-level backup). |
+| `ParentBackupId` | The parent backup's Id. Empty on a top-level backup. Levels come from this, not from VBR's child flag, which can read False on a real child. |
+| `ParentJobName`, `ParentJobId` | The parent backup's job name and Id. Empty on a top-level backup. |
+| `PointsRead` | `Yes`: restore points read (there may be none). `Error`: reading them failed; the log says why. A hypervisor plug-in backup (AHV, Proxmox, HPE Morpheus VME) reads `Yes` and each of its children has its own value. Any other child takes its parent's value. Empty: not read yet (application plug-in backups, until `RefusedPlugin` is added). |
+| `StorageFileCount` | Storage files under this backup: its own and its children's, each file once. Empty if any of them couldn't be listed. |
+| `BackupSizeBytes` | Total size of those files on disk. |
+| `FullFileCount` | How many of those files are fulls. Plug-in files (`.vab`) read as not full, so plug-in backups can show 0. |
+| `OldestFileTime`, `NewestFileTime` | Creation time (UTC) of the oldest and newest of those files. |
+
+> **To total sizes, filter to rows with an empty `ParentBackupId`.** A parent's storage summary already includes its children's files, so adding child rows counts them twice.
 
 ## Comparing two repositories
 
