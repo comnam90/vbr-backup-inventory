@@ -1036,7 +1036,7 @@ function Get-BackupChainFormat {
 
     # GetPerVmState(): PerVmState reads e.g. 'TruePerVm (JobLvl backup and all child is TruePerVm)'
     # or 'Legacy (JobLvl backup is not TruePerVm container)'; a Legacy state also has SplitState,
-    # e.g. 'SingleStorage (SplitState by actual backup)' (12.3.2.3617, 13.1.2.57, 13.2.0.193).
+    # e.g. 'SingleStorage (SplitState by actual backup)' (12.3.2.3617, 13.2.0.193).
     $pvs = Get-Safe { $Parent.GetPerVmState() }
     $perVm = if ($null -ne $pvs) { Get-Safe { [string]$pvs.PerVmState } } else { $null }
     $split = if ($null -ne $pvs) { Get-Safe { [string]$pvs.SplitState } } else { $null }

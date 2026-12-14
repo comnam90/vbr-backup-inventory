@@ -126,6 +126,8 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **`CBackup.GetPerVmState()` states the chain format directly.** Its `PerVmState` reads `TruePerVm (JobLvl backup and all child is TruePerVm)` or `Legacy (JobLvl backup is not TruePerVm container)`. A legacy chain also has `SplitState`, e.g. `SingleStorage (SplitState by actual backup)`, or `SingleStorage (By worker backup)` on agent backups. (12.3.2.3617)
 - **A single-file chain (format 3) looks like this:** a `Backup` job's top-level backup with no children, `IsTruePerVmContainer` False, `GetPerVmState` `Legacy` / `SingleStorage`, and every storage file holding several `ObjectId`s. `IsMixedSplitVmSingleStorageBackup()` read False. (12.3.2.3617)
 - **Not yet seen:** a per-machine chain with a single metadata file (format 2) (TBC).
+- **`GetPerVmState()` reads the same way on 13.2.0.193** as on 12.3.2.3617, and `IsMixedSplitVmSingleStorageBackup()` read False on every backup sampled there.
+- **`IsTruePerVmContainer` doesn't decide the format; a readable state does.** A `PluginBackupCopyPolicy` parent reads `IsTruePerVmContainer` True with `PerVmState` `Legacy (JobLvl backup is true per vm, but worker backups is not)`, as does one `SimpleBackupCopyPolicy` parent. A top-level `Backup` with the flag False reads `TruePerVm` on one server and `Legacy` / `SingleStorage` on another. (12.3.2.3617, 13.2.0.193) So the collector uses the flag only when `GetPerVmState()` can't be read, and only on VM backup and backup copy jobs.
 
 ## Scale-Out Tiers
 
