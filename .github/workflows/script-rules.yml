@@ -1,0 +1,25 @@
+name: Script rules
+
+# Runs on pull requests only, so pushes outside a PR don't trigger it.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Rules (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # powershell = Windows PowerShell 5.1 (VBR 12), pwsh = PowerShell 7 (VBR 13)
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check hard rules
+        run: ./tests/Test-ScriptRules.ps1
