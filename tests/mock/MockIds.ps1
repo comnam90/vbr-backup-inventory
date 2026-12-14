@@ -28,6 +28,11 @@ $ids = @{
     JobAgent        = 'c1000000-0000-0000-0000-000000000004'   # Job-Agent-01 (Get-VBRComputerBackupJob)
     JobSqlPolicy    = 'c1000000-0000-0000-0000-000000000005'   # Policy-SQL-01 (Get-VBRApplicationBackupJob)
     JobSqlHost      = 'c1000000-0000-0000-0000-000000000006'   # per-host plug-in job of Policy-SQL-01
+    JobNas          = 'c1000000-0000-0000-0000-000000000007'   # Job-NAS-01: GetAll (wrong 7-day option tree) + Get-VBRUnstructuredBackupJob
+    JobAgentManaged = 'c1000000-0000-0000-0000-000000000008'   # Job-Agent-Managed-01: GetAll + Get-VBRComputerBackupJob
+    JobReplica      = 'c1000000-0000-0000-0000-000000000009'   # Job-Replica-01 (retention doesn't apply)
+    JobNasMissing   = 'c1000000-0000-0000-0000-00000000000a'   # Job-NAS-02: GetAll only, NAS cmdlet doesn't return it
+    JobNasOnly      = 'c1000000-0000-0000-0000-00000000000b'   # Job-NAS-03: only Get-VBRUnstructuredBackupJob, long-term off
     JobDeleted      = 'c1000000-0000-0000-0000-0000000000ff'   # named by the orphaned backup; no such job
 
     # Backups
@@ -40,6 +45,9 @@ $ids = @{
     BackupSql       = 'b1000000-0000-0000-0000-000000000007'   # SQL plug-in backup, points refused
     BackupTape      = 'b1000000-0000-0000-0000-000000000008'   # tape backup, skipped
     BackupObjStore  = 'b1000000-0000-0000-0000-000000000009'   # Get-VBRSOBRObjectStorageBackup entry
+    BackupAgent     = 'b1000000-0000-0000-0000-00000000000a'   # Job-Agent-01, EpAgentBackup parent
+    BackupAgentHost = 'b1000000-0000-0000-0000-00000000000b'   # its EpAgentManagement child, listed, IsChildBackup False
+    BackupBroken    = 'b1000000-0000-0000-0000-00000000000c'   # points and storage files both unreadable
 
     # Workloads (ObjectId)
     WlApp           = 'f1000000-0000-0000-0000-000000000001'   # vm-app-01
@@ -65,6 +73,8 @@ $ids = @{
     StorageShadow   = 'e1000000-0000-0000-0000-0000000000c2'   # capacity-tier shadow of the app full
     StorageSqlFull  = 'e1000000-0000-0000-0000-000000000101'
     StorageSqlLog   = 'e1000000-0000-0000-0000-000000000102'
+    StorageAgentFull = 'e1000000-0000-0000-0000-000000000201'  # host-agent-01 files in the agent child
+    StorageAgentInc  = 'e1000000-0000-0000-0000-000000000202'
 
     # Host records (Get-VBRServer). The backup server's fixed host Id is VBR's own, not synthetic.
     HostBackupServer = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'   # the backup server's fixed host Id
