@@ -116,6 +116,12 @@ function Get-VBRRestorePoint {
     if (-not $PSBoundParameters.ContainsKey('Backup')) {
         Add-MockCall 'Get-VBRRestorePoint (all)'
         if ($global:MockVbr.SweepError) { throw $global:MockVbr.SweepError }
+        # SweepOmitsRefused: as on 13.2.0.193, the call succeeds and just leaves out the points
+        # of the backups -Backup refuses. Otherwise it throws while any backup is refused.
+        if ($global:MockVbr.SweepOmitsRefused) {
+            foreach ($p in $global:MockVbr.Points) { if (-not $global:MockVbr.RefusedBackups.ContainsKey([string]$p.BackupId)) { $p } }
+            return
+        }
         foreach ($k in $global:MockVbr.RefusedBackups.Keys) { throw ('Mock sweep failed: ' + $global:MockVbr.RefusedBackups[$k]) }
         foreach ($p in $global:MockVbr.Points) { $p }
         return

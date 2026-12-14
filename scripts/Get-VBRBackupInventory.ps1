@@ -1160,10 +1160,86 @@ $unknownCtx = [pscustomobject]@{
     CapExtents = @(); ArchExtents = @()
 }
 
-# All points first, as vHC does: one unscoped Get-VBRRestorePoint call. It fails as a whole when
-# any backup can't be read (an application plug-in or encrypted backup), so on plug-in servers
-# the per-backup read below is the main path. The path taken goes to the log and the probe file.
-# Mock-tested only (no lab run yet): the sweep and the per-point labelling need a lab rerun.
+# One backup's restore points through Get-VBRRestorePoint -Backup, for the per-backup fallback
+# and for a backup the sweep left out. Sets its PointsRead (Yes, RefusedPlugin or Error; a
+# hypervisor plug-in parent's children get their own) and adds its points, de-duplicated on the
+# point Id, to $pointPairs with the backup as the enumerated one.
+function Read-BackupPoints {
+    param($backup)
+    $backupId = Get-Safe { [string]$backup.Id }
+
+    $points = $null
+    $refusedMessage = $null
+    try {
+        $points = @(Get-VBRRestorePoint -Backup $backup -WarningAction SilentlyContinue)
+    } catch {
+        $refusedMessage = [string]$_.Exception.Message
+    }
+    if ($null -ne $refusedMessage) {
+        if ($refusedMessage -match 'enterprise application plug-in') { $pluginBackups.Add($backup) }
+
+        # Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME; JobType VmbApiPolicyTempJob)
+        # are refused like application plug-ins, with the same message, but each per-VM child
+        # reads normally and returns ordinary points with BackupId = the child. Decided on the
+        # parent's JobType, not the message: application plug-ins have no readable children.
+        # Verified: Proxmox 13.1.2.57, Morpheus 13.2.0.193 (child BackupSize sum matches the
+        # points' sum de-duplicated on StorageId); AHV with data TBC. IsPluginBackup is False on
+        # these, so it isn't used.
+        if ((Get-Safe { [string]$backup.JobType }) -ne 'VmbApiPolicyTempJob') {
+            Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read: $refusedMessage" 'WARNING'
+            # RefusedPlugin: application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) and
+            # plug-in backup copies, whose points VBR won't list; their files go to StorageFiles.
+            # Decided on the refusal message (13.2.0.193 lab: every refused backup of these types).
+            if ($backupId) { $pointsReadById[$backupId] = if ($refusedMessage -match 'enterprise application plug-in') { 'RefusedPlugin' } else { 'Error' } }
+            return
+        }
+        $childMap = Get-ChildBackupMap $backup
+        if ($childMap.Count -eq 0) {
+            Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read and it has no child backups: $refusedMessage" 'WARNING'
+            if ($backupId) { $pointsReadById[$backupId] = 'Error' }
+            return
+        }
+        Write-Log "Backup '$($backup.Name)' [$($backup.Id)] is a hypervisor plug-in backup: reading its restore points through $($childMap.Count) child backups."
+        $childPoints = [System.Collections.Generic.List[object]]::new()
+        $anyChildRead = $false
+        foreach ($childId in @($childMap.Keys)) {
+            $child = $childMap[$childId]
+            # Each child in its own try: one unreadable child never stops the run or its siblings.
+            try {
+                foreach ($cp in @(Get-VBRRestorePoint -Backup $child -WarningAction SilentlyContinue)) { if ($null -ne $cp) { $childPoints.Add($cp) } }
+                $pointsReadById[$childId] = 'Yes'   # Backups_*.csv PointsRead
+                $anyChildRead = $true
+            } catch {
+                $pointsReadById[$childId] = 'Error'
+                Write-Log "Child backup '$(Get-Safe { [string]$child.Name })' [$(Get-Safe { [string]$child.Id })] of '$($backup.Name)' skipped, restore points could not be read: $($_.Exception.Message)" 'WARNING'
+            }
+        }
+        # The points' BackupId is the child, so the loop below labels them from the child's
+        # context, whose GetParentOrThis() gives BackupId = parent and the parent's job.
+        $points = @($childPoints)
+        # The parent reads Yes when at least one child was read (the children carry their own
+        # values), Error when none could be.
+        if (-not $anyChildRead) {
+            if ($backupId) { $pointsReadById[$backupId] = 'Error' }
+            return
+        }
+    }
+    if ($backupId) { $pointsReadById[$backupId] = 'Yes' }
+
+    # Rows are built below, once every backup has been read.
+    foreach ($rp in $points) {
+        if ($null -eq $rp) { continue }
+        $rpId = Get-Safe { [string]$rp.Id }
+        if ($rpId -and -not $seen.Add($rpId)) { continue }   # parent backups can list children's points too
+        $pointPairs.Add(@{ Rp = $rp; Enum = $backup })
+    }
+}
+
+# All points first, as vHC does: one unscoped Get-VBRRestorePoint call. vHC saw it fail as a
+# whole when a backup can't be read; then every backup is read on its own below. On 13.2.0.193
+# it succeeded with application plug-in backups present and left their points out, so the sweep
+# path reads those backups on their own too. It ran on 12.3.2.3617, 13.1.2.57 and 13.2.0.193.
+# The path taken goes to the log and the probe file.
 $rpPath = $null
 $sweepError = $null
 $sweepPoints = $null
@@ -1176,14 +1252,34 @@ if ($null -eq $sweepError) {
         if ($rpId -and -not $seen.Add($rpId)) { continue }
         $pointPairs.Add(@{ Rp = $rp; Enum = $null })
     }
-    # PointsRead: every backup the sweep covers reads Yes, one with no points included (its
-    # children take its value). Backups reached only through their points get Yes below.
+    # The sweep leaves out the points of backups VBR won't list them for, without failing: on
+    # 13.2.0.193 it returned no point of the application plug-in backups (SQL Server, Oracle RMAN,
+    # SAP HANA) that Get-VBRRestorePoint -Backup refuses. So a listed backup is covered only when
+    # a point names it or one of its children. One the sweep didn't cover is read on its own
+    # when it holds files or they can't be listed (refused: RefusedPlugin, its files go to
+    # StorageFiles); with no files it has no points and reads Yes. Not read on its own otherwise: -Backup on an empty backup
+    # returns every point on the server (13.1.2.57).
+    $sweepCount = $pointPairs.Count
+    $coveredIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($pair in @($pointPairs)) {
+        $pbid = Get-Safe { [string]$pair.Rp.BackupId }
+        if (-not $pbid -or $coveredIds.Contains($pbid)) { continue }
+        [void]$coveredIds.Add($pbid)
+        $pb = Get-PointBackup $pair.Rp $pbid
+        $parentId = Get-Safe { [string]$pb.GetParentOrThis().Id }
+        if ($parentId) { [void]$coveredIds.Add($parentId) }
+    }
+    $sweepRead = 0
     foreach ($backup in $backups) {
         if (Test-TapeBackup $backup) { continue }
         $backupId = Get-Safe { [string]$backup.Id }
-        if ($backupId) { $pointsReadById[$backupId] = 'Yes' }
+        if (-not $backupId) { continue }
+        if ($coveredIds.Contains($backupId)) { $pointsReadById[$backupId] = 'Yes'; continue }
+        $fileCount = Get-Safe { @($backup.GetAllStorages() | Where-Object { $null -ne $_ }).Count }
+        # Files that can't be listed: read it too, so an unreadable backup isn't taken for empty.
+        if ($null -eq $fileCount -or $fileCount -gt 0) { Read-BackupPoints $backup; $sweepRead++ } else { $pointsReadById[$backupId] = 'Yes' }
     }
-    Write-Log "Restore points: read every point in one call (sweep): $($pointPairs.Count) points."
+    Write-Log "Restore points: read every point in one call (sweep): $sweepCount points; $sweepRead backups with files but no points read on their own, $($pointPairs.Count - $sweepCount) points more."
 } else {
     $rpPath = 'fallback'
     Write-Log "Restore points: the one-call read failed, reading backup by backup instead: $sweepError"
@@ -1193,74 +1289,7 @@ if ($null -eq $sweepError) {
 
         # Tape-held backups are left out of every file (Test-TapeBackup).
         if (Test-TapeBackup $backup) { continue }
-
-        $backupId = Get-Safe { [string]$backup.Id }
-
-        $points = $null
-        $refusedMessage = $null
-        try {
-            $points = @(Get-VBRRestorePoint -Backup $backup -WarningAction SilentlyContinue)
-        } catch {
-            $refusedMessage = [string]$_.Exception.Message
-        }
-        if ($null -ne $refusedMessage) {
-            if ($refusedMessage -match 'enterprise application plug-in') { $pluginBackups.Add($backup) }
-
-            # Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME; JobType VmbApiPolicyTempJob)
-            # are refused like application plug-ins, with the same message, but each per-VM child
-            # reads normally and returns ordinary points with BackupId = the child. Decided on the
-            # parent's JobType, not the message: application plug-ins have no readable children.
-            # Verified: Proxmox 13.1.2.57, Morpheus 13.2.0.193 (child BackupSize sum matches the
-            # points' sum de-duplicated on StorageId); AHV with data TBC. IsPluginBackup is False on
-            # these, so it isn't used.
-            if ((Get-Safe { [string]$backup.JobType }) -ne 'VmbApiPolicyTempJob') {
-                Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read: $refusedMessage" 'WARNING'
-                # RefusedPlugin: application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) and
-                # plug-in backup copies, whose points VBR won't list; their files go to StorageFiles.
-                # Decided on the refusal message (13.2.0.193 lab: every refused backup of these types).
-                if ($backupId) { $pointsReadById[$backupId] = if ($refusedMessage -match 'enterprise application plug-in') { 'RefusedPlugin' } else { 'Error' } }
-                continue
-            }
-            $childMap = Get-ChildBackupMap $backup
-            if ($childMap.Count -eq 0) {
-                Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read and it has no child backups: $refusedMessage" 'WARNING'
-                if ($backupId) { $pointsReadById[$backupId] = 'Error' }
-                continue
-            }
-            Write-Log "Backup '$($backup.Name)' [$($backup.Id)] is a hypervisor plug-in backup: reading its restore points through $($childMap.Count) child backups."
-            $childPoints = [System.Collections.Generic.List[object]]::new()
-            $anyChildRead = $false
-            foreach ($childId in @($childMap.Keys)) {
-                $child = $childMap[$childId]
-                # Each child in its own try: one unreadable child never stops the run or its siblings.
-                try {
-                    foreach ($cp in @(Get-VBRRestorePoint -Backup $child -WarningAction SilentlyContinue)) { if ($null -ne $cp) { $childPoints.Add($cp) } }
-                    $pointsReadById[$childId] = 'Yes'   # Backups_*.csv PointsRead
-                    $anyChildRead = $true
-                } catch {
-                    $pointsReadById[$childId] = 'Error'
-                    Write-Log "Child backup '$(Get-Safe { [string]$child.Name })' [$(Get-Safe { [string]$child.Id })] of '$($backup.Name)' skipped, restore points could not be read: $($_.Exception.Message)" 'WARNING'
-                }
-            }
-            # The points' BackupId is the child, so the loop below labels them from the child's
-            # context, whose GetParentOrThis() gives BackupId = parent and the parent's job.
-            $points = @($childPoints)
-            # The parent reads Yes when at least one child was read (the children carry their own
-            # values), Error when none could be.
-            if (-not $anyChildRead) {
-                if ($backupId) { $pointsReadById[$backupId] = 'Error' }
-                continue
-            }
-        }
-        if ($backupId) { $pointsReadById[$backupId] = 'Yes' }
-
-        # Rows are built below, once every backup has been read.
-        foreach ($rp in $points) {
-            if ($null -eq $rp) { continue }
-            $rpId = Get-Safe { [string]$rp.Id }
-            if ($rpId -and -not $seen.Add($rpId)) { continue }   # parent backups can list children's points too
-            $pointPairs.Add(@{ Rp = $rp; Enum = $backup })
-        }
+        Read-BackupPoints $backup
     }
     Write-Log "Restore points: read backup by backup (per-backup fallback): $($pointPairs.Count) points."
 }

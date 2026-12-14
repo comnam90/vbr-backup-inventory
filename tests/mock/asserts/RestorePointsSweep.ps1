@@ -2,7 +2,7 @@
 # Get-VBRRestorePoint call. Runs inside tests/Test-Collector.ps1 with $run and $ids.
 
 Assert-True ($run.Probe -match '==== Restore point path: sweep \(15 points\)') 'probe names the sweep path and its point count'
-Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Restore points: read every point in one call \(sweep\): 15 points\.$' }).Count -eq 1) 'log names the sweep path'
+Assert-True (@($run.Log | Where-Object { $_ -match '\[INFO\] Restore points: read every point in one call \(sweep\): 15 points; \d+ backups with files but no points read on their own, 0 points more\.$' }).Count -eq 1) 'log names the sweep path'
 Assert-True (@($run.Calls) -contains 'Get-VBRRestorePoint (all)') 'the unscoped call was made'
 
 # 12 default points + the stray point; the 2 tape-held points are left out.

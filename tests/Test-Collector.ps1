@@ -98,6 +98,9 @@ $scenarios = @(
     # A job target no cmdlet lists (a Vault Archive repository), found through
     # CBackupRepository.Get. Adds a job, so the default counts don't apply.
     @{ Name = 'ArchiveRepository'; Asserts = @('RepositoriesArchive') }
+    # The sweep succeeds but leaves out refused plug-in backups' points (13.2.0.193): the
+    # default world's refused backups and StorageFiles must come out as on the per-backup path.
+    @{ Name = 'Sweep-OmitsRefused'; Asserts = @('BackupsSweepOmitsRefused', 'StorageFiles') }
     @{ Name = 'Sweep'; Asserts = @('RestorePointsSweep') }
     @{ Name = 'Sweep-NameFilter'; Asserts = @('RestorePointsSweepNameFilter') }
     @{ Name = 'TapeBackup-Unreadable'; Asserts = @('TapeBackupUnreadable') }
