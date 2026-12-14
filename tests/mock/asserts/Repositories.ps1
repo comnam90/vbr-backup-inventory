@@ -5,7 +5,12 @@ Assert-HeaderStartsWith $run.Files.Repo @('Kind', 'Name', 'Id', 'Type', 'Sobr',
     'CapacityTierEnabled', 'CapacityTierCopy', 'CapacityTierMove', 'OperationalRestoreDays',
     'CapacityOverrideEnabled', 'CapacityOverrideThresholdPct', 'ArchiveTierEnabled', 'ArchiveTierCopy',
     'ArchiveTierMove', 'ArchiveOlderThanDays', 'CostOptimizedArchive', 'ArchiveFullBackupMode',
-    'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled', 'IsVault') 'Repositories'
+    'CapacityTierEncryptionEnabled', 'ArchiveTierEncryptionEnabled',
+    'ImmutabilityEnabled', 'ImmutabilityDays', 'ImmutabilityMode', 'ExtentStatus', 'SizeLimitGB',
+    'IsVault', 'StandaloneEncryptionEnabled') 'Repositories'
+# Access permission users, types and keys are never collected.
+$repoHeader = @(Get-CsvHeader $run.Files.Repo)
+foreach ($c in 'Users', 'PermissionType', 'EncryptionKey') { Assert-True (-not ($repoHeader -contains $c)) "Repositories has no $c column" }
 Assert-Equal 9 $run.Repo.Count 'Repositories row count'
 
 # SOBR tier columns, empty on every row that isn't a SOBR.
@@ -16,6 +21,24 @@ $tierEmpty = [ordered]@{
     CapacityTierEncryptionEnabled = $null; ArchiveTierEncryptionEnabled = $null
 }
 function Join-Expected { param($A, $B) $o = [ordered]@{}; foreach ($k in $A.Keys) { $o[$k] = $A[$k] }; foreach ($k in $B.Keys) { $o[$k] = $B[$k] }; $o }
+
+# Immutability, status, size limit and standalone encryption by row (#35).
+# Repo-Local-01: immutability settings and access permissions both throw (unreadable: empty).
+# Repo-Copy-01: hardened, immutable 30 days; standalone encryption on.
+# Extent-Perf-01: VBR 12 shaped settings (no ImmutabilityMode), immutability off, in maintenance.
+# Cap-Object-01: object repository with an explicit flag (True), 2048 GiB limit.
+# Arch-Glacier-01: explicit flag False with a 90-day period (Days empty).
+# Vault-Perf-01: settings on, 7 days. Vault-Cap-01: no flag, 14-day period (True), limit off.
+$immSobr = [ordered]@{ ImmutabilityEnabled = $null; ImmutabilityDays = $null; ImmutabilityMode = $null; ExtentStatus = $null; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoLocal) ([ordered]@{ ImmutabilityEnabled = $null; ImmutabilityDays = $null; ImmutabilityMode = $null; ExtentStatus = $null; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'simple repository: unreadable immutability and permissions'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoCopy) ([ordered]@{ ImmutabilityEnabled = 'True'; ImmutabilityDays = '30'; ImmutabilityMode = 'ByRetentionSettings'; ExtentStatus = $null; SizeLimitGB = $null; StandaloneEncryptionEnabled = 'True' }) 'hardened repository immutability'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.PerfExtent) ([ordered]@{ ImmutabilityEnabled = 'False'; ImmutabilityDays = $null; ImmutabilityMode = $null; ExtentStatus = 'Maintenance'; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'performance extent immutability (VBR 12 shape)'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.CapExtent) ([ordered]@{ ImmutabilityEnabled = 'True'; ImmutabilityDays = '30'; ImmutabilityMode = 'RepositoryRetention'; ExtentStatus = 'Normal'; SizeLimitGB = '2048'; StandaloneEncryptionEnabled = $null }) 'capacity extent with flag and size limit'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.ArchExtent) ([ordered]@{ ImmutabilityEnabled = 'False'; ImmutabilityDays = $null; ImmutabilityMode = 'BackupRetention'; ExtentStatus = 'Normal'; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'archive extent with flag off and a period'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) ([ordered]@{ ImmutabilityEnabled = 'True'; ImmutabilityDays = '7'; ImmutabilityMode = 'ByRepositorySettings'; ExtentStatus = 'Normal'; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'Vault performance extent immutability'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultCapExtent) ([ordered]@{ ImmutabilityEnabled = 'True'; ImmutabilityDays = '14'; ImmutabilityMode = 'BackupRetention'; ExtentStatus = 'Normal'; SizeLimitGB = $null; StandaloneEncryptionEnabled = $null }) 'Vault capacity extent: period without a flag'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) $immSobr 'SOBR row: no immutability or status'
+Assert-Row (Find-Row $run.Repo 'Id' $ids.SobrVault) $immSobr 'Vault SOBR row: no immutability or status'
 
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoLocal) (Join-Expected ([ordered]@{ Kind = 'Repository'; Name = 'Repo-Local-01'; Type = 'WinLocal'; Sobr = $null; IsVault = 'False' }) $tierEmpty) 'simple repository'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoCopy) (Join-Expected ([ordered]@{ Kind = 'Repository'; Name = 'Repo-Copy-01'; Type = 'LinuxHardened'; Sobr = $null; IsVault = 'False' }) $tierEmpty) 'copy target repository'

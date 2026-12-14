@@ -15,6 +15,7 @@ $global:MockVbr = @{
     ScaleOut             = (New-Object System.Collections.Generic.List[object])
     CapacityExtents      = @{}           # SOBR Id -> capacity extents
     ArchiveExtents       = @{}           # SOBR Id -> archive extents
+    EPPermissions        = @{}           # repository Id -> Get-VBREPPermission result ('throw' to throw)
     TypedJobs            = @{}           # cmdlet name -> jobs it returns
     LegacyCopySources    = @{}           # copy job Id -> source jobs
     Backups              = (New-Object System.Collections.Generic.List[object])   # what Get-VBRBackup lists

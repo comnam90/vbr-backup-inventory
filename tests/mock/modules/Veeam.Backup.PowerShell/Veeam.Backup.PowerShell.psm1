@@ -60,6 +60,14 @@ function Get-VBRCapacityExtent {
     $global:MockVbr.CapacityExtents[[string]$Repository.Id]
 }
 
+function Get-VBREPPermission {
+    [CmdletBinding()] param($Repository)
+    Add-MockCall 'Get-VBREPPermission'
+    $p = $global:MockVbr.EPPermissions[[string]$Repository.Id]
+    if ($p -is [string] -and $p -eq 'throw') { throw 'mock: access permissions unreadable' }
+    $p
+}
+
 function Get-VBRArchiveExtent {
     [CmdletBinding()] param($Repository)
     Add-MockCall 'Get-VBRArchiveExtent'

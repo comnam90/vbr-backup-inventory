@@ -98,8 +98,14 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `ArchiveTierCopy`, `ArchiveTierMove` | SOBR | As for the capacity tier: `False` whenever the archive tier is off. Empty on VBR 12, which doesn't report them. |
 | `ArchiveOlderThanDays` | SOBR | GFS backups older than this many days go to the archive tier. Empty when the archive tier is off. |
 | `CostOptimizedArchive`, `ArchiveFullBackupMode` | SOBR | The archive tier's cost-optimised storage and full-backup-only settings. |
-| `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Each tier's own encryption setting. |
+| `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Each tier's own encryption setting. A restore point's `IsEncrypted` is its job's encryption, not this. |
+| `ImmutabilityEnabled` | Repositories and extents | `True` when backups are locked. Object storage repositories with an immutability flag use that flag, even when a period is set. A Vault capacity extent has no flag and reads `True` when it has a period. Others use the repository's immutability settings. Empty on SOBR rows and when the setting couldn't be read. |
+| `ImmutabilityDays` | Repositories and extents | Days backups are locked. Only filled when `ImmutabilityEnabled` is `True`. |
+| `ImmutabilityMode` | Repositories and extents | As VBR reports it, for example `ByRepositorySettings` or `ByRetentionSettings` on block repositories and `RepositoryRetention` or `BackupRetention` on object storage. Filled even when immutability is off. Empty on VBR 12, which doesn't report it. |
+| `ExtentStatus` | Extents | As VBR reports it, for example `Normal` or `Maintenance`. `Sealed` is expected but not yet seen. Empty on other rows. |
+| `SizeLimitGB` | Capacity extents | The capacity tier's size limit in GiB. Empty when no limit is set, and on other rows. |
 | `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows; empty when the type couldn't be read. |
+| `StandaloneEncryptionEnabled` | Repositories | `True` when the repository encrypts standalone agent and plug-in backups stored in it (the repository's access permissions). Empty on SOBR and extent rows, and when it couldn't be read. Who has access is not collected. |
 
 **`BackupServer_*.csv`** describes the VBR server, never the machine the collector runs on.
 
