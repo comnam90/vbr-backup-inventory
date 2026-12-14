@@ -64,8 +64,8 @@
     Optional: limit collection to backups whose name matches (wildcards allowed). The child
     backups of a matching backup are included too, whatever their own names, and so is every
     backup a collected restore point belongs to (Get-VBRRestorePoint can return other backups'
-    points), so each RestorePoints row joins to a Backups row. Locked rows from
-    Get-VBREncryptedBackup ignore the filter.
+    points), so each RestorePoints row joins to a Backups row. Locked backups from
+    Get-VBREncryptedBackup are filtered on their name like listed backups.
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1
@@ -1128,10 +1128,12 @@ foreach ($backup in $backups) {
                     foreach ($kb in @($pb, (Get-Safe { $pb.GetParentOrThis() }))) {
                         $kbId = Get-Safe { [string]$kb.Id }
                         if ($kbId -and -not $pointBackupsById.Contains($kbId)) { $pointBackupsById[$kbId] = $kb }
+                        # Its chain's points were read (through this backup): Yes, unless it has a
+                        # value of its own. Covers the parent too, which may never be enumerated.
+                        if ($kbId -and -not $pointsReadById.ContainsKey($kbId)) { $pointsReadById[$kbId] = 'Yes' }
                     }
                 }
             }
-            # Its points were read (through this backup): Yes, unless it has a value of its own.
             if (-not $pointsReadById.ContainsKey($pointBackupId)) { $pointsReadById[$pointBackupId] = 'Yes' }
             $pctx = $contextByBackupId[$pointBackupId]
             if ($pctx -and ($pctx.Resolved -or -not $enumCtx.Resolved)) { $ctx = $pctx }
@@ -1605,8 +1607,8 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.ParentJobName    = if ($bkParentCtx) { $bkParentCtx.JobName } else { $null }
     $bkRow.ParentJobId      = if ($bkParentCtx) { $bkParentCtx.JobId } else { $null }
     # Yes = restore points read (possibly none), Error = Get-VBRRestorePoint threw. A backup whose
-    # points came back while another backup was read reads Yes; a child not enumerated itself
-    # takes its parent's value. Mock-tested only (no lab run yet).
+    # points came back while another backup was read reads Yes, and so does its GetParentOrThis();
+    # a child not enumerated itself takes its parent's value. Mock-tested only (no lab run yet).
     $bkRow.PointsRead       = Get-BackupPointsRead $bkId
 
     # ---- #37 retention: the Jobs retention columns (same names and meaning) and RetentionSource
@@ -1695,15 +1697,18 @@ foreach ($bkId in @($bkById.Keys)) {
 # BackupName come from Id and Name (their Ids appear in no other Backups or RestorePoints row);
 # Path isn't mapped. Known cells besides: BackupIsImported True (the cmdlet returns imported
 # backups only) and RetentionSource None (imported, as Get-BackupRetention). Every other cell
-# is empty (unknown). No StorageFiles rows: there is no known way to list their files. The
-# cmdlet missing or throwing adds no rows.
+# is empty (unknown). The -BackupName filter applies to their Name. No StorageFiles rows: there
+# is no known way to list their files. The cmdlet missing or throwing adds no rows.
 foreach ($lk in @(Get-Safe { Get-VBREncryptedBackup -WarningAction SilentlyContinue })) {
     if ($null -eq $lk) { continue }
+    $lkName = Get-Safe { $n = $lk.Name; if ($n) { [string]$n } else { $null } }
+    # -BackupName applies as to listed backups: a name that matches no pattern (or can't be read) is left out.
+    if ($BackupName -and @($BackupName | Where-Object { $lkName -like $_ }).Count -eq 0) { continue }
     $lkRow = [ordered]@{}
     foreach ($c in $backupHeader) { $lkRow[$c] = $null }
     $lkRow.VbrServer        = $serverName
     $lkRow.BackupIsImported = $true
-    $lkRow.BackupName       = Get-Safe { $n = $lk.Name; if ($n) { [string]$n } else { $null } }
+    $lkRow.BackupName       = $lkName
     $lkRow.BackupId         = Get-Safe { $v = [string]$lk.Id; if ($v -and $v -ne [string][guid]::Empty) { $v.ToLowerInvariant() } else { $null } }
     $lkRow.PointsRead       = 'Locked'
     $lkRow.RetentionSource  = 'None'

@@ -76,6 +76,8 @@ $scenarios = @(
     @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
     # Get-VBREncryptedBackup throws (#43): the run completes with no Locked rows.
     @{ Name = 'LockedBackups-Unreadable'; Asserts = @('LockedBackupsUnreadable', 'Log') }
+    # -BackupName applies to Locked rows as to any listed backup (#43, lab findings on PR #45).
+    @{ Name = 'LockedBackups-NameFilter'; Asserts = @('LockedBackupsNameFilter') }
     # Application policy matched by name (#42): standalone, no matching policy, case-only
     # difference, no prefix, unreadable IsStandalone. Adds jobs, so the Log job count doesn't apply.
     @{ Name = 'PolicyByName'; Asserts = @('BackupsPolicyByName') }

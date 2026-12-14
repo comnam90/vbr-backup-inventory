@@ -15,13 +15,13 @@ Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointStrayReplVm) ([ordered]@
     BackupId = $ids.BackupStrayRepl; PointBackupId = $ids.BackupStrayReplVm; JobLinkState = 'JobNotFound' }) 'stray replica point'
 
 # Their backups get rows; a backup whose points were read through another backup reads Yes, so
-# its files aren't listed again in StorageFiles. The replica parent (reached as the child's
-# GetParentOrThis()) was never read itself: empty.
+# its files aren't listed again in StorageFiles. So does the replica parent, reached only as the
+# child's GetParentOrThis(): its chain's points were read (PointsRead is never empty).
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupStrayOrphan) ([ordered]@{
     BackupName = 'Stray-Orphan-01'; JobLinkState = 'NoJob'; ParentBackupId = $null; PointsRead = 'Yes'
     StorageFileCount = '1'; BackupSizeBytes = '4294967296'; RetentionSource = 'Unknown' }) 'stray orphaned backup'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupStrayRepl) ([ordered]@{
-    BackupName = 'Stray-Replica-01'; JobLinkState = 'JobNotFound'; ParentBackupId = $null; PointsRead = $null
+    BackupName = 'Stray-Replica-01'; JobLinkState = 'JobNotFound'; ParentBackupId = $null; PointsRead = 'Yes'
     StorageFileCount = '1'; BackupSizeBytes = '3221225472' }) 'stray replica parent covers its child'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupStrayReplVm) ([ordered]@{
     BackupName = 'Stray-Replica-01 - vm-repl-01'; ParentBackupId = $ids.BackupStrayRepl; PointsRead = 'Yes'
