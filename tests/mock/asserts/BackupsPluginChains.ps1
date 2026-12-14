@@ -41,6 +41,7 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureDup) ([ordered]@{
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternal) ([ordered]@{
     Kind = 'ExternalRepository'; Name = 'External-Azure-01'; Type = 'AzureBlob'; Sobr = $null }) 'external repository row'
 Assert-Equal 1 @($run.Repo | Where-Object { $_.Id -eq $ids.RepoExternal }).Count 'external repository listed once'
+Assert-Equal 1 @($run.Calls | Where-Object { $_ -eq 'Get-VBRExternalRepository' }).Count 'Get-VBRExternalRepository called once'
 
 # ---- Probe section.
 Assert-True ($run.Probe -match '==== External repositories: Get-VBRExternalRepository returned 1') 'probe dumps the external repositories'

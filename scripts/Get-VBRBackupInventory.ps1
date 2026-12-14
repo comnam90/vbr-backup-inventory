@@ -562,8 +562,12 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
 # only): Name, Id and Type are read where they exist, anything unreadable stays empty. A missing
 # cmdlet or an error adds no rows.
 $extRepos = @()
+$extReposError = $null   # the error message, for the probe; $null when the cmdlet ran
 try { $extRepos = @(Get-VBRExternalRepository -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
-catch { Write-Log "External repositories not listed (Get-VBRExternalRepository): $($_.Exception.Message)" }
+catch {
+    $extReposError = $_.Exception.Message
+    Write-Log "External repositories not listed (Get-VBRExternalRepository): $extReposError"
+}
 foreach ($er in $extRepos) {
     $erId = Get-Safe { $v = [string]$er.Id; if ($v -and $v -ne [string][guid]::Empty) { $v } else { $null } }
     if ($erId -and $repoById.ContainsKey($erId)) { continue }
@@ -2999,8 +3003,10 @@ Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
     # Get-VBRExternalRepository has never run in a lab: its objects, the repository Ids no listing
     # or CBackupRepository.Get resolved (and whether an external repository has that Id), and the
     # raw job objects LinkedByName backups were matched to, to confirm what links them.
-    $extList = @(Get-Safe { Get-VBRExternalRepository -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
-    [void]$probe.AppendLine("==== External repositories: Get-VBRExternalRepository returned $($extList.Count)")
+    # The list read for Repositories_*.csv (region Repository map), not a second call.
+    $extList = @($extRepos)
+    if ($extReposError) { [void]$probe.AppendLine("==== External repositories: Get-VBRExternalRepository unreadable: $extReposError") }
+    else { [void]$probe.AppendLine("==== External repositories: Get-VBRExternalRepository returned $($extList.Count)") }
     foreach ($x in ($extList | Select-Object -First 3)) {
         [void]$probe.AppendLine("-- type $(Get-Safe { $x.GetType().FullName })")
         [void]$probe.AppendLine((Get-Safe { $x | Format-ProbeDump }))
