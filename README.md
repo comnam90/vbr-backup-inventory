@@ -68,10 +68,10 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 
 | File | Contents |
 |---|---|
-| `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). `BackupId` is the top-level backup and `PointBackupId` the backup holding the point (a per-VM child for per-machine chains). AHV, Proxmox and HPE Morpheus VME backups are read through their per-VM child backups, so they have rows like VMware and Hyper-V backups. Application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) have no rows. |
+| `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, encryption, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). `BackupId` is the top-level backup and `PointBackupId` the backup holding the point (a per-VM child for per-machine chains). AHV, Proxmox and HPE Morpheus VME backups are read through their per-VM child backups, so they have rows like VMware and Hyper-V backups. Application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) have no rows. |
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
 | `Jobs_*.csv` | Every job, whether it's enabled, and its retention settings. |
-| `Backups_*.csv` | One row per backup object, parents and children: job link, parent, whether its restore points could be read, and a summary of its storage files. Columns below. |
+| `Backups_*.csv` | One row per backup object, parents and children: job link, parent, whether its restore points could be read, and a summary of its storage files, including how many are encrypted. Columns below. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
@@ -142,8 +142,18 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `BackupSizeBytes` | Total size of those files on disk. |
 | `FullFileCount` | How many of those files are fulls. Plug-in files (`.vab`) read as not full, so plug-in backups can show 0. |
 | `OldestFileTime`, `NewestFileTime` | Creation time (UTC) of the oldest and newest of those files. |
+| `EncryptionRollup` | Whether the job encrypted those files, from each file's own flag: `None`, `Partial` or `All`. `Partial` under a job that encrypts now means encryption was switched on partway, so the older files aren't encrypted. Empty when there are no files, or when any file or its flag couldn't be read. |
+| `EncryptedFileCount` | How many of those files are encrypted. `0` when there are no files; empty when any file or its flag couldn't be read. |
 
 > **To total sizes, filter to rows with an empty `ParentBackupId`.** A parent's storage summary already includes its children's files, so adding child rows counts them twice.
+
+**`RestorePoints_*.csv`** columns added since the first release (the file table above describes the rest):
+
+| Column | Values |
+|---|---|
+| `IsEncrypted` | `True` when the job encrypted this point's own backup file, else `False`. Empty when the file or its flag couldn't be read. |
+
+> **Read `IsEncrypted` together with the capacity tier's encryption.** A point copied or moved to the capacity tier keeps the job's value: an unencrypted backup offloaded to an encrypted capacity tier reads `False`. Check `CapacityTierEncryptionEnabled` on the SOBR row in `Repositories_*.csv`.
 
 ## Comparing two repositories
 

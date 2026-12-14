@@ -9,7 +9,9 @@ Assert-HeaderStartsWith $run.Files.Rp @(
     'CreationTimeUtc', 'CreationTimeLocal', 'StorageCreationUtc', 'PointType', 'GfsPeriod', 'GfsDates',
     'IsShadowArchive', 'IsImmutable', 'ImmutableTillUtc', 'OnPerformanceTier', 'OnCapacityTier', 'CapacityExtent',
     'OnArchiveTier', 'ArchiveExtent', 'IsAvailable', 'IsCorrupted', 'IsConsistent', 'HealthStatus', 'StorageId',
-    'BackupSizeBytes', 'DataSizeBytes', 'DedupRatio', 'CompressRatio', 'SourceSizeBytes', 'StorageFile') 'RestorePoints'
+    'BackupSizeBytes', 'DataSizeBytes', 'DedupRatio', 'CompressRatio', 'SourceSizeBytes', 'StorageFile',
+    # #38
+    'IsEncrypted') 'RestorePoints'
 
 # 4 vm-app-01 + 2 vm-db-01 + 2 copies + 1 imported + 1 orphaned + 2 ahv-vm-01. The SQL plug-in
 # backup is refused and the tape backup skipped, so neither has rows.
@@ -32,6 +34,7 @@ Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAppFull) ([ordered]@{
     IsAvailable = 'True'; IsCorrupted = 'False'; IsConsistent = 'True'; HealthStatus = 'Ok'
     StorageId = 'e1000000-0000-0000-0000-000000000002'; BackupSizeBytes = '22548578304'; DataSizeBytes = '55834574848'
     DedupRatio = '50'; CompressRatio = '80'; SourceSizeBytes = '107374182400'; StorageFile = 'vm-app-01D2026-11-01T220000_C3D4.vbk'
+    IsEncrypted = 'False'
 }) 'vm-app-01 full (performance + capacity)'
 
 Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAppYearly) ([ordered]@{
@@ -94,3 +97,9 @@ Assert-Row (Find-Row $run.ObjectStore 'Id' $ids.OsPointCap) ([ordered]@{
 Assert-Row (Find-Row $run.ObjectStore 'Id' $ids.OsPointArch) ([ordered]@{
     Tier = 'Archive'; MatchedRestorePointId = $ids.PointAppYearly; SobrName = 'SOBR-Main'
 }) 'archive tier copy'
+
+# Encryption (#38): the job's encryption of the point's own file (CStorage.IsEncrypted).
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointDbFull) ([ordered]@{ IsEncrypted = 'True' }) 'vm-db-01 full encrypted'
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointDbInc1) ([ordered]@{ IsEncrypted = 'True' }) 'vm-db-01 increment encrypted'
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointCopyFull) ([ordered]@{ IsEncrypted = 'True' }) 'copy full encrypted'
+Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointCopyMonth) ([ordered]@{ IsEncrypted = 'False' }) 'copy monthly from before encryption'
