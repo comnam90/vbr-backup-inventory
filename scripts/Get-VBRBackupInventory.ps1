@@ -518,13 +518,17 @@ foreach ($backup in $backups) {
         # capacity-tier shadow storage if found, so a backup encrypted partway shows both states.
         # Guarded: probe capture must never stop the restore-point collection.
         try {
-            $encKey = [string]$backup.Id
+            # Keyed on the point's own backup: Get-VBRRestorePoint -Backup can return other
+            # backups' points, which made one backup look partly encrypted in a lab run.
+            $encKey = if ($pointBackupId) { $pointBackupId } else { [string]$backup.Id }
             $encWhen = Get-Safe { $rp.CreationTimeUtc }
             $encShadow = if ($onCapacity) { $shadow } else { $null }
             $encItem = @{ Rp = $rp; Storage = $storage; Shadow = $encShadow; When = $encWhen }
             if (-not $encSamples.ContainsKey($encKey)) {
                 if ($encSamples.Count -lt 60) {
-                    $encSamples[$encKey] = @{ Backup = $backup; Oldest = $encItem; Newest = $encItem }
+                    $encBackup = if ($encKey -ne [string]$backup.Id) { Get-Safe { $rp.GetBackup() } } else { $null }
+                    if ($null -eq $encBackup) { $encBackup = $backup }
+                    $encSamples[$encKey] = @{ Backup = $encBackup; Oldest = $encItem; Newest = $encItem }
                 }
             } else {
                 $e = $encSamples[$encKey]
@@ -632,7 +636,7 @@ foreach ($key in $probeSamples.Keys) {
     $s = $probeSamples[$key]
     [void]$probe.AppendLine("==== Sample [Perf|Cap|Arch|JobType] = $key  (backup '$($s.Backup)')")
     [void]$probe.AppendLine('-- Restore point')
-    [void]$probe.AppendLine(($s.Rp | Format-List * | Out-String -Width 250))
+    [void]$probe.AppendLine((Get-Safe { $s.Rp | Select-Object * -ExcludeProperty AuxData* | Format-List | Out-String -Width 250 }))
     [void]$probe.AppendLine('-- Storage')
     [void]$probe.AppendLine(($s.Storage | Format-List * | Out-String -Width 250))
 }
@@ -1050,7 +1054,7 @@ Invoke-ProbeSection 'Plug-in backups (#10)' {
                 $cp = @(Get-VBRRestorePoint -Backup $c -WarningAction SilentlyContinue | Where-Object { $null -ne $_ })
                 [void]$probe.AppendLine("   Get-VBRRestorePoint -Backup <child>: $($cp.Count) points")
                 if ($cp.Count -gt 0) {
-                    [void]$probe.AppendLine(($cp[0] | Format-List * | Out-String -Width 250))
+                    [void]$probe.AppendLine((Get-Safe { $cp[0] | Select-Object * -ExcludeProperty AuxData* | Format-List | Out-String -Width 250 }))
                     $cs = Get-Safe { $cp[0].GetStorage() }
                     [void]$probe.AppendLine('   -- Storage of first child point')
                     [void]$probe.AppendLine(($cs | Format-List * | Out-String -Width 250))
@@ -1084,7 +1088,7 @@ Invoke-ProbeSection 'Plug-in backups (#10)' {
         }
         $oibs = @($oibs | Where-Object { $null -ne $_ })
         [void]$probe.AppendLine(('-- GetLastOibs: {0} points, {1} distinct ObjectId' -f $oibs.Count, @($oibs | ForEach-Object { Get-Safe { [string]$_.ObjectId } } | Select-Object -Unique).Count))
-        if ($oibs.Count -gt 0) { [void]$probe.AppendLine(($oibs[0] | Format-List * | Out-String -Width 250)) }
+        if ($oibs.Count -gt 0) { [void]$probe.AppendLine((Get-Safe { $oibs[0] | Select-Object * -ExcludeProperty AuxData* | Format-List | Out-String -Width 250 })) }
 
         # 4. Job and retention (V3, V5). GetJob throws on an orphaned backup.
         try {
