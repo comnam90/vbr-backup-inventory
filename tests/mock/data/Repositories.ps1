@@ -2,19 +2,35 @@
 # SOBR-Main: performance extent Extent-Perf-01, capacity extent Cap-Object-01, archive extent
 # Arch-Glacier-01. Capacity and archive extent Ids equal their repository Ids (sdk notes).
 
+# Block repositories have GetImmutabilitySettings(); pass -Immutability to set what it returns
+# (default: off, 7 days, ByRepositorySettings). Object storage repositories (capacity and
+# archive tiers) have no such method on a real server: pass -NoImmutabilitySettings and give
+# their BackupImmutabilityEnabled / ImmutabilityPeriod / ImmutabilityMode through -Extra.
 function New-MockRepository {
-    param([string]$Id, [string]$Name, [string]$Type, [hashtable]$Extra)
+    param([string]$Id, [string]$Name, [string]$Type, [hashtable]$Extra, [System.Collections.IDictionary]$Immutability, [switch]$NoImmutabilitySettings)
     $r = [pscustomobject][ordered]@{ Id = [guid]$Id; Name = $Name; Type = $Type }
     if ($Extra) { foreach ($k in $Extra.Keys) { $r | Add-Member -NotePropertyName $k -NotePropertyValue $Extra[$k] -Force } }
-    Add-MockMethod $r 'GetImmutabilitySettings' { [pscustomobject]@{ IsEnabled = $false; IntervalDays = 7; ImmutabilityMode = 'RepositorySettings' } }
+    if (-not $NoImmutabilitySettings) {
+        if (-not $Immutability) { $Immutability = [ordered]@{ IsEnabled = $false; IntervalDays = 7; ImmutabilityMode = 'ByRepositorySettings' } }
+        $r | Add-Member -NotePropertyName MockImmutability -NotePropertyValue ([pscustomobject]$Immutability)
+        Add-MockMethod $r 'GetImmutabilitySettings' { $this.MockImmutability }
+    }
     $r
 }
 
-$global:MockVbr.Repositories.Add((New-MockRepository $ids.RepoLocal 'Repo-Local-01' 'WinLocal'))
-$global:MockVbr.Repositories.Add((New-MockRepository $ids.RepoCopy 'Repo-Copy-01' 'LinuxHardened'))
+# Repo-Local-01: immutability settings and access permissions can't be read (both throw).
+$repoLocal = New-MockRepository $ids.RepoLocal 'Repo-Local-01' 'WinLocal'
+Add-MockMethod $repoLocal 'GetImmutabilitySettings' { throw 'mock: immutability settings unreadable' }
+$global:MockVbr.Repositories.Add($repoLocal)
+$global:MockVbr.EPPermissions[$ids.RepoLocal] = 'throw'
+# Repo-Copy-01: hardened repository, immutable for 30 days; standalone encryption on. The
+# permission object also carries the users and type the collector must not export.
+$global:MockVbr.Repositories.Add((New-MockRepository $ids.RepoCopy 'Repo-Copy-01' 'LinuxHardened' -Immutability ([ordered]@{ IsEnabled = $true; IntervalDays = 30; ImmutabilityMode = 'ByRetentionSettings' })))
+$global:MockVbr.EPPermissions[$ids.RepoCopy] = [pscustomobject][ordered]@{ RepositoryId = [guid]$ids.RepoCopy; PermissionType = 'Everyone'; Users = @('MOCK\user1'); IsEncryptionEnabled = $true; EncryptionKey = 'mock-key' }
 
-$perfRepo = New-MockRepository $ids.PerfExtentRepo 'Extent-Perf-01' 'WinLocal'
-$perfExtent = [pscustomobject][ordered]@{ Id = [guid]$ids.PerfExtent; Name = 'Extent-Perf-01'; Repository = $perfRepo; Status = 'Normal' }
+# Extent-Perf-01: VBR 12 shaped settings (no ImmutabilityMode), immutability off; in maintenance.
+$perfRepo = New-MockRepository $ids.PerfExtentRepo 'Extent-Perf-01' 'WinLocal' -Immutability ([ordered]@{ IsEnabled = $false; IntervalDays = 7 })
+$perfExtent = [pscustomobject][ordered]@{ Id = [guid]$ids.PerfExtent; Name = 'Extent-Perf-01'; Repository = $perfRepo; Status = 'Maintenance' }
 $sobr = [pscustomobject][ordered]@{
     Id                 = [guid]$ids.Sobr
     Name               = 'SOBR-Main'
@@ -37,16 +53,19 @@ $sobr = [pscustomobject][ordered]@{
 }
 $global:MockVbr.ScaleOut.Add($sobr)
 
-$capRepo = New-MockRepository $ids.CapExtent 'Cap-Object-01' 'AmazonS3'
+# Object repositories with an explicit immutability flag. Archive: flag False with a period set.
+$capRepo = New-MockRepository $ids.CapExtent 'Cap-Object-01' 'AmazonS3' -NoImmutabilitySettings -Extra @{
+    BackupImmutabilityEnabled = $true; ImmutabilityPeriod = 30; ImmutabilityMode = 'RepositoryRetention'; SizeLimitEnabled = $true; SizeLimit = 2048 }
 $global:MockVbr.CapacityExtents[$ids.Sobr] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.CapExtent; Repository = $capRepo; Status = 'Normal' }))
 
-$archRepo = New-MockRepository $ids.ArchExtent 'Arch-Glacier-01' 'AmazonS3Glacier' @{ ArchiveType = 'AmazonS3Glacier' }
+$archRepo = New-MockRepository $ids.ArchExtent 'Arch-Glacier-01' 'AmazonS3Glacier' -NoImmutabilitySettings -Extra @{
+    ArchiveType = 'AmazonS3Glacier'; BackupImmutabilityEnabled = $false; ImmutabilityPeriod = 90; ImmutabilityMode = 'BackupRetention' }
 $global:MockVbr.ArchiveExtents[$ids.Sobr] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.ArchExtent; Repository = $archRepo; Status = 'Normal' }))
 
 # SOBR-Vault: a Vault performance extent (Type VeeamVault) and the same Vault as its capacity
 # extent (Type DataCloudVault). Both tiers are off but VBR leaves every copy/move flag True and
 # ArchivePeriod at 90. OverrideSpaceThreshold throws when read (an unreadable source).
-$vaultPerfRepo = New-MockRepository $ids.VaultPerfRepo 'Vault-Perf-01' 'VeeamVault'
+$vaultPerfRepo = New-MockRepository $ids.VaultPerfRepo 'Vault-Perf-01' 'VeeamVault' -Immutability ([ordered]@{ IsEnabled = $true; IntervalDays = 7; ImmutabilityMode = 'ByRepositorySettings' })
 $vaultPerfExtent = New-MockObject ([ordered]@{ Id = [guid]$ids.VaultPerfExtent; Name = 'Vault-Perf-01'; Repository = $vaultPerfRepo; Status = 'Normal' })
 $sobrVault = [pscustomobject][ordered]@{
     Id                            = [guid]$ids.SobrVault
@@ -69,5 +88,7 @@ $sobrVault = [pscustomobject][ordered]@{
 $sobrVault | Add-Member -MemberType ScriptProperty -Name OverrideSpaceThreshold -Value { throw 'mock: OverrideSpaceThreshold unreadable' }
 $global:MockVbr.ScaleOut.Add($sobrVault)
 
-$vaultCapRepo = New-MockRepository $ids.VaultCapExtent 'Vault-Cap-01' 'DataCloudVault'
+# A DataCloudVault capacity repository has no immutability flag, only a period; size limit off.
+$vaultCapRepo = New-MockRepository $ids.VaultCapExtent 'Vault-Cap-01' 'DataCloudVault' -NoImmutabilitySettings -Extra @{
+    ImmutabilityPeriod = 14; ImmutabilityMode = 'BackupRetention'; SizeLimitEnabled = $false; SizeLimit = 10240 }
 $global:MockVbr.CapacityExtents[$ids.SobrVault] = @(New-MockObject ([ordered]@{ Id = [guid]$ids.VaultCapExtent; Repository = $vaultCapRepo; Status = 'Normal' }))
