@@ -108,4 +108,15 @@ $ids = @{
     StoragePcArch    = 'e1000000-0000-0000-0000-000000000303'   # on the archive tier, monthly GFS, encrypted
     StoragePcBad     = 'e1000000-0000-0000-0000-000000000304'   # its size can't be read
     StoragePcShadow  = 'e1000000-0000-0000-0000-000000000305'   # capacity-tier shadow of the copy worker's full
+    # Application policy matched by name (ticket #42; scenario PolicyByName only)
+    JobPlugStandalone = 'c1000000-0000-0000-0000-000000000421'  # standalone plug-in job (IsStandalone True)
+    JobPlugNoPolicy   = 'c1000000-0000-0000-0000-000000000422'  # per-host job whose prefix names no policy
+    JobPlugCase       = 'c1000000-0000-0000-0000-000000000423'  # per-host job, prefix differs from a policy only in case
+    JobPlugNoPrefix   = 'c1000000-0000-0000-0000-000000000424'  # per-host job whose name has no backslash
+    JobPlugUnread     = 'c1000000-0000-0000-0000-000000000425'  # plug-in job whose IsStandalone can't be read
+    BackupPlugStandalone = 'b1000000-0000-0000-0000-000000000421'
+    BackupPlugNoPolicy   = 'b1000000-0000-0000-0000-000000000422'
+    BackupPlugCase       = 'b1000000-0000-0000-0000-000000000423'
+    BackupPlugNoPrefix   = 'b1000000-0000-0000-0000-000000000424'
+    BackupPlugUnread     = 'b1000000-0000-0000-0000-000000000425'
 }

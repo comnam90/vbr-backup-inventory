@@ -76,6 +76,12 @@ $scenarios = @(
     @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
     # Get-VBREncryptedBackup throws (#43): the run completes with no Locked rows.
     @{ Name = 'LockedBackups-Unreadable'; Asserts = @('LockedBackupsUnreadable', 'Log') }
+    # Application policy matched by name (#42): standalone, no matching policy, case-only
+    # difference, no prefix, unreadable IsStandalone. Adds jobs, so the Log job count doesn't apply.
+    @{ Name = 'PolicyByName'; Asserts = @('BackupsPolicyByName') }
+    # The application policy list can't be read (#42): a failed match proves nothing. The probe's
+    # own policy section fails too, so Log doesn't apply.
+    @{ Name = 'PolicyList-Unreadable'; Asserts = @('BackupsPolicyListUnreadable') }
 )
 
 #region 1. Surface check
