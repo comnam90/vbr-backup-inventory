@@ -1363,6 +1363,8 @@ Invoke-ProbeSection 'Backup server OS (#24)' {
             [void]$probe.AppendLine((Get-Safe { $ph | Format-List * | Out-String -Width 250 }))
             [void]$probe.AppendLine('-- UnixBasedOsInfo')
             [void]$probe.AppendLine((Get-Safe { $ph.UnixBasedOsInfo | Format-List * | Out-String -Width 250 }))
+            [void]$probe.AppendLine('-- OsWindowsVersion')
+            [void]$probe.AppendLine((Get-Safe { $ph.OsWindowsVersion | Format-List * | Out-String -Width 250 }))
         }
     }
 }
