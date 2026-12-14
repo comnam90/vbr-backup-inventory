@@ -7,7 +7,9 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
     'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
-    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime') 'Backups'
+    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
+    # #38 encryption rollup
+    'EncryptionRollup', 'EncryptedFileCount') 'Backups'
 
 # Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken, AHV parent
 # (the tape backup is skipped). Found through FindChildBackups: the two per-VM children and the
@@ -170,3 +172,15 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) (New-Expected 'U
 # and a plug-in backup copy whose job isn't found.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvNoJob) (New-Expected 'Unknown' $noRetention) 'AHV backup with no job Id'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPluginCopy) (New-Expected 'Unknown' $noRetention) 'plug-in backup copy, job not found'
+
+# Encryption rollup (#38): from each file's own CStorage.IsEncrypted, each file once; a parent
+# covers its children's files. vm-db-01's files are encrypted, vm-app-01's are not.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVm) ([ordered]@{ EncryptionRollup = 'Partial'; EncryptedFileCount = '2' }) 'parent rollup covers its children'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVmApp) ([ordered]@{ EncryptionRollup = 'None'; EncryptedFileCount = '0' }) 'unencrypted child'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupVmDb) ([ordered]@{ EncryptionRollup = 'All'; EncryptedFileCount = '2' }) 'encrypted child'
+# Encryption switched on partway: the newer file is encrypted, the older monthly is not.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupCopy) ([ordered]@{ EncryptionRollup = 'Partial'; EncryptedFileCount = '1' }) 'copy encrypted partway'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupSql) ([ordered]@{ EncryptionRollup = 'None'; EncryptedFileCount = '0' }) 'refused plug-in backup still rolls up its files'
+# Files couldn't be listed: both empty. No files at all: nothing to roll up, count 0.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) ([ordered]@{ EncryptionRollup = $null; EncryptedFileCount = $null }) 'unreadable files'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvVm2) ([ordered]@{ EncryptionRollup = $null; EncryptedFileCount = '0' }) 'backup with no files'

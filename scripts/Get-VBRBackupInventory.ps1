@@ -566,6 +566,88 @@ function Get-JobRetention {
     return $r
 }
 
+# Jobs_*.csv settings that block a Move to object storage (#32), in spec order (#27):
+#   EncryptionEnabled     True/False: the job's next points will be encrypted
+#                         (BackupStorageOptions.StorageEncryptionEnabled; copy jobs without an
+#                         option tree: VBRBackupCopyJob.StorageOptions.EncryptionEnabled).
+#   BackupMethod          Incremental / ForeverIncremental / ReverseIncremental, from
+#                         Options.BackupTargetOptions.Algorithm and TransformFullToSyntethic (sic).
+#   SyntheticFullEnabled  True/False: TransformFullToSyntethic; agent jobs SyntheticFullOptions.Enabled.
+#   CompactFullEnabled    True/False: Options.GenerationPolicy.EnableCompactFull; agent jobs
+#                         CompactFullOptions.Enabled.
+# Paths from docs/vbr-sdk-notes.md "Job Settings" (13.1.2.57, 13.2.0.193) and lab probe dumps
+# (12.3.2.3617, 13.2.0.193): every job read Algorithm Increment.
+$jobMoveColumns = @('EncryptionEnabled', 'BackupMethod', 'SyntheticFullEnabled', 'CompactFullEnabled')
+
+# A boolean read: $null stays $null (unreadable), never False.
+function ConvertTo-NullableBool {
+    param($Value)
+    if ($null -eq $Value -or [string]$Value -eq '') { return $null }
+    if ($Value -is [string]) { return $Value -eq 'True' }
+    return [bool]$Value
+}
+
+# Move-blocking settings of one job from its source objects ($jobObjectsById entry).
+# Returns the columns it could read; the rest stay empty.
+function Get-JobMoveSettings {
+    param([string]$JobType, [System.Collections.IDictionary]$Objects)
+    $r = [ordered]@{}
+    if ($null -eq $Objects) { return $r }
+    $tree  = if ($Objects['CBackupJob.GetAll']) { $Objects['CBackupJob.GetAll'] } else { $Objects['Get-VBRJob'] }
+    $agent = $Objects['Get-VBRComputerBackupJob']
+    $copy  = $Objects['Get-VBRBackupCopyJob']
+
+    # Don't apply or not known: replicas; NAS jobs and copies (their option tree holds defaults,
+    # and no source names a NAS equivalent); application policies and plug-in jobs (no source
+    # names their settings).
+    if ($JobType -like '*Replica*' -or $JobType -like 'Nas*' -or $Objects['Get-VBRUnstructuredBackupJob'] -or
+        $Objects['Get-VBRNASBackupCopyJob'] -or $Objects['Get-VBRApplicationBackupJob'] -or $Objects['Get-VBRPluginJob']) { return $r }
+
+    $isCopy  = $copy -or $Objects['Get-VBRComputerBackupCopyJob'] -or
+        @('SimpleBackupCopyPolicy', 'SimpleBackupCopyParentWorker', 'SimpleBackupCopyWorker', 'BackupSync') -contains $JobType
+    $isAgent = $agent -or @('EpAgentBackup', 'EpAgentPolicy', 'EndpointBackup') -contains $JobType
+
+    $so = $null
+    if ($tree) {
+        $so = Get-Safe { $tree.Options.BackupStorageOptions }
+        if ($null -eq $so) { $so = Get-Safe { $tree.BackupStorageOptions } }
+        if ($null -ne $so) { $r.EncryptionEnabled = Get-Safe { ConvertTo-NullableBool $so.StorageEncryptionEnabled } }
+    } elseif ($copy) {
+        $r.EncryptionEnabled = Get-Safe { ConvertTo-NullableBool $copy.StorageOptions.EncryptionEnabled }
+    }
+
+    if ($isAgent) {
+        # Agent jobs keep synthetic and compact full on their own (typed) options; no typed
+        # object = unreadable. A blank CompactFullOptions (seen on an agent-managed job) stays empty.
+        if ($agent) {
+            $r.SyntheticFullEnabled = Get-Safe { ConvertTo-NullableBool $agent.SyntheticFullOptions.Enabled }
+            $r.CompactFullEnabled   = Get-Safe { ConvertTo-NullableBool $agent.CompactFullOptions.Enabled }
+        }
+    } elseif ($tree) {
+        $r.CompactFullEnabled = Get-Safe { ConvertTo-NullableBool $tree.Options.GenerationPolicy.EnableCompactFull }
+        # Copy jobs have no backup method or synthetic full setting.
+        if (-not $isCopy) {
+            $r.SyntheticFullEnabled = Get-Safe { ConvertTo-NullableBool $tree.Options.BackupTargetOptions.TransformFullToSyntethic }
+        }
+    }
+
+    # Backup method from the option tree (copy jobs: doesn't apply). Increment with synthetic
+    # fulls = Incremental; with neither synthetic nor active full (EnableFullBackup) =
+    # ForeverIncremental. Active full without synthetic, and any other Algorithm value (no lab
+    # has shown a reverse incremental job's), stay empty rather than guessed.
+    if ($tree -and -not $isCopy) {
+        $bto = Get-Safe { $tree.Options.BackupTargetOptions }
+        if ($null -ne $bto) {
+            $alg    = Get-Safe { [string]$bto.Algorithm }
+            $synth  = Get-Safe { ConvertTo-NullableBool $bto.TransformFullToSyntethic }
+            $active = if ($null -ne $so) { Get-Safe { ConvertTo-NullableBool $so.EnableFullBackup } } else { $null }
+            if ($alg -eq 'Increment' -and $synth -eq $true) { $r.BackupMethod = 'Incremental' }
+            elseif ($alg -eq 'Increment' -and $synth -eq $false -and $active -eq $false) { $r.BackupMethod = 'ForeverIncremental' }
+        }
+    }
+    return $r
+}
+
 $jobQueries = [ordered]@{
     'CBackupJob.GetAll'             = { [Veeam.Backup.Core.CBackupJob]::GetAll() }
     'Get-VBRJob'                    = { Get-VBRJob -WarningAction SilentlyContinue }
@@ -598,7 +680,7 @@ foreach ($src in $jobQueries.Keys) {
             Source     = $src
         }
         # Settings columns, filled after every source has been read (see below).
-        foreach ($c in $jobRetentionColumns) { $row | Add-Member -NotePropertyName $c -NotePropertyValue $null }
+        foreach ($c in ($jobRetentionColumns + $jobMoveColumns)) { $row | Add-Member -NotePropertyName $c -NotePropertyValue $null }
         $jobById[$jid] = $row
     }
 }
@@ -612,11 +694,14 @@ foreach ($jid in @($jobById.Keys)) {
     $objs = $jobObjectsById[$jid]
     $ret  = Get-JobRetention $row.JobType $objs
     foreach ($c in $jobRetentionColumns) { if ($ret.Contains($c)) { $row.$c = $ret[$c] } }
+    # Move-blocking settings (#32). Off is False; empty = doesn't apply or couldn't be read.
+    $mv = Get-JobMoveSettings $row.JobType $objs
+    foreach ($c in $jobMoveColumns) { if ($mv.Contains($c)) { $row.$c = $mv[$c] } }
 }
 
 $jobListLoaded = $jobById.Count -gt 0
 $jobCsv = Join-Path $OutputFolder "Jobs_${safeServer}_$stamp.csv"
-Export-InventoryCsv @($jobById.Values) $jobCsv (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $jobRetentionColumns)
+Export-InventoryCsv @($jobById.Values) $jobCsv (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $jobRetentionColumns + $jobMoveColumns)
 Write-Log ("Found {0} jobs ({1})." -f $jobById.Count, ($jobSources -join ', '))
 if (-not $jobListLoaded) { Write-Log 'No jobs could be listed; JobLinkState will be Unknown.' 'WARNING' }
 #endregion
@@ -894,6 +979,11 @@ foreach ($backup in $backups) {
             CompressRatio      = Get-Safe { [int]$storage.Stats.CompressRatio }
             SourceSizeBytes    = Get-Safe { [int64]$rp.ApproxSize }
             StorageFile        = Get-Safe { [string]$storage.FilePath }
+            # #38: True when the job encrypted this point's own file (CStorage.IsEncrypted; COib has
+            # no encryption flag). Lab-verified 13.1.2.57 and 13.2.0.193. A capacity-tier copy follows
+            # the job too, not the tier's encryption, so read it with the SOBR's
+            # CapacityTierEncryptionEnabled. Empty when the storage or its flag couldn't be read.
+            IsEncrypted        = Get-SafeBool $storage 'IsEncrypted'
         }
         $rows.Add($row)
 
@@ -1092,7 +1182,9 @@ $backupHeader = @(
     'RetentionType', 'RetentionValue', 'GfsWeekly', 'GfsMonthly', 'GfsYearly',
     'DeletedItemsRetentionEnabled', 'DeletedItemsRetentionDays', 'LongTermRetentionType', 'LongTermRetentionValue', 'RetentionSource',
     # #36 storage summary
-    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime'
+    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
+    # #38 encryption rollup
+    'EncryptionRollup', 'EncryptedFileCount'
 )
 foreach ($bkId in @($bkById.Keys)) {
     $bk = $bkById[$bkId]
@@ -1170,6 +1262,28 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.FullFileCount    = $bkFull
     $bkRow.OldestFileTime   = $bkOldest
     $bkRow.NewestFileTime   = $bkNewest
+
+    # ---- #38 encryption rollup: the same files, each once, from each file's own
+    # CStorage.IsEncrypted. Not CBackup.EncryptionState, which reads Decrypted for a partly and a
+    # fully encrypted backup alike (12.3.2.3617), nor IsExistsNonEncryptedObject(). The per-file
+    # flag is lab-verified on 13.1.2.57 and 13.2.0.193; the rollup itself is mock-tested only.
+    # EncryptionRollup: None, Partial (Partial under an encrypted job = encryption switched on
+    # partway) or All. Both cells empty when the files or any file's flag couldn't be read;
+    # EncryptedFileCount 0 and EncryptionRollup empty when there are no files.
+    $bkEncCount = $null; $bkEncRollup = $null
+    if ($null -ne $bkFiles) {
+        $bkEncCount = 0
+        foreach ($st in $bkFiles) {
+            $enc = Get-SafeBool $st 'IsEncrypted'
+            if ($null -eq $enc) { $bkEncCount = $null; break }
+            if ($enc) { $bkEncCount++ }
+        }
+        if ($null -ne $bkEncCount -and $bkFiles.Count -gt 0) {
+            $bkEncRollup = if ($bkEncCount -eq 0) { 'None' } elseif ($bkEncCount -eq $bkFiles.Count) { 'All' } else { 'Partial' }
+        }
+    }
+    $bkRow.EncryptionRollup   = $bkEncRollup
+    $bkRow.EncryptedFileCount = $bkEncCount
 
     $backupRows.Add([pscustomobject]$bkRow)
 }
@@ -1357,6 +1471,43 @@ Invoke-ProbeSection 'Retention: typed jobs (#5)' {
                         [void]$probe.AppendLine((Get-Safe { $sub.Value } | Format-ProbeDump))
                     }
                 }
+            }
+        }
+    }
+}
+Invoke-ProbeSection 'Move settings: jobs (#32)' {
+    # Open questions for the move-blocking job columns: the job-level Algorithm value of a
+    # reverse incremental job, active full (EnableFullBackup) next to synthetic full, and the
+    # encryption setting on the typed agent, NAS and application policy objects.
+    $mvSeen = @{}
+    foreach ($mj in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() })) {
+        if ($null -eq $mj) { continue }
+        $mjType = Get-Safe { [string]$mj.JobType }
+        $mjAlg  = Get-Safe { [string]$mj.Options.BackupTargetOptions.Algorithm }
+        $mjKey  = "$mjType|$mjAlg"
+        if ($mvSeen.ContainsKey($mjKey) -or $mvSeen.Count -ge 25) { continue }
+        $mvSeen[$mjKey] = $true
+        [void]$probe.AppendLine(('==== Move settings: CBackupJob [JobType|Algorithm] = {0} (Id {1}) | TransformFullToSyntethic={2} | TransformIncrementsToSyntethic={3} | TransformToRollbacks={4} | EnableFullBackup={5} | EnableCompactFull={6} | StorageEncryptionEnabled={7}' -f
+            $mjKey, (Get-Safe { [string]$mj.Id }), (Get-Safe { $mj.Options.BackupTargetOptions.TransformFullToSyntethic }),
+            (Get-Safe { $mj.Options.BackupTargetOptions.TransformIncrementsToSyntethic }), (Get-Safe { $mj.Options.BackupTargetOptions.TransformToRollbacks }),
+            (Get-Safe { $mj.Options.BackupStorageOptions.EnableFullBackup }), (Get-Safe { $mj.Options.GenerationPolicy.EnableCompactFull }),
+            (Get-Safe { $mj.Options.BackupStorageOptions.StorageEncryptionEnabled })))
+    }
+    $mvTyped = [ordered]@{
+        'Get-VBRComputerBackupJob'     = { Get-VBRComputerBackupJob -WarningAction SilentlyContinue }
+        'Get-VBRUnstructuredBackupJob' = { Get-VBRUnstructuredBackupJob -WarningAction SilentlyContinue }
+        'Get-VBRApplicationBackupJob'  = { Get-VBRApplicationBackupJob -WarningAction SilentlyContinue }
+    }
+    foreach ($msrc in $mvTyped.Keys) {
+        $mjobs = @(Get-Safe { & $mvTyped[$msrc] } | Where-Object { $null -ne $_ })
+        [void]$probe.AppendLine("==== Move settings: $msrc : $($mjobs.Count) jobs")
+        foreach ($tj in @($mjobs | Select-Object -First 2)) {
+            [void]$probe.AppendLine("-- job '$(Get-Safe { $tj.Name })' Id $(Get-Safe { $tj.Id })")
+            foreach ($p in @($tj.PSObject.Properties | Where-Object { $_.Name -match 'StorageOptions|ActiveFullOptions|SyntheticFullOptions|CompactFullOptions' })) {
+                [void]$probe.AppendLine("   .$($p.Name)")
+                $v = Get-Safe { $p.Value }
+                if ($null -eq $v) { [void]$probe.AppendLine('(null)'); continue }
+                [void]$probe.AppendLine(($v | Format-ProbeDump))
             }
         }
     }
