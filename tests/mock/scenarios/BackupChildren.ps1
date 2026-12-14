@@ -10,3 +10,17 @@ foreach ($kid in @($ids.BackupAhvBadVm1, $ids.BackupAhvBadVm2)) {
     $null = New-MockBackup -Id $kid -Name "Job-AHV-AllBad - $kid" -JobType 'VmbApiPolicyTempJob' -JobId $ids.JobAhv `
         -RepositoryId $ids.RepoLocal -ParentBackupId $ids.BackupAhvAllBad -RefuseMessage 'Mock child read failure.'
 }
+
+# A per-VM child of Job-VM-Daily that only GetAllChildBackupsIncludingThis() returns (not
+# listed, and FindChildBackups() misses it). It still gets a Backups row.
+$null = New-MockBackup -Id $ids.BackupHiddenKid -Name 'Job-VM-Daily - vm-hidden-01' -JobType 'Backup' -JobName 'Job-VM-Daily' `
+    -RepositoryId $ids.PerfExtent -ParentBackupId $ids.BackupVm -BackupPolicyTag $ids.JobVm
+$hiddenId = $ids.BackupHiddenKid
+$vmParent = Get-MockBackupById $ids.BackupVm
+Add-MockMethod $vmParent 'FindChildBackups' ([scriptblock]::Create(
+    "`$id = [string]`$this.Id; foreach (`$b in `$global:MockVbr.AllBackups) { if ([string]`$b.ParentBackupId -eq `$id -and [string]`$b.Id -ne '$hiddenId') { `$b } }"))
+Add-MockMethod $vmParent 'GetAllChildBackupsIncludingThis' {
+    $this
+    $id = [string]$this.Id
+    foreach ($b in $global:MockVbr.AllBackups) { if ([string]$b.ParentBackupId -eq $id) { $b } }
+}

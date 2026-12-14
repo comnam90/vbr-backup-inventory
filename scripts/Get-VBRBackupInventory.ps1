@@ -915,6 +915,23 @@ function Resolve-BackupContext {
         ArchExtents = if ($isSobr) { @($archiveExtentsBySobr[$repoId]) } else { @() }
     }
 }
+# The child backups of one backup, from both SDK calls (GetAllChildBackupsIncludingThis() and
+# FindChildBackups(), docs/vbr-sdk-notes.md "Backup Nesting"), minus the backup itself,
+# de-duplicated by Id. An ordered map of child Id -> child. IsChildBackup can
+# read False on a real child, so it isn't used as a filter. Used for restore points and for
+# Backups_*.csv rows alike.
+function Get-ChildBackupMap {
+    param($Backup)
+    $selfId = Get-Safe { [string]$Backup.Id }
+    $map = [ordered]@{}
+    foreach ($c in @(@(Get-Safe { $Backup.GetAllChildBackupsIncludingThis() }) + @(Get-Safe { $Backup.FindChildBackups() }))) {
+        if ($null -eq $c) { continue }
+        $cid = Get-Safe { [string]$c.Id }
+        if ($cid -and $cid -ne $selfId -and -not $map.Contains($cid)) { $map[$cid] = $c }
+    }
+    return $map
+}
+
 $contextByBackupId = @{}
 # Backup Id -> PointsRead for each backup enumerated below, for Backups_*.csv: Yes (read, possibly
 # zero points), RefusedPlugin (refused as an application plug-in backup or plug-in backup copy)
@@ -960,15 +977,7 @@ foreach ($backup in $backups) {
             if ($backupId) { $pointsReadById[$backupId] = if ($refusedMessage -match 'enterprise application plug-in') { 'RefusedPlugin' } else { 'Error' } }
             continue
         }
-        # Children from both SDK calls, minus the backup itself, de-duplicated by Id. IsChildBackup
-        # can read False on a real child, so it isn't used as a filter.
-        $selfId = Get-Safe { [string]$backup.Id }
-        $childMap = [ordered]@{}
-        foreach ($c in @(@(Get-Safe { $backup.GetAllChildBackupsIncludingThis() }) + @(Get-Safe { $backup.FindChildBackups() }))) {
-            if ($null -eq $c) { continue }
-            $cid = Get-Safe { [string]$c.Id }
-            if ($cid -and $cid -ne $selfId -and -not $childMap.Contains($cid)) { $childMap[$cid] = $c }
-        }
+        $childMap = Get-ChildBackupMap $backup
         if ($childMap.Count -eq 0) {
             Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read and it has no child backups: $refusedMessage" 'WARNING'
             if ($backupId) { $pointsReadById[$backupId] = 'Error' }
@@ -1165,7 +1174,8 @@ Write-Log "Exported $($rows.Count) restore points to $rpCsv"
 #region Backups CSV
 # One row per backup object, parents and children (spec #27). The same backups as the restore
 # point loop (the -BackupName filter applies to listed backups only, tape backups are skipped),
-# plus every child from FindChildBackups(), de-duplicated by Id. Get-VBRBackup can list a child
+# plus every child Get-ChildBackupMap finds (the same children the restore point loop reads),
+# de-duplicated by Id. Get-VBRBackup can list a child
 # whose IsChildBackup reads False (13.2.0.193), so levels come from ParentBackupId alone.
 # Facts flow two ways: job and retention facts come down from the parent (Resolve-BackupContext
 # reads GetParentOrThis()), file facts roll up (a parent's files include its children's).
@@ -1177,7 +1187,8 @@ while ($bkQueue.Count -gt 0) {
     $bkId = Get-Safe { [string]$bk.Id }
     if (-not $bkId -or $bkById.Contains($bkId)) { continue }
     $bkById[$bkId] = $bk
-    foreach ($kid in @(Get-Safe { $bk.FindChildBackups() })) { if ($null -ne $kid) { $bkQueue.Enqueue($kid) } }
+    $kids = Get-ChildBackupMap $bk
+    foreach ($kid in @($kids.Values)) { $bkQueue.Enqueue($kid) }
 }
 
 # ParentBackupId, or $null for a top-level backup (empty or all-zero GUID).

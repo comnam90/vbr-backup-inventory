@@ -1,5 +1,5 @@
 # Backups_*.csv PointsRead on hypervisor plug-in parents (spec #27 review), scenario
-# tests/mock/scenarios/PluginParents.ps1.
+# tests/mock/scenarios/BackupChildren.ps1.
 # Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
 
 # Refused, and no child to read through: Error, not empty.
@@ -14,3 +14,9 @@ foreach ($kid in @($ids.BackupAhvBadVm1, $ids.BackupAhvBadVm2)) {
 # Some children read and one didn't: the parent stays Yes (default world, unchanged).
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhv) ([ordered]@{ PointsRead = 'Yes' }) 'AHV parent with one readable child'
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvVm2) ([ordered]@{ PointsRead = 'Error' }) 'its failed child'
+
+# Children come from GetAllChildBackupsIncludingThis() as well as FindChildBackups(): a child
+# only the first returns gets its own row, under its parent.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupHiddenKid) ([ordered]@{
+    BackupName = 'Job-VM-Daily - vm-hidden-01'; ParentBackupId = $ids.BackupVm; JobName = 'Job-VM-Daily'; PointsRead = 'Yes' }) 'child found only by GetAllChildBackupsIncludingThis'
+Assert-Equal 1 @($run.Backups | Where-Object { $_.BackupId -eq $ids.BackupVm }).Count 'the parent itself appears once'

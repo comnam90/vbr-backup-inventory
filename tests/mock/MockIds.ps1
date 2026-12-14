@@ -119,7 +119,7 @@ $ids = @{
     BackupPlugCase       = 'b1000000-0000-0000-0000-000000000423'
     BackupPlugNoPrefix   = 'b1000000-0000-0000-0000-000000000424'
     BackupPlugUnread     = 'b1000000-0000-0000-0000-000000000425'
-    # Review fixes (spec #27; scenario PluginParents only)
+    # Review fixes (spec #27; scenario BackupChildren only)
     BackupAhvEmpty    = 'b1000000-0000-0000-0000-000000000501'  # AHV parent, refused, no children
     BackupAhvAllBad   = 'b1000000-0000-0000-0000-000000000502'  # AHV parent, refused, every child's read fails
     BackupAhvBadVm1   = 'b1000000-0000-0000-0000-000000000503'  # its first child, read fails
