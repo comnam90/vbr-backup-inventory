@@ -1360,7 +1360,8 @@ Invoke-ProbeSection 'Backup server OS (#24)' {
         $ph = Get-Safe { @($h.GetPhysicalHost())[0] }
         [void]$probe.AppendLine("-- GetPhysicalHost(): type $(Get-Safe { $ph.GetType().FullName }), OsType type $(Get-Safe { $ph.OsType.GetType().FullName })")
         if ($null -ne $ph) {
-            [void]$probe.AppendLine((Get-Safe { $ph | Format-List * | Out-String -Width 250 }))
+            # BiosUuid is a hardware identifier: keep it out of the file, like AuxData* on points.
+            [void]$probe.AppendLine((Get-Safe { $ph | Select-Object * -ExcludeProperty BiosUuid | Format-List | Out-String -Width 250 }))
             [void]$probe.AppendLine('-- UnixBasedOsInfo')
             [void]$probe.AppendLine((Get-Safe { $ph.UnixBasedOsInfo | Format-List * | Out-String -Width 250 }))
             [void]$probe.AppendLine('-- OsWindowsVersion')
