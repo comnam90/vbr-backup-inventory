@@ -979,6 +979,40 @@ function Get-ChildBackupMap {
     return $map
 }
 
+# Tier placement and sizes of one storage file, read the same way for RestorePoints and
+# StorageFiles: IsContentInternal = performance tier, IsContentFrozen = archive tier; capacity
+# tier when a shadow copy is on one of $CapExtents (copy mode, FindShadowStorageByOriginalStorageId)
+# or the content is held externally (even when the SOBR or its capacity extent couldn't be
+# resolved). Stats.BackupSize is the size of the file, Stats.DataSize the data read before
+# compression and dedupe. A flag or size that can't be read is $null, never False or 0.
+# Shadow is the last shadow storage tried (for the encryption probe); CapacityExtent the name
+# of the capacity extent holding the shadow copy.
+function Get-StorageFileFacts {
+    param($Storage, $CapExtents)
+    $f = @{
+        OnPerformanceTier = Get-SafeBool $Storage 'IsContentInternal'
+        OnCapacityTier    = $false
+        OnArchiveTier     = Get-SafeBool $Storage 'IsContentFrozen'
+        CapacityExtent    = $null
+        Shadow            = $null
+        BackupSizeBytes   = Get-Safe { ConvertTo-NullableInt64 $Storage.Stats.BackupSize }
+        DataSizeBytes     = Get-Safe { ConvertTo-NullableInt64 $Storage.Stats.DataSize }
+    }
+    if ($null -ne $Storage) {
+        foreach ($ct in @($CapExtents)) {
+            if ($null -eq $ct) { continue }
+            $f.Shadow = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($Storage.Id, $ct.Id) }
+            if ($f.Shadow -and (Get-Safe { $f.Shadow.IsContentExternal })) {
+                $f.OnCapacityTier = $true
+                $f.CapacityExtent = Get-Safe { $ct.Repository.Name }
+                break
+            }
+        }
+    }
+    if (-not $f.OnCapacityTier -and (Get-SafeBool $Storage 'IsContentExternal') -and -not $f.OnArchiveTier) { $f.OnCapacityTier = $true }
+    $f
+}
+
 $contextByBackupId = @{}
 # Backup Id -> PointsRead for each backup enumerated below, for Backups_*.csv: Yes (read, possibly
 # zero points), RefusedPlugin (refused as an application plug-in backup or plug-in backup copy)
@@ -1083,27 +1117,16 @@ foreach ($backup in $backups) {
             Write-Log "Restore point '$($rp.Name)' ($rpId) in backup '$($backup.Name)': storage could not be read: $($_.Exception.Message)" 'WARNING'
         }
 
-        $onPerf     = Get-Safe { [bool]$storage.IsContentInternal }
-        $isExternal = Get-Safe { [bool]$storage.IsContentExternal }
-        $onArchive  = Get-Safe { [bool]$storage.IsContentFrozen }
-
-        # Capacity tier: a copied/moved point has a shadow storage on the capacity extent.
-        $onCapacity = $false
-        $capName    = $null
-        $shadow     = $null   # reset per point, so the encryption probe never sees a stale shadow
-        if ($storage -and $capExtents.Count -gt 0) {
-            foreach ($ct in $capExtents) {
-                $shadow = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($storage.Id, $ct.Id) }
-                if ($shadow -and (Get-Safe { $shadow.IsContentExternal })) {
-                    $onCapacity = $true
-                    $capName    = Get-Safe { $ct.Repository.Name }
-                    break
-                }
-            }
-        }
-        # Content held externally is on a capacity tier even when the backup's SOBR (or its
-        # capacity extent) could not be resolved.
-        if (-not $onCapacity -and $isExternal -and -not $onArchive) { $onCapacity = $true }
+        # Tier flags and sizes as StorageFiles reads them. These columns predate #27 and read
+        # False / 0 when the storage couldn't be read, so that is kept for an unreadable storage.
+        $facts      = Get-StorageFileFacts $storage $capExtents
+        $onPerf     = if ($null -ne $storage) { $facts.OnPerformanceTier } else { $false }
+        $onArchive  = if ($null -ne $storage) { $facts.OnArchiveTier } else { $false }
+        $onCapacity = $facts.OnCapacityTier
+        $capName    = $facts.CapacityExtent
+        $shadow     = $facts.Shadow   # fresh per point, so the encryption probe never sees a stale shadow
+        $sizeBytes  = if ($null -ne $storage) { $facts.BackupSizeBytes } else { [int64]0 }
+        $dataBytes  = if ($null -ne $storage) { $facts.DataSizeBytes } else { [int64]0 }
 
         $archName = $null
         if ($onArchive -and $archExtents.Count -gt 0) { $archName = ($archExtents | ForEach-Object { Get-Safe { $_.Repository.Name } }) -join '; ' }
@@ -1166,9 +1189,9 @@ foreach ($backup in $backups) {
             # Size of the backup FILE. Several points share one file in jobs that don't write
             # per-machine files, so totals must be de-duplicated on StorageId.
             StorageId          = Get-Safe { [string]$storage.Id }
-            BackupSizeBytes    = Get-Safe { [int64]$storage.Stats.BackupSize }
+            BackupSizeBytes    = $sizeBytes
             # Data read before compression/dedupe; DataSize / BackupSize = overall reduction.
-            DataSizeBytes      = Get-Safe { [int64]$storage.Stats.DataSize }
+            DataSizeBytes      = $dataBytes
             # Stored as percentages (lab-verified, VBR 13.1): ratio = 100 / value, so 33 = 3.0x
             # dedupe and 64 = 1.56x compression, matching DataSize / BackupSize.
             DedupRatio         = Get-Safe { [int]$storage.Stats.DedupRatio }
@@ -1664,18 +1687,8 @@ foreach ($bkId in @($bkById.Keys)) {
         $ownerCtx = $contextByBackupId[$owner]
         $capExtents = if ($ownerCtx) { @($ownerCtx.CapExtents) } else { @() }
 
-        # Tier placement as in RestorePoints: IsContentInternal = performance tier,
-        # IsContentFrozen = archive tier; capacity tier when a shadow copy is on a capacity extent
-        # (copy mode) or the content is held externally.
-        $onPerf     = Get-SafeBool $st 'IsContentInternal'
-        $isExternal = Get-SafeBool $st 'IsContentExternal'
-        $onArchive  = Get-SafeBool $st 'IsContentFrozen'
-        $onCapacity = $false
-        foreach ($ct in $capExtents) {
-            $sh = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($st.Id, $ct.Id) }
-            if ($sh -and (Get-Safe { $sh.IsContentExternal })) { $onCapacity = $true; break }
-        }
-        if (-not $onCapacity -and $isExternal -and -not $onArchive) { $onCapacity = $true }
+        # Tier placement and sizes as in RestorePoints (Get-StorageFileFacts).
+        $facts = Get-StorageFileFacts $st $capExtents
 
         # The file's own lock date, CStorage.ImmutableTillUtc. Set on a locked plug-in file
         # (13.2.0.193) but empty on files whose restore points had a future lock date (13.1.2.57
@@ -1699,16 +1712,16 @@ foreach ($bkId in @($bkById.Keys)) {
             # CStorage.IsFull: plug-in .vab files read False (13.2.0.193).
             IsFull             = Get-SafeBool $st 'IsFull'
             GfsPeriod          = Get-Safe { [string]$st.GfsPeriod }
-            OnPerformanceTier  = $onPerf
-            OnCapacityTier     = $onCapacity
-            OnArchiveTier      = $onArchive
+            OnPerformanceTier  = $facts.OnPerformanceTier
+            OnCapacityTier     = $facts.OnCapacityTier
+            OnArchiveTier      = $facts.OnArchiveTier
             # CStorage.IsEncrypted: the per-file flag (docs/vbr-sdk-notes.md, Encryption).
             IsEncrypted        = Get-SafeBool $st 'IsEncrypted'
             IsImmutable        = $isImmutable
             ImmutableTillUtc   = ConvertTo-UtcString $lockTill
             # Stats.BackupSize is the size of the file; empty, not 0, when it can't be read.
-            BackupSizeBytes    = Get-Safe { ConvertTo-NullableInt64 $st.Stats.BackupSize }
-            DataSizeBytes      = Get-Safe { ConvertTo-NullableInt64 $st.Stats.DataSize }
+            BackupSizeBytes    = $facts.BackupSizeBytes
+            DataSizeBytes      = $facts.DataSizeBytes
             ObjectId           = $objectId
         })
     }
