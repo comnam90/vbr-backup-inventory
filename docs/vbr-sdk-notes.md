@@ -148,6 +148,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **On the Veeam Software Appliance the backup server's host is `Type` `Linux`,** described "Backup server". Its `Id` is the fixed `6745a759-2205-4cd2-b172-8ec8f7e60ef8`, and the Id lookup, a name match against `Get-VBRBackupServerInfo.Name` and `Get-VBRLocalhost` all return that same host. The name differs in case from `Get-VBRBackupServerInfo.Name`, so match case-insensitively. `Get-VBRServer -Type BackupServer` returns nothing. (13.2.0.193)
 - **`GetPhysicalHost()` gives the OS:** `CPhysicalHost` with `OsType` (`EHostOsType`, `Linux` here), `OsPlatform` (`X64`), `OsWindowsVersion` (an object, unread on Linux) and `UnixBasedOsInfo` with `Type` `Rocky` and `DistribVersion` `9.6.0.0`. (13.2.0.193)
 - **`Get-VBRBackupServerInfo.PatchLevel` was empty** on an unpatched 13.2.0.193.
+- **On a 13.2 Windows backup server the host is `Type` `Windows`,** not `Local` as on 12.3, described "Backup server". The fixed host Id and `Get-VBRLocalhost` both return it. The name match failed: run on the server itself, `Get-VBRBackupServerInfo.Name` is `localhost`, not the host's name. `GetPhysicalHost()` gives `OsType` `WinServer2025_24H2`, `OsPlatform` `X64`, `UnixBasedOsInfo.Type` `Unknown` (version `0.0`), and an `OsWindowsVersion` object with no readable properties. So on Windows the version lives only in the `OsType` name. (13.2.0.193)
 
 ## Running the Collector
 
