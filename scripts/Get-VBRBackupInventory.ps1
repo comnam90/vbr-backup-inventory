@@ -1905,8 +1905,10 @@ $backupHeader = @(
     'EncryptionRollup', 'EncryptedFileCount',
     # #39 chain format
     'ChainFormat', 'PerVmStateRaw',
-    # #41 workload count (last block)
-    'WorkloadCount'
+    # #41 workload count
+    'WorkloadCount',
+    # The row's own backup's job (last block): JobId describes the top-level backup's job
+    'OwnJobId'
 )
 foreach ($bkId in @($bkById.Keys)) {
     $bk = $bkById[$bkId]
@@ -2027,6 +2029,11 @@ foreach ($bkId in @($bkById.Keys)) {
     # source is confirmed yet (CBackup.VmCount, or distinct ObjectIds of its points; #22). The
     # column stays because columns are a contract.
     $bkRow.WorkloadCount    = $null
+    # This backup's own JobId, where JobId is the top-level backup's job: a per-VM child backup and a
+    # copy worker carry their own job's Id (13.1.2.57), so every Jobs_*.csv row joins to its backups.
+    # Empty for all zeros.
+    $ownJob = Get-Safe { [string]$bk.JobId }
+    $bkRow.OwnJobId         = if ($ownJob -and $ownJob -ne [string][guid]::Empty) { $ownJob } else { $null }
 
     $backupRows.Add([pscustomobject]$bkRow)
 }

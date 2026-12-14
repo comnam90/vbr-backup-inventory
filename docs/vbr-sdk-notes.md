@@ -78,6 +78,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 
 ## Backup Nesting
 
+- **A child backup can carry its own job's Id, not its parent's.** A Proxmox policy's per-VM child backups carry the Id of their per-VM job (JobType `EndpointBackup`), and a backup copy's worker backups the Id of the worker job (`SimpleBackupCopyParentWorker`); both jobs are listed by `CBackupJob.GetAll()` (13.1.2.57). The collector writes it as `OwnJobId`, beside the top-level backup's `JobId`.
 - **`Get-VBRBackup` mostly returns top-level backups.** Children come from `FindChildBackups()` (or `GetAllChildBackupsIncludingThis()` filtered on `IsChildBackup`). A child's `ParentBackupId` is its parent's `Id`. (13.1.2.57, 13.2.0.193)
 - **But `Get-VBRBackup` can also list a backup that has a parent.** On one server it listed an `EpAgentManagement` backup and a `Backup` backup whose `ParentBackupId` was set while `IsChildBackup` read False, and the parent was listed too. Use `ParentBackupId` rather than `IsChildBackup` to tell levels apart, and de-duplicate by `Id` when combining listed backups with `FindChildBackups()`. (13.2.0.193) The collector finds children the same way for restore points and for `Backups_*.csv` rows: both calls, minus the backup itself, de-duplicated by `Id`.
 - **Child levels by parent JobType** (13.1.2.57, 13.2.0.193):

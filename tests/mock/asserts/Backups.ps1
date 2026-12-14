@@ -15,7 +15,7 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     # #39 chain format
     'ChainFormat', 'PerVmStateRaw',
     # #41 workload count
-    'WorkloadCount') 'Backups'
+    'WorkloadCount', 'OwnJobId') 'Backups'
 
 # Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken, AHV parent
 # (the tape backup is skipped). Found as children (Get-ChildBackupMap): the two per-VM children and the

@@ -47,3 +47,14 @@ Assert-Equal 1 @($run.Calls | Where-Object { $_ -eq 'Get-VBRExternalRepository' 
 Assert-True ($run.Probe -match '==== External repositories: Get-VBRExternalRepository returned 1') 'probe dumps the external repositories'
 Assert-True ($run.Probe -match "==== LinkedByName: 'Azure-IaaS-01'") 'probe dumps the job a backup is linked to by name'
 Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'
+
+# ---- OwnJobId: the row's own backup's job, where JobId describes the top-level backup's job.
+# A per-VM child backup and a copy worker carry their own job's Id; a child without one of its
+# own repeats the parent's; a parent's is its job; all zeros reads empty.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxPlatVm1) ([ordered]@{ JobId = $ids.JobProxmox; OwnJobId = $ids.JobPxVm1 }) 'per-VM child: own job Id'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxPlatVm2) ([ordered]@{ JobId = $ids.JobProxmox; OwnJobId = $ids.JobProxmox }) 'child sharing the parent job'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupPxPlat) ([ordered]@{ OwnJobId = $ids.JobProxmox }) 'parent: its own job'
+foreach ($b in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ OwnJobId = $ids.JobPxCopyWorker }) "copy worker: own job Id $b"
+}
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzure) ([ordered]@{ JobId = $zero; OwnJobId = $null }) 'all-zero job Id: OwnJobId empty'

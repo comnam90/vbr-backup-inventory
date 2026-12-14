@@ -9,8 +9,12 @@ $pcLegacyWorker = { [pscustomobject]@{ PerVmState = 'Legacy (JobLvl backup is tr
 # Proxmox-like backup: a parent with one child per VM, every one reading True.
 $null = New-MockBackup -Listed -Id $ids.BackupPxPlat -Name 'Job-Proxmox-02' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Proxmox Backup' `
     -JobId $ids.JobProxmox -RepositoryId $ids.RepoLocal -VmbApiPlatform $true
+# Each per-VM child backup carries its own per-VM job's Id (13.1.2.57): the first one here.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobPxVm1 'Job-Proxmox-02 VM 1' 'EndpointBackup' $true @{})
+$null = Add-MockJob (New-MockCBackupJob $ids.JobPxCopyWorker 'Copy-Proxmox-01\Job-Proxmox-02' 'SimpleBackupCopyParentWorker' $true @{})
 foreach ($kid in @($ids.BackupPxPlatVm1, $ids.BackupPxPlatVm2)) {
-    $null = New-MockBackup -Id $kid -Name "Job-Proxmox-02 - $kid" -JobType 'VmbApiPolicyTempJob' -JobId $ids.JobProxmox `
+    $kidJob = if ($kid -eq $ids.BackupPxPlatVm1) { $ids.JobPxVm1 } else { $ids.JobProxmox }
+    $null = New-MockBackup -Id $kid -Name "Job-Proxmox-02 - $kid" -JobType 'VmbApiPolicyTempJob' -JobId $kidJob `
         -RepositoryId $ids.RepoLocal -ParentBackupId $ids.BackupPxPlat -VmbApiPlatform $true
 }
 
@@ -23,7 +27,7 @@ Add-MockMethod $pxCopy 'FindChildBackups' { @() }
 $n = 0
 foreach ($kid in @($ids.BackupPxCopyVm1, $ids.BackupPxCopyVm2)) {
     $n++
-    $null = New-MockBackup -Id $kid -Name "Copy-Proxmox-01 - $kid" -JobType 'SimpleBackupCopyPolicy' `
+    $null = New-MockBackup -Id $kid -Name "Copy-Proxmox-01 - $kid" -JobType 'SimpleBackupCopyPolicy' -JobId $ids.JobPxCopyWorker `
         -RepositoryId $ids.RepoCopy -ParentBackupId $ids.BackupPxCopy -VmbApiPlatform $true
     $sid = 'c1000000-0000-0000-0000-00000000081' + $n
     $null = New-MockStorage -Id $sid -BackupId $kid -CreationUtc '2026-11-05T04:00:00Z' -FilePath "px-copy-$n.vbk" -BackupSize (1 * $GB) -DataSize (2 * $GB)
