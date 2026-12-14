@@ -68,6 +68,8 @@ $scenarios = @(
     @{ Name = 'BackupServer-NoHost12'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-NoHost13'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer') }
+    # Chain format edge cases (#39): mixed, format 2, unrecognised state, unreadable state.
+    @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
 )
 
 #region 1. Surface check

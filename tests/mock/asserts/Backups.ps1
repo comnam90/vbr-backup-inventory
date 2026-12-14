@@ -5,7 +5,8 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
-    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime') 'Backups'
+    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
+    'ChainFormat', 'PerVmStateRaw') 'Backups'
 
 # Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken, AHV parent
 # (the tape backup is skipped). Found through FindChildBackups: the two per-VM children and the
@@ -114,3 +115,19 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvVm2) ([ordered]@{
 # Totals: rows with no parent count every file once (6 + 2 + 1 + 1 + 2 + 2 + 2 files).
 $top = @($run.Backups | Where-Object { -not $_.ParentBackupId -and $expectedBackups -contains $_.BackupId })
 Assert-Equal 16 (($top | Where-Object { $_.StorageFileCount } | Measure-Object StorageFileCount -Sum).Sum) 'files counted once across rows with no parent'
+
+# ---- #39 chain format: read on the parent, copied to its children; VM and backup copy jobs only.
+$perVmRaw = 'TruePerVm (JobLvl backup and all child is TruePerVm)'
+foreach ($e in @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $e) ([ordered]@{ ChainFormat = 'PerMachine'; PerVmStateRaw = $perVmRaw }) "chain format of Job-VM-Daily backup $e"
+}
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupCopy) ([ordered]@{ ChainFormat = 'PerMachine'; PerVmStateRaw = $perVmRaw }) 'chain format of Job-Copy-01'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupOrphan) ([ordered]@{
+    ChainFormat = 'SingleFile'; PerVmStateRaw = 'Legacy (JobLvl backup is not TruePerVm container); SingleStorage (SplitState by actual backup)'
+}) 'chain format of a single-file Backup job'
+# GetPerVmState() throws and the parent isn't a per-machine container: both empty, run completes.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) 'chain format unreadable'
+# Agent, imported agent, application plug-in and hypervisor plug-in backups: not applicable.
+foreach ($e in @($ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupImported, $ids.BackupSql, $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2)) {
+    Assert-Row (Find-Row $run.Backups 'BackupId' $e) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) "no chain format on backup $e"
+}

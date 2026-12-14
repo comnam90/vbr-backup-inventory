@@ -142,6 +142,8 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `BackupSizeBytes` | Total size of those files on disk. |
 | `FullFileCount` | How many of those files are fulls. Plug-in files (`.vab`) read as not full, so plug-in backups can show 0. |
 | `OldestFileTime`, `NewestFileTime` | Creation time (UTC) of the oldest and newest of those files. |
+| `ChainFormat` | How the backup's files are laid out, which decides whether it can be moved to object storage. `PerMachine`: per-machine, separate metadata files. `PerMachineSingleMetadata`: per-machine, one metadata file (provisional until a lab confirms it). `SingleFile`: one file for all machines. `Mixed`: VBR reports a mix of per-machine and single-file. Read on the top-level backup; children take its value. Empty for anything other than VM backup and backup copy jobs (agent, plug-in, NAS, replica), and when the format can't be read or isn't recognised (see `PerVmStateRaw`). |
+| `PerVmStateRaw` | VBR's own per-VM state text, `<PerVmState>; <SplitState>`, such as `Legacy (JobLvl backup is not TruePerVm container); SingleStorage (SplitState by actual backup)`. For diagnosis, not for sizing. Empty where `ChainFormat` doesn't apply, or the state couldn't be read. |
 
 > **To total sizes, filter to rows with an empty `ParentBackupId`.** A parent's storage summary already includes its children's files, so adding child rows counts them twice.
 

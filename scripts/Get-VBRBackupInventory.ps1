@@ -949,6 +949,51 @@ function Get-BackupPointsRead {
     return $null
 }
 
+# Chain format of a top-level backup (#39): ChainFormat and PerVmStateRaw, read once per parent
+# and copied to its children. Only VM backup and backup copy jobs: elsewhere GetPerVmState()
+# reads Legacy without meaning a legacy format (docs/vbr-sdk-notes.md, Chain Format).
+$chainFormatJobTypes = @('PerVmParentBackup', 'Backup', 'SimpleBackupCopyPolicy')
+$chainFormatByParentId = @{}
+function Get-BackupChainFormat {
+    param($Parent, [string]$JobType)
+    $none = [pscustomobject]@{ ChainFormat = $null; PerVmStateRaw = $null }
+    if ($null -eq $Parent -or $chainFormatJobTypes -notcontains $JobType) { return $none }
+    $key = Get-Safe { [string]$Parent.Id }
+    if ($key -and $chainFormatByParentId.ContainsKey($key)) { return $chainFormatByParentId[$key] }
+
+    # GetPerVmState(): PerVmState reads e.g. 'TruePerVm (JobLvl backup and all child is TruePerVm)'
+    # or 'Legacy (JobLvl backup is not TruePerVm container)'; a Legacy state also has SplitState,
+    # e.g. 'SingleStorage (SplitState by actual backup)' (12.3.2.3617, 13.1.2.57, 13.2.0.193).
+    $pvs = Get-Safe { $Parent.GetPerVmState() }
+    $perVm = if ($null -ne $pvs) { Get-Safe { [string]$pvs.PerVmState } } else { $null }
+    $split = if ($null -ne $pvs) { Get-Safe { [string]$pvs.SplitState } } else { $null }
+    $stateRead = [bool]$perVm
+    $raw = (@($perVm, $split) | Where-Object { $_ }) -join '; '
+    if (-not $raw) { $raw = $null }
+    $perVmToken = if ($perVm -match '^\s*(\w+)') { $Matches[1] } else { $null }
+    $splitToken = if ($split -match '^\s*(\w+)') { $Matches[1] } else { $null }
+    # Mixed is checked first: every state seen reads TruePerVm or Legacy, so it would never be
+    # reached after them. An unreadable check counts as not mixed. (Mixed not yet seen in a lab.)
+    $mixed = Get-Safe { [bool]$Parent.IsMixedSplitVmSingleStorageBackup() }
+
+    $format = $null
+    if ($mixed -eq $true) { $format = 'Mixed' }
+    elseif ($stateRead) {
+        if ($perVmToken -eq 'TruePerVm') { $format = 'PerMachine' }
+        elseif ($perVmToken -eq 'Legacy' -and $splitToken -eq 'SingleStorage') { $format = 'SingleFile' }
+        # Provisional until a format 2 chain is seen in a lab (#22). Legacy with no SplitState
+        # stays empty.
+        elseif ($perVmToken -eq 'Legacy' -and $splitToken) { $format = 'PerMachineSingleMetadata' }
+    }
+    # State unreadable: IsTruePerVmContainer is True only on the parent of a per-machine chain
+    # (13.1.2.57, 13.2.0.193).
+    elseif ((Get-Safe { $Parent.IsTruePerVmContainer }) -eq $true) { $format = 'PerMachine' }
+
+    $result = [pscustomobject]@{ ChainFormat = $format; PerVmStateRaw = $raw }
+    if ($key) { $chainFormatByParentId[$key] = $result }
+    return $result
+}
+
 $backupRows = [System.Collections.Generic.List[object]]::new()
 # Header for a header-only file; later tickets append their columns here, in the same order as
 # their blocks in the row below.
@@ -958,7 +1003,9 @@ $backupHeader = @(
     'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr',
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
     # #36 storage summary
-    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime'
+    'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime',
+    # #39 chain format
+    'ChainFormat', 'PerVmStateRaw'
 )
 foreach ($bkId in @($bkById.Keys)) {
     $bk = $bkById[$bkId]
@@ -1030,6 +1077,16 @@ foreach ($bkId in @($bkById.Keys)) {
     $bkRow.FullFileCount    = $bkFull
     $bkRow.OldestFileTime   = $bkOldest
     $bkRow.NewestFileTime   = $bkNewest
+
+    # ---- #39 chain format, read on the top-level backup (the one JobType names) and copied to
+    # its children. PerMachine / PerMachineSingleMetadata (provisional) / SingleFile / Mixed;
+    # empty when it doesn't apply or can't be mapped. PerVmStateRaw is the SDK's text
+    # ('<PerVmState>; <SplitState>'), for diagnosis. Mock-tested only (no lab run yet).
+    $bkTop = if ($bkParentId) { $bkParent } else { $bk }
+    if ($null -ne $bkTop -and (Get-Safe { [string]$bkTop.Id }) -ne $bkCtx.BackupId) { $bkTop = $null }
+    $bkChain = Get-BackupChainFormat $bkTop $bkCtx.JobType
+    $bkRow.ChainFormat      = $bkChain.ChainFormat
+    $bkRow.PerVmStateRaw    = $bkChain.PerVmStateRaw
 
     $backupRows.Add([pscustomobject]$bkRow)
 }
