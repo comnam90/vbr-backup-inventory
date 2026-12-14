@@ -989,6 +989,19 @@ foreach ($jid in @($jobById.Keys)) {
 }
 
 $jobListLoaded = $jobById.Count -gt 0
+# BackupPolicyTag -> the set of listed job Ids whose own raw object (any source) carries it. The
+# Azure IaaS job (JobType VmbApiPolicyTempJob) carries its backups' BackupPolicyTag, which is no
+# job's Id (13.1.2.57): see LinkedByPolicyTag in Resolve-BackupContext. Empty and all-zero tags
+# are skipped. A set, so a job listed by two sources counts once.
+$jobIdsByPolicyTag = @{}
+foreach ($jid in @($jobObjectsById.Keys)) {
+    foreach ($src in @($jobObjectsById[$jid].Keys)) {
+        $jtag = Get-Safe { $v = $jobObjectsById[$jid][$src].BackupPolicyTag; if ($null -ne $v) { [string]$v } else { $null } }
+        if (-not $jtag -or $jtag -eq [string][guid]::Empty) { continue }
+        if (-not $jobIdsByPolicyTag.ContainsKey($jtag)) { $jobIdsByPolicyTag[$jtag] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+        [void]$jobIdsByPolicyTag[$jtag].Add($jid)
+    }
+}
 $jobCsv = Join-Path $OutputFolder "Jobs_${safeServer}_$stamp.csv"
 Export-InventoryCsv @($jobById.Values) $jobCsv (@('JobId', 'JobName', 'JobType', 'Enabled', 'Source') + $jobRetentionColumns + $jobMoveColumns + $jobCopyColumns + $jobTargetColumns + $jobAgentColumns + @('JobTypeName'))
 Write-Log ("Found {0} jobs ({1})." -f $jobById.Count, ($jobSources -join ', '))
@@ -1040,7 +1053,7 @@ function Resolve-BackupContext {
 
     # Job link: NoJob = no JobId (imported, or detached from its job); JobNotFound = the
     # JobId names a job that no longer exists (deleted job, or a standalone agent's own job);
-    # LinkedByName below.
+    # LinkedByPolicyTag and LinkedByName below.
     $jobId   = Get-Safe { [string]$parent.JobId }
     $hasJob  = $jobId -and $jobId -ne [string][guid]::Empty
     $job     = if ($hasJob -and $jobById.ContainsKey($jobId)) { $jobById[$jobId] } else { $null }
@@ -1056,19 +1069,34 @@ function Resolve-BackupContext {
         $vals = @(foreach ($b in @($parent, $Backup)) { ConvertTo-NullableBool (Get-FirstProperty $b @('IsImported')) })
         if ($vals.Count -gt 0) { $vals -contains $true } else { $null }
     }
-    # LinkedByName: a public cloud backup (Azure IaaS) carries no job link at all: JobId all
-    # zeros, IsImported True, a BackupPolicyTag that names no job, and BackupPlatform.IsVmbAPIPlatform
-    # False, while its job is listed under the same name and JobType VmbApiPolicyTempJob
-    # (13.1.2.57). The name is its only link (as vHC links such backups). Linked only when exactly
-    # one listed job has both the name and the JobType; JobId stays as VBR reports it.
+    $policyTag = Get-Safe { [string]$parent.BackupPolicyTag }
+    if (-not $policyTag -or $policyTag -eq [string][guid]::Empty) { $policyTag = Get-Safe { [string]$Backup.BackupPolicyTag } }
+    if ($policyTag -eq [string][guid]::Empty) { $policyTag = $null }
+    # A public cloud backup (Azure IaaS) carries no job Id: JobId all zeros, IsImported True, a
+    # BackupPolicyTag that is no job's Id, and BackupPlatform.IsVmbAPIPlatform False, while its job
+    # is listed with JobType VmbApiPolicyTempJob (13.1.2.57). JobId stays as VBR reports it.
+    #   LinkedByPolicyTag: exactly one listed job carries the same BackupPolicyTag on its own
+    #     object and has the same JobType (the Azure IaaS job does, 13.1.2.57). Tried first.
+    #   LinkedByName: else exactly one listed job has both the name and the JobType. The name is
+    #     the only link left (as vHC links such backups).
     $matchedJobId = $null
     if ($linkState -eq 'NoJob' -and $jobListLoaded -and $isImported -eq $true -and $jobType -eq 'VmbApiPolicyTempJob' -and
-        (Get-VmbApiPlatformFlag $parent) -ne $true -and $jobName) {
-        $byName = @($jobById.Values | Where-Object { $_.JobName -ceq $jobName -and $_.JobType -ceq $jobType })
-        if ($byName.Count -eq 1) {
-            $job = $byName[0]
-            $matchedJobId = $job.JobId
-            $linkState = 'LinkedByName'
+        (Get-VmbApiPlatformFlag $parent) -ne $true) {
+        if ($policyTag -and $jobIdsByPolicyTag.ContainsKey($policyTag)) {
+            $byTag = @($jobIdsByPolicyTag[$policyTag] | Where-Object { $jobById.ContainsKey($_) -and $jobById[$_].JobType -ceq $jobType })
+            if ($byTag.Count -eq 1) {
+                $job = $jobById[$byTag[0]]
+                $matchedJobId = $job.JobId
+                $linkState = 'LinkedByPolicyTag'
+            }
+        }
+        if ($linkState -eq 'NoJob' -and $jobName) {
+            $byName = @($jobById.Values | Where-Object { $_.JobName -ceq $jobName -and $_.JobType -ceq $jobType })
+            if ($byName.Count -eq 1) {
+                $job = $byName[0]
+                $matchedJobId = $job.JobId
+                $linkState = 'LinkedByName'
+            }
         }
     }
     # The console's job type label: CBackup.TypeToString of the top-level backup ('VMware
@@ -1076,9 +1104,16 @@ function Resolve-BackupContext {
     # job's TypeToString (Jobs_*.csv JobTypeName).
     $jobTypeName = Get-Safe { $t = $parent.TypeToString; if ($null -ne $t) { [string]$t } else { $null } }
     if (-not $jobTypeName -and $job) { $jobTypeName = $job.JobTypeName }
-    $policyTag = Get-Safe { [string]$parent.BackupPolicyTag }
-    if (-not $policyTag -or $policyTag -eq [string][guid]::Empty) { $policyTag = Get-Safe { [string]$Backup.BackupPolicyTag } }
-    if ($policyTag -eq [string][guid]::Empty) { $policyTag = $null }
+    # The job the policy tag names: the job whose Id it is, else the one listed job that carries
+    # the same BackupPolicyTag on its own object (an Azure IaaS job, 13.1.2.57).
+    $policyTagJobName = $null
+    if ($policyTag) {
+        if ($jobById.ContainsKey($policyTag)) { $policyTagJobName = $jobById[$policyTag].JobName }
+        elseif ($jobIdsByPolicyTag.ContainsKey($policyTag) -and $jobIdsByPolicyTag[$policyTag].Count -eq 1) {
+            $tagJobId = @($jobIdsByPolicyTag[$policyTag])[0]
+            if ($jobById.ContainsKey($tagJobId)) { $policyTagJobName = $jobById[$tagJobId].JobName }
+        }
+    }
 
     # One raw property dump per job type and link state, so the probe shows whether this
     # VBR build exposes an explicit "imported" flag on the backup object.
@@ -1094,7 +1129,7 @@ function Resolve-BackupContext {
         JobType     = $jobType
         JobTypeName = $jobTypeName
         JobId       = $jobId
-        # The job a LinkedByName backup was matched to (internal: not a column).
+        # The job a LinkedByPolicyTag or LinkedByName backup was matched to (internal: not a column).
         MatchedJobId = $matchedJobId
         JobLinkState = $linkState
         JobExists   = if ($linkState -eq 'Unknown') { $null } else { [bool]$job }
@@ -1102,7 +1137,7 @@ function Resolve-BackupContext {
         # Job Id the backup was created under. Kept on an imported backup whose JobId is all
         # zeros (lab-verified for an agent policy), so it links imported sets to their origin job.
         BackupPolicyTag = $policyTag
-        PolicyTagJobName = if ($policyTag -and $jobById.ContainsKey($policyTag)) { $jobById[$policyTag].JobName } else { $null }
+        PolicyTagJobName = $policyTagJobName
         BackupIsImported = $isImported
         Resolved    = [bool]$repoInfo
         RepoName    = if ($repoInfo) { $repoInfo.Name } else { 'Unknown (orphaned/imported?)' }
@@ -1464,8 +1499,8 @@ foreach ($pair in $pointPairs) {
         JobName            = $ctx.JobName
         JobType            = $ctx.JobType
         JobId              = $ctx.JobId
-        # Linked | LinkedByName (public cloud backup matched to its job by name, see
-        # Resolve-BackupContext) | NoJob (imported or detached) | JobNotFound (job deleted) | Unknown
+        # Linked | LinkedByPolicyTag / LinkedByName (public cloud backup matched to its job by the
+        # job's BackupPolicyTag or by name, see Resolve-BackupContext) | NoJob (imported or detached) | JobNotFound (job deleted) | Unknown
         JobLinkState       = $ctx.JobLinkState
         JobExists          = $ctx.JobExists
         JobEnabled         = $ctx.JobEnabled
@@ -1748,9 +1783,9 @@ function Get-BackupRetention {
     $r.PolicyName = $null
     $r.PolicyId = $null
     if ($null -eq $Context) { return $r }
-    # LinkedByName backups read IsImported True, yet their job still applies retention: the
-    # job's, like Linked, before the imported shortcut.
-    $linkedId = if ($Context.JobLinkState -eq 'LinkedByName') { $Context.MatchedJobId } else { $null }
+    # LinkedByPolicyTag and LinkedByName backups read IsImported True, yet their job still applies
+    # retention: the job's, like Linked, before the imported shortcut.
+    $linkedId = if ($Context.JobLinkState -in @('LinkedByPolicyTag', 'LinkedByName')) { $Context.MatchedJobId } else { $null }
     if (-not $linkedId) {
         if ($Context.BackupIsImported -eq $true) { $r.RetentionSource = 'None'; return $r }
         if ($Context.JobLinkState -eq 'Linked') { $linkedId = $Context.JobId }
@@ -3036,7 +3071,7 @@ Invoke-ProbeSection 'Application Backup Repository (ABR)' {
 Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
     # Get-VBRExternalRepository has never run in a lab: its objects, the repository Ids no listing
     # or CBackupRepository.Get resolved (and whether an external repository has that Id), and the
-    # raw job objects LinkedByName backups were matched to, to confirm what links them.
+    # raw job objects LinkedByPolicyTag and LinkedByName backups were matched to, to confirm what links them.
     # The list read for Repositories_*.csv (region Repository map), not a second call.
     $extList = @($extRepos)
     if ($extReposError) { [void]$probe.AppendLine("==== External repositories: Get-VBRExternalRepository unreadable: $extReposError") }
@@ -3051,9 +3086,11 @@ Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
         $isExt = @($extIds | Where-Object { $_ -eq $miss }).Count -gt 0
         [void]$probe.AppendLine("  $miss external=$isExt")
     }
-    $byName = @($contextByBackupId.Values | Where-Object { $null -ne $_ -and $_.JobLinkState -eq 'LinkedByName' } | Select-Object -First 2)
-    foreach ($ctx in $byName) {
-        [void]$probe.AppendLine("==== LinkedByName: '$($ctx.BackupName)' [$($ctx.BackupId)] -> job $($ctx.MatchedJobId)")
+    $byLink = @(foreach ($state in @('LinkedByPolicyTag', 'LinkedByName')) {
+        $contextByBackupId.Values | Where-Object { $null -ne $_ -and $_.JobLinkState -eq $state } | Select-Object -First 2
+    })
+    foreach ($ctx in $byLink) {
+        [void]$probe.AppendLine("==== $($ctx.JobLinkState): '$($ctx.BackupName)' [$($ctx.BackupId)] -> job $($ctx.MatchedJobId)")
         $objs = $jobObjectsById[[string]$ctx.MatchedJobId]
         if ($null -eq $objs) { continue }
         foreach ($src in $objs.Keys) {

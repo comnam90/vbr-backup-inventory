@@ -21,17 +21,23 @@ foreach ($b in @($ids.BackupVmbNoPlat, $ids.BackupAzure, $ids.BackupAzureDup)) {
     Assert-Row (Find-Row $run.Backups 'BackupId' $b) ([ordered]@{ ChainFormat = $null; PerVmStateRaw = $null }) "no chain format on $b"
 }
 
-# ---- Azure IaaS backup linked to its job by name.
+# ---- Azure IaaS backup linked to its job by the job's own BackupPolicyTag.
 $zero = [string][guid]::Empty
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzure) ([ordered]@{
-    JobName = 'Azure-IaaS-01'; JobId = $zero; JobLinkState = 'LinkedByName'; JobExists = 'True'; JobEnabled = 'True'
-    BackupIsImported = 'True'; PolicyTagJobName = $null
+    JobName = 'Azure-IaaS-01'; JobId = $zero; JobLinkState = 'LinkedByPolicyTag'; JobExists = 'True'; JobEnabled = 'True'
+    BackupIsImported = 'True'; BackupPolicyTag = $ids.AzureJobTag; PolicyTagJobName = 'Azure-IaaS-01'
     RetentionSource = 'Job'; RetentionType = 'Days'; RetentionValue = '7'; GfsWeekly = '0'; GfsMonthly = '0'; GfsYearly = '0'
     RepositoryName = 'External-Azure-01'; RepositoryIsSobr = 'False'
-}) 'Azure IaaS backup linked by name'
+}) 'Azure IaaS backup linked by policy tag'
 Assert-Row (Find-Row $run.Rp 'RestorePointId' $ids.PointAzure) ([ordered]@{
-    JobLinkState = 'LinkedByName'; JobExists = 'True'; JobId = $zero; RepositoryName = 'External-Azure-01'
+    JobLinkState = 'LinkedByPolicyTag'; JobExists = 'True'; JobId = $zero; RepositoryName = 'External-Azure-01'; PolicyTagJobName = 'Azure-IaaS-01'
 }) 'Azure IaaS point'
+# Its job carries no BackupPolicyTag: linked by name, the tag names no job.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureName) ([ordered]@{
+    JobName = 'Azure-IaaS-03'; JobId = $zero; JobLinkState = 'LinkedByName'; JobExists = 'True'; JobEnabled = 'True'
+    BackupIsImported = 'True'; PolicyTagJobName = $null
+    RetentionSource = 'Job'; RetentionType = 'Days'; RetentionValue = '5'
+}) 'Azure IaaS backup linked by name'
 # Two jobs of that name: no link, imported retention.
 Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAzureDup) ([ordered]@{
     JobLinkState = 'NoJob'; JobExists = 'False'; JobEnabled = $null; RetentionSource = 'None'
@@ -45,7 +51,8 @@ Assert-Equal 1 @($run.Calls | Where-Object { $_ -eq 'Get-VBRExternalRepository' 
 
 # ---- Probe section.
 Assert-True ($run.Probe -match '==== External repositories: Get-VBRExternalRepository returned 1') 'probe dumps the external repositories'
-Assert-True ($run.Probe -match "==== LinkedByName: 'Azure-IaaS-01'") 'probe dumps the job a backup is linked to by name'
+Assert-True ($run.Probe -match "==== LinkedByPolicyTag: 'Azure-IaaS-01'") 'probe dumps the job a backup is linked to by policy tag'
+Assert-True ($run.Probe -match "==== LinkedByName: 'Azure-IaaS-03'") 'probe dumps the job a backup is linked to by name'
 Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'
 
 # ---- OwnJobId: the row's own backup's job, where JobId describes the top-level backup's job.

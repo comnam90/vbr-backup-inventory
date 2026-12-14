@@ -50,8 +50,11 @@ A backup whose job still exists and still owns it.
 **Imported backup**:
 A backup brought into VBR from its files. Background retention never touches it.
 
+**Linked by policy tag**:
+A public cloud backup (Azure IaaS) that VBR flags as imported and that carries no job Id, matched to its job because exactly one job of the same job type carries the backup's policy tag. Its job's retention applies, as for a linked backup.
+
 **Linked by name**:
-A public cloud backup (Azure IaaS) that VBR flags as imported and that carries no job Id, matched to its job because exactly one job has the same name and job type. Its job's retention applies, as for a linked backup.
+A public cloud backup (Azure IaaS) that VBR flags as imported and that carries no job Id, matched to its job because no job carries its policy tag and exactly one job has the same name and job type. Its job's retention applies, as for a linked backup.
 
 **Orphaned backup**:
 A backup whose job has been deleted. VBR still applies background retention to it, but the settings it uses can't be read, so its retention is unknown to the inventory.

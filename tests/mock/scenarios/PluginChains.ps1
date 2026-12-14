@@ -59,12 +59,13 @@ $null = New-MockBackup -Listed -Id $ids.BackupVmbNoPlat -Name 'Job-Vmb-Unknown-0
 # External repository (Get-VBRExternalRepository): never run in a lab, so this shape is synthetic.
 $global:MockVbr.ExternalRepositories.Add((New-MockObject ([ordered]@{ Id = [guid]$ids.RepoExternal; Name = 'External-Azure-01'; Type = 'AzureBlob' })))
 
-# Azure IaaS backup: imported, JobId all zeros, a policy tag that names no job, platform False,
-# its repository known only to Get-VBRExternalRepository. One job of the same name and JobType.
-$null = Add-MockJob (New-MockCBackupJob $ids.JobAzure 'Azure-IaaS-01' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup' } `
+# Azure IaaS backup: imported, JobId all zeros, a policy tag that is no job's Id, platform False,
+# its repository known only to Get-VBRExternalRepository. Its job (JobType VmbApiPolicyTempJob)
+# carries the same BackupPolicyTag (13.1.2.57).
+$null = Add-MockJob (New-MockCBackupJob $ids.JobAzure 'Azure-IaaS-01' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup'; BackupPolicyTag = [guid]$ids.AzureJobTag } `
     -Options (New-MockOptionTree -Days 7 -Cycles 7 -Gfs @{ On = $false; Weekly = @($false, 1); Monthly = @($false, 1); Yearly = @($false, 1) }))
 $null = New-MockBackup -Listed -Id $ids.BackupAzure -Name 'Azure-IaaS-01' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
-    -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
+    -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzureJobTag -IsImported $true -VmbApiPlatform $false
 $null = New-MockStorage -Id $ids.StorageAzure -BackupId $ids.BackupAzure -CreationUtc '2026-11-05T03:00:00Z' `
     -FilePath 'azure-vm-01.vbk' -BackupSize (2 * $GB) -DataSize (4 * $GB)
 $null = New-MockPoint -Id $ids.PointAzure -BackupId $ids.BackupAzure -StorageId $ids.StorageAzure `
@@ -75,4 +76,10 @@ foreach ($jid in @($ids.JobAzureDup1, $ids.JobAzureDup2)) {
     $null = Add-MockJob (New-MockCBackupJob $jid 'Azure-IaaS-02' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup' })
 }
 $null = New-MockBackup -Listed -Id $ids.BackupAzureDup -Name 'Azure-IaaS-02' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
+    -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
+
+# A job with no BackupPolicyTag: its backup still links by name, the one job of that name and JobType.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobAzureName 'Azure-IaaS-03' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Azure IaaS Backup' } `
+    -Options (New-MockOptionTree -Days 5 -Cycles 5 -Gfs @{ On = $false; Weekly = @($false, 1); Monthly = @($false, 1); Yearly = @($false, 1) }))
+$null = New-MockBackup -Listed -Id $ids.BackupAzureName -Name 'Azure-IaaS-03' -JobType 'VmbApiPolicyTempJob' -TypeToString 'Azure IaaS Backup' `
     -RepositoryId $ids.RepoExternal -BackupPolicyTag $ids.AzurePolicyTag -IsImported $true -VmbApiPlatform $false
