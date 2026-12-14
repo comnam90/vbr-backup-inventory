@@ -13,17 +13,18 @@ See [README.md](README.md) for usage.
 
 | Script | Where it runs | Role |
 |---|---|---|
-| `scripts/Get-VBRBackupInventory.ps1` | The customer's VBR server | Collector. **Read-only.** Writes CSV files. |
+| `scripts/Get-VBRBackupInventory.ps1` | Any Windows machine with the VBR console. Usually it runs in a PowerShell session opened from the console (**Console > PowerShell**), which is already connected to the VBR server. That may be remote, and it **must** be remote for the Veeam Software Appliance. | Collector. **Read-only.** Writes CSV files. |
 | `scripts/Compare-VBRBackupInventory.ps1` | Offline | Compares two repositories from the collector CSVs. |
 | `scripts/Measure-VBRSizingInput.ps1` | Offline | Storage calculator inputs per job, from the collector CSVs. |
 
 ## Hard Rules
 
 - **The collector must stay read-only.** Never call a cmdlet or method that changes VBR state. Use only `Get-*` cmdlets and property or method reads.
-- **The collector must be one self-contained file.** Customers copy one `.ps1` to the VBR server and run it, sometimes by pasting it in as a function. So:
+- **The collector must be one self-contained file.** Customers copy one `.ps1` to the VBR server, or to a machine with the console, and run it, sometimes by pasting it in as a function. So:
   - no dot-sourcing, modules or helper files
   - no `$script:` scope; keep shared state in a hashtable changed in place
-- **It must run on Windows PowerShell 5.1 and PowerShell 7.** Keep the scripts **pure ASCII**: 5.1 reads a UTF-8 file without a BOM as ANSI, which corrupts non-ASCII characters such as em dashes and × signs.
+- **Don't assume the collector runs on the VBR server.** It mustn't read the local registry or file system, or use `$env:COMPUTERNAME`, to describe the VBR server. Use what the VBR session reports. `$env:COMPUTERNAME` is only a last resort for naming the output files. It also has to reuse an existing session (`Get-VBRServerSession`) before calling `Connect-VBRServer`.
+- **It must run on Windows PowerShell 5.1 (VBR 12) and PowerShell 7 (VBR 13).** Keep the scripts **pure ASCII**: 5.1 reads a UTF-8 file without a BOM as ANSI, which corrupts non-ASCII characters such as em dashes and × signs.
 - **One bad object mustn't stop the collection.** Wrap property reads in `Get-Safe { }` and log a warning per skipped backup or point. A customer run that throws halfway through means another round trip.
 - **Never commit customer data.** That includes collector output, customer or server names, and figures from a real environment. Test fixtures must come from a lab, or be synthetic. `.gitignore` blocks output files, but check the diff too.
 - **Columns are a contract.** The offline scripts read old CSVs as well as new ones:

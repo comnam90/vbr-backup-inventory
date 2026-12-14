@@ -11,39 +11,54 @@ There are three scripts:
 
 | Script | Runs on | What it does |
 |---|---|---|
-| [`Get-VBRBackupInventory.ps1`](scripts/Get-VBRBackupInventory.ps1) | The VBR server | Collects. Read-only; writes CSV files. |
+| [`Get-VBRBackupInventory.ps1`](scripts/Get-VBRBackupInventory.ps1) | A Windows machine with the VBR console | Collects. Read-only; writes CSV files. |
 | [`Compare-VBRBackupInventory.ps1`](scripts/Compare-VBRBackupInventory.ps1) | Anywhere with PowerShell | Compares restore points on two repositories. |
 | [`Measure-VBRSizingInput.ps1`](scripts/Measure-VBRSizingInput.ps1) | Anywhere with PowerShell | Works out storage calculator inputs per job. |
 
 Only the collector needs VBR. The other two work on its CSV files.
 
-## Collecting (on the VBR server)
+## Collecting
+
+The collector doesn't have to run on the VBR server. It runs in any PowerShell session that is connected to the VBR server you want to inventory, so it can run on:
+- the VBR server itself, for a Windows-based VBR server
+- any Windows machine with the VBR console installed and network access to the VBR server
+
+**If VBR runs on the Veeam Software Appliance, you must use the second option.** The appliance can't run the script itself, so run it from a Windows machine with the VBR console installed.
 
 **Requirements:**
-- Windows PowerShell 5.1 or PowerShell 7.
-- The `Veeam.Backup.PowerShell` module, which is installed with the VBR console.
-- An account that can read the VBR configuration.
+- The VBR console, which installs the `Veeam.Backup.PowerShell` module. Use the console version that matches the VBR server.
+- The PowerShell version that VBR version's module needs:
+  - VBR 13: PowerShell 7
+  - VBR 12: Windows PowerShell 5.1
+- An account with the Backup Administrator role on the VBR server. Veeam requires this role for its PowerShell cmdlets ([Running Veeam Backup PowerShell](https://helpcenter.veeam.com/docs/vbr/powershell/running_ps_sessions_windows.html)).
 
 **To collect:**
 
-1. Copy `Get-VBRBackupInventory.ps1` to the VBR server.
-2. Run it from a PowerShell prompt:
+1. Copy `Get-VBRBackupInventory.ps1` to the machine you'll run it from.
+2. Open PowerShell **from the VBR console**: in the main menu, choose **Console > PowerShell**.
+
+   That session is already connected and signed in to the VBR server the console is connected to, so the script uses that connection, whether the server is local or remote.
+3. In that window, go to the folder holding the script and run it:
 
    ```powershell
    .\Get-VBRBackupInventory.ps1
    ```
 
-   By default it connects to the local VBR server and writes to `C:\temp\VbrBackupInventory`. Options:
+   It writes to `C:\temp\VbrBackupInventory` unless you choose another folder:
 
    ```powershell
    # A different output folder, and only backups whose name matches
    .\Get-VBRBackupInventory.ps1 -OutputFolder D:\export -BackupName "SQL*","File*"
+   ```
 
-   # A remote VBR server
+   You can also run it from an ordinary PowerShell window, which isn't connected to anything. If you do, tell it which server to connect to:
+
+   ```powershell
    .\Get-VBRBackupInventory.ps1 -Server vbr01 -Credential (Get-Credential)
    ```
 
-3. Zip the output folder and send it back.
+   With no `-Server`, it connects to `localhost`, which only works on a Windows-based VBR server.
+4. Zip the output folder and send it back.
 
 **How long it takes:** a few minutes on a small server. It took about 15 minutes for about 16,000 restore points in one real environment.
 

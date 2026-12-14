@@ -5,8 +5,12 @@
     job/repository context, for SOBR-to-SOBR comparison and Vault migration sizing.
 
 .DESCRIPTION
-    Read-only. Run on the VBR server (or anywhere the Veeam.Backup.PowerShell
-    module can connect to it). Writes:
+    Read-only. Runs in any PowerShell session that can reach the VBR server to inventory:
+    the VBR server itself, or any Windows machine with the VBR console installed. For the
+    Veeam Software Appliance it must run remotely, from a machine with the console.
+    Easiest: open PowerShell from the VBR console (main menu > Console > PowerShell). That
+    session is already connected and signed in, and the script reuses it. From a plain
+    PowerShell window, pass -Server (and -Credential if needed). Writes:
 
       <OutputFolder>\RestorePoints_<server>_<timestamp>.csv   one row per restore point
       <OutputFolder>\Repositories_<server>_<timestamp>.csv    SOBRs/extents/repositories
@@ -23,10 +27,12 @@
     Nothing is changed on the server. No credentials are written to any output.
 
 .PARAMETER Server
-    VBR server to connect to. Defaults to localhost (uses the current Windows session).
+    VBR server to connect to when the session is not already connected. Ignored when it
+    is (for example a PowerShell session opened from the VBR console). Defaults to
+    localhost, which only works on a Windows-based VBR server.
 
 .PARAMETER Credential
-    Optional credential for a remote VBR server.
+    Optional credential for -Server. Without it, the current Windows account is used.
 
 .PARAMETER OutputFolder
     Where to write the output files. Defaults to C:\temp\VbrBackupInventory.
@@ -39,6 +45,11 @@
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1 -BackupName "SQL*","File*" -OutputFolder D:\export
+
+.EXAMPLE
+    # From a plain PowerShell window on a machine with the VBR console, for example to
+    # inventory a Veeam Software Appliance:
+    .\Get-VBRBackupInventory.ps1 -Server vbr01.example.local -Credential (Get-Credential)
 #>
 [CmdletBinding()]
 param(
