@@ -70,7 +70,7 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 |---|---|
 | `RestorePoints_*.csv` | One row per restore point: job, workload, repository, tier placement, GFS flags, immutability, health, sizes, dedupe and compression ratios, and the backup's job link (linked, imported or orphaned). `BackupId` is the top-level backup and `PointBackupId` the backup holding the point (a per-VM child for per-machine chains). AHV, Proxmox and HPE Morpheus VME backups are read through their per-VM child backups, so they have rows like VMware and Hyper-V backups. Application plug-in backups (SQL Server, SAP HANA, Oracle RMAN) have no rows. |
 | `Repositories_*.csv` | Repositories, scale-out repositories and their extents. |
-| `Jobs_*.csv` | Every job and whether it's enabled. |
+| `Jobs_*.csv` | Every job, whether it's enabled, and its retention settings. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
@@ -100,6 +100,21 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `CostOptimizedArchive`, `ArchiveFullBackupMode` | SOBR | The archive tier's cost-optimised storage and full-backup-only settings. |
 | `CapacityTierEncryptionEnabled`, `ArchiveTierEncryptionEnabled` | SOBR | Each tier's own encryption setting. |
 | `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows; empty when the type couldn't be read. |
+
+**`Jobs_*.csv`** has one row per job. A setting that's off reads `0` or `False`; a value can also be empty when a property is missing on an older VBR build.
+
+| Column | Values |
+|---|---|
+| `JobId`, `JobName`, `JobType` | The job's Id, name and VBR job type (`ApplicationType` for application policies). |
+| `Enabled` | `True` or `False`: whether the job's schedule is on. |
+| `Source` | The query that listed the job first. |
+| `RetentionType` | `Days` or `RestorePoints`. Empty on replicas, NAS backup copies, and standalone and per-host plug-in jobs, whose retention is set on the plug-in side. |
+| `RetentionValue` | The number of days or restore points `RetentionType` names. NAS jobs: the short-term retention. Application policies: their retention in days. |
+| `GfsWeekly`, `GfsMonthly`, `GfsYearly` | How many weekly, monthly and yearly GFS backups are kept. `0` when off: a period counts only when both the job's GFS switch and the period's switch are on. Empty on NAS jobs and where retention is empty. |
+| `DeletedItemsRetentionEnabled` | `True` or `False`: whether data of workloads removed from the job is deleted after `DeletedItemsRetentionDays`. Empty on NAS jobs and application policies. |
+| `DeletedItemsRetentionDays` | Days kept after a workload is removed from the job. |
+| `LongTermRetentionType` | NAS jobs only: the long-term retention unit as VBR names it (for example `Yearly`). |
+| `LongTermRetentionValue` | NAS jobs only: how many of that unit are kept. `0` when long-term retention is off. |
 
 **`BackupServer_*.csv`** describes the VBR server, never the machine the collector runs on.
 
