@@ -95,6 +95,9 @@ $scenarios = @(
     # Restore point sweep (spec #27 fix): one unscoped Get-VBRRestorePoint call, points labelled
     # from their own backup, tape-held backups left out, JobTypeName. SweepWorld.ps1 is shared
     # by these scenarios, not one itself. They add backups, so the default counts don't apply.
+    # A job target no cmdlet lists (a Vault Archive repository), found through
+    # CBackupRepository.Get. Adds a job, so the default counts don't apply.
+    @{ Name = 'ArchiveRepository'; Asserts = @('RepositoriesArchive') }
     @{ Name = 'Sweep'; Asserts = @('RestorePointsSweep') }
     @{ Name = 'Sweep-NameFilter'; Asserts = @('RestorePointsSweepNameFilter') }
     @{ Name = 'TapeBackup-Unreadable'; Asserts = @('TapeBackupUnreadable') }

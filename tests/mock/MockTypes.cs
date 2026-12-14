@@ -30,6 +30,9 @@ namespace MockVbr
         public static List<object> Jobs = new List<object>();
         // Lowercase job Id -> job, for CBackupJob.Get(Guid). Holds jobs GetAll() doesn't return too.
         public static Dictionary<string, object> JobById = new Dictionary<string, object>();
+        // Lowercase repository Id -> repository, for CBackupRepository.Get(Guid): repositories no
+        // cmdlet lists (a Veeam Data Cloud Vault Archive repository, 13.2.0.193).
+        public static Dictionary<string, object> RepoById = new Dictionary<string, object>();
         // "<original storage id>|<capacity extent id>" (lowercase) -> shadow storage.
         public static Dictionary<string, object> ShadowStorages = new Dictionary<string, object>();
         // Static calls made, "Type::Method", for assertions.
@@ -58,6 +61,17 @@ namespace Veeam.Backup.Core
             MockVbr.Store.Calls.Add("CBackupJob::Get");
             object job;
             return MockVbr.Store.JobById.TryGetValue(id.ToString().ToLowerInvariant(), out job) ? job : null;
+        }
+    }
+
+    public class CBackupRepository
+    {
+        // Returns null when no repository has this Id.
+        public static object Get(Guid id)
+        {
+            MockVbr.Store.Calls.Add("CBackupRepository::Get");
+            object repo;
+            return MockVbr.Store.RepoById.TryGetValue(id.ToString().ToLowerInvariant(), out repo) ? repo : null;
         }
     }
 

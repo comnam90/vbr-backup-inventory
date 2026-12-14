@@ -303,7 +303,8 @@ $archiveExtentsBySobr  = @{}
 #   SizeLimitEnabled is True, unconverted (GiB, #22); empty when there's no limit. SizeLimit and
 #   SizeLimitEnabled sit on the capacity extent's Repository (12.3.2.3617, 13.1.2.57, 13.2.0.193).
 # - IsVault is on every row: True when Type is VeeamVault (a Vault as a repository or
-#   performance extent) or DataCloudVault (the same Vault as a capacity extent). Same notes.
+#   performance extent), DataCloudVault (the same Vault as a capacity extent) or
+#   VeeamVaultAzureArchive (a Vault Archive repository, 13.2.0.193). Same notes.
 # - StandaloneEncryptionEnabled is on Repository and SOBR rows: "Encrypt standalone application
 #   backups stored in this repository" from Get-VBREPPermission's IsEncryptionEnabled. On a SOBR
 #   the cmdlet returns it without error (False, 13.1.2.57 and 13.2.0.193); a True value is not yet
@@ -322,7 +323,7 @@ function New-RepoRow {
     $row = [ordered]@{}
     foreach ($c in $repoColumns) { $row[$c] = $Values[$c] }
     # Empty when the type couldn't be read.
-    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'DataCloudVault') -contains [string]$row.Type } else { $null }
+    $row.IsVault = if ([string]$row.Type) { @('VeeamVault', 'DataCloudVault', 'VeeamVaultAzureArchive') -contains [string]$row.Type } else { $null }
     [pscustomobject]$row
 }
 
@@ -504,8 +505,28 @@ foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction 
         New-ExtentRow $a 'ArchiveExtent' $sobr $sobrId -TypeProperty 'ArchiveType'
     }
 }
-Export-InventoryCsv $repoRows $repoCsv $repoColumns
-Write-Log "Mapped $($repoRows.Count) repositories/extents."
+# A repository Id that no listing above holds: looked up with CBackupRepository.Get and added
+# to Repositories. A Veeam Data Cloud Vault Archive repository a NAS job backs up to directly is
+# such a repository: Get-VBRBackupRepository, Get-VBRObjectStorageRepository and
+# Get-VBRArchiveObjectStorageRepository all leave it out, but Get(Id) returns it with Type
+# VeeamVaultAzureArchive and Group ArchiveRepository (13.2.0.193). Its Kind is ArchiveRepository
+# when Group says so, else Repository. An Id it can't find is remembered and not asked again.
+# Repositories_*.csv is written after the sections that call this (region Repositories CSV).
+$repoLookupMisses = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+function Resolve-RepositoryById {
+    param([string]$Id)
+    if (-not $Id -or $Id -eq [string][guid]::Empty) { return $null }
+    if ($repoById.ContainsKey($Id)) { return $repoById[$Id] }
+    if ($repoLookupMisses.Contains($Id)) { return $null }
+    $repo = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid]$Id) }
+    if ($null -eq $repo) { [void]$repoLookupMisses.Add($Id); return $null }
+    $kind = if ((Get-Safe { [string]$repo.Group }) -eq 'ArchiveRepository') { 'ArchiveRepository' } else { 'Repository' }
+    $values = Get-RepoRowValues $repo $kind $Id $null
+    $repoRows.Add((New-RepoRow $values))
+    $repoById[$Id] = [pscustomobject]@{ Name = $values.Name; Kind = $kind; Sobr = $null }
+    Write-Log "Repository '$($values.Name)' [$Id] ($($values.Type)) is listed by no cmdlet: added from CBackupRepository.Get."
+    return $repoById[$Id]
+}
 #endregion
 
 #region Jobs
@@ -814,7 +835,8 @@ function Get-JobTargetRepository {
     if (-not $id -or $id -eq [string][guid]::Empty) { return $r }
     $id = $id.ToLowerInvariant()
     $r.TargetRepositoryId = $id
-    if ($repoById.ContainsKey($id)) { $r.TargetRepositoryName = [string]$repoById[$id].Name }
+    $info = Resolve-RepositoryById $id
+    if ($info) { $r.TargetRepositoryName = [string]$info.Name }
     return $r
 }
 
@@ -929,7 +951,7 @@ function Resolve-BackupContext {
     $repoInfo = $null
     $repoId   = $null
     foreach ($candidate in @((Get-Safe { [string]$Backup.RepositoryId }), (Get-Safe { [string]$parent.RepositoryId }))) {
-        if ($candidate -and $repoById.ContainsKey($candidate)) { $repoId = $candidate; $repoInfo = $repoById[$candidate]; break }
+        if ($candidate -and (Resolve-RepositoryById $candidate)) { $repoId = $candidate; $repoInfo = $repoById[$candidate]; break }
     }
     if ($repoInfo -and $repoInfo.Kind -ne 'SOBR' -and $repoInfo.SobrId) {
         $repoId   = $repoInfo.SobrId
@@ -2020,6 +2042,13 @@ try {
 }
 Export-InventoryCsv $osRows $osCsv @('VbrServer', 'Tier', 'JobName', 'JobId', 'RepositoryName', 'SobrName', 'MatchedRestorePointId', 'RepositoryId', 'BackupId', 'WorkloadName', 'ObjectId', 'Id', 'CreationTimeUtc', 'PointType', 'IsCorrupted')
 Write-Log ("Exported {0} capacity/archive tier points ({1} archive) to {2}" -f $osRows.Count, @($osRows | Where-Object { $_.Tier -eq 'Archive' }).Count, $osCsv)
+#endregion
+
+#region Repositories CSV
+# Written last of the main files: Resolve-RepositoryById adds the repositories that only a job's
+# or backup's Id reaches.
+Export-InventoryCsv $repoRows $repoCsv $repoColumns
+Write-Log "Mapped $($repoRows.Count) repositories/extents."
 #endregion
 
 #region Probe dump

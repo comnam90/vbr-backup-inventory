@@ -88,7 +88,7 @@ An empty cell means the value doesn't apply or couldn't be read.
 
 | Column | Rows | Values |
 |---|---|---|
-| `Kind` | All | `Repository`, `SOBR`, `PerformanceExtent`, `CapacityExtent`, `ArchiveExtent`. |
+| `Kind` | All | `Repository`, `SOBR`, `PerformanceExtent`, `CapacityExtent`, `ArchiveExtent`, `ArchiveRepository`. `ArchiveRepository` is an archive repository that a job backs up to directly, such as a Veeam Data Cloud Vault Archive repository a NAS job targets. No cmdlet lists it, so the collector looks it up by the job's or backup's repository ID. |
 | `Name`, `Id` | All | The repository's name and ID. A capacity or archive extent has the same ID as its repository. |
 | `Type` | All | As VBR reports it. `ScaleOut` on SOBR rows; the archive type on archive extent rows. |
 | `Sobr` | SOBR and extents | The SOBR's name. |
@@ -106,7 +106,7 @@ An empty cell means the value doesn't apply or couldn't be read.
 | `ImmutabilityMode` | Repositories and extents | As VBR reports it, for example `ByRepositorySettings` or `ByRetentionSettings` on block repositories and `RepositoryRetention` or `BackupRetention` on object storage. Filled even when immutability is off. Empty on VBR 12, which doesn't report it. |
 | `ExtentStatus` | Extents | As VBR reports it, for example `Normal` or `Maintenance`. `Sealed` is expected but not yet seen. Empty on other rows. |
 | `SizeLimitGB` | Capacity extents | The capacity tier's size limit in GiB. Empty when no limit is set, and on other rows. |
-| `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. `False` on SOBR rows; empty when the type couldn't be read. |
+| `IsVault` | All | `True` for a Veeam Data Cloud Vault. VBR reports one Vault as `VeeamVault` (repository or performance extent) and as `DataCloudVault` (capacity extent); both read `True`. A Vault Archive repository reads `VeeamVaultAzureArchive`, also `True`. `False` on SOBR rows; empty when the type couldn't be read. |
 | `StandaloneEncryptionEnabled` | Repositories and SOBRs | `True` when the repository encrypts standalone agent and plug-in backups stored in it (the repository's access permissions). On a SOBR row, the value VBR reports for the scale-out repository. Empty on extent rows, and when it couldn't be read. Who has access is not collected. |
 
 **`Jobs_*.csv`** has one row per job. A setting that's off reads `0` or `False`; a value can also be empty when a property is missing on an older VBR build.

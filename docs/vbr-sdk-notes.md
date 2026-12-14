@@ -158,6 +158,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **Extent `Status` `Maintenance` was seen** on a performance extent (12.3.2.3617).
 - **The same Vault reports two types:** `Type` VeeamVault as a performance extent or repository, and DataCloudVault as a capacity extent. (13.1.2.57, 13.2.0.193)
 - **A capacity or archive extent's `Id` equals its repository's `Id`.** (13.1.2.57, 13.2.0.193)
+- **No cmdlet lists a Veeam Data Cloud Vault Archive repository that a NAS job backs up to directly.** `Get-VBRBackupRepository`, `Get-VBRObjectStorageRepository` and `Get-VBRArchiveObjectStorageRepository` all leave it out. `[Veeam.Backup.Core.CBackupRepository]::Get(<Id>)` returns it, as does the NAS job's `ShortTermBackupRepository`: `Type` VeeamVaultAzureArchive, `Group` ArchiveRepository, `ObjectLockEnabled` True, `IsObjectStorageRepository` False. The job's `Info.TargetRepositoryId` is that repository's `Id`. (13.2.0.193)
 - **On VBR 12.3:**
   - These are absent: `ArchiveTierCopyPolicyEnabled` and `ArchiveTierMovePolicyEnabled` on the SOBR, and `ImmutabilityMode` on capacity and archive repositories.
   - These are present: the capacity-tier properties, `ArchivePeriod` (90 again) and `GetImmutabilitySettings()` on performance extents.
