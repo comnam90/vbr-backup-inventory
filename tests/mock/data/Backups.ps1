@@ -45,7 +45,7 @@ $agentChild = New-MockBackup -Listed -Id $ids.BackupAgentHost -Name 'Job-Agent-0
     -JobName 'Job-Agent-01' -RepositoryId $ids.RepoLocal -ParentBackupId $ids.BackupAgent -BackupPolicyTag $ids.JobAgent
 $agentChild.IsChildBackup = $false
 Add-MockMethod (Get-MockBackupById $ids.BackupAgent) 'GetAllStorages' ([scriptblock]::Create(
-    "`$global:MockVbr.StoragesByBackup['$($ids.BackupAgentHost)'].ToArray()"))
+    "foreach (`$s in `$global:MockVbr.StoragesByBackup['$($ids.BackupAgentHost)']) { `$s }"))
 
 # A backup whose restore points and storage files both fail to read (not a plug-in refusal).
 $broken = New-MockBackup -Listed -Id $ids.BackupBroken -Name 'Broken-Files-01' -JobType 'Backup' -RepositoryId $ids.RepoLocal `

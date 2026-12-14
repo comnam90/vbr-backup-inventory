@@ -2,15 +2,42 @@
 # job types it misses. Property names follow the lab notes: CBackupJob uses JobType and
 # IsScheduleEnabled; typed jobs use Type/ApplicationType and JobEnabled/ScheduleEnabled.
 
+# CBackupJob option tree (docs/vbr-sdk-notes.md "Job Settings"): Options.BackupStorageOptions
+# holds short-term and deleted-items retention, Options.GfsPolicy the GFS switch and periods.
+# -Gfs is @{ On = policy switch; Weekly/Monthly/Yearly = @(period switch, count) }; leave it
+# out for an option tree without a GfsPolicy (unreadable GFS).
+function New-MockOptionTree {
+    param([string]$RetentionType = 'Days', [int]$Days = 14, [int]$Cycles = 7,
+          [bool]$DeletedOn = $false, [int]$DeletedDays = 14, [hashtable]$Gfs)
+    $storage = [pscustomobject][ordered]@{
+        RetentionType = $RetentionType; RetainCycles = $Cycles; RetainDaysToKeep = $Days
+        RetainDays = $DeletedDays; EnableDeletedVmDataRetention = $DeletedOn; StorageEncryptionEnabled = $false
+    }
+    $o = [pscustomobject][ordered]@{ BackupStorageOptions = $storage }
+    if ($Gfs) {
+        $period = { param($p, $unit) [pscustomobject]@{ IsEnabled = [bool]$p[0]; ("KeepBackupsForNumberOf$unit") = [int]$p[1] } }
+        $o | Add-Member -NotePropertyName GfsPolicy -NotePropertyValue ([pscustomobject][ordered]@{
+            IsEnabled = [bool]$Gfs.On
+            Weekly    = & $period $Gfs.Weekly 'Weeks'
+            Monthly   = & $period $Gfs.Monthly 'Months'
+            Yearly    = & $period $Gfs.Yearly 'Years'
+        })
+    }
+    $o
+}
+
 function New-MockCBackupJob {
-    param([string]$Id, [string]$Name, [string]$JobType, [bool]$Enabled = $true, [hashtable]$Extra)
+    param([string]$Id, [string]$Name, [string]$JobType, [bool]$Enabled = $true, [hashtable]$Extra, $Options)
+    if (-not $Options) { $Options = New-MockOptionTree -Gfs @{ On = $false; Weekly = @($false, 1); Monthly = @($false, 1); Yearly = @($false, 1) } }
     $j = [pscustomobject][ordered]@{
         Id                   = [guid]$Id
         Name                 = $Name
         JobType              = $JobType
         TypeToString         = $JobType
         IsScheduleEnabled    = $Enabled
-        BackupStorageOptions = [pscustomobject]@{ RetentionType = 'Days'; RetainDaysToKeep = 14; RetainCycles = 7; StorageEncryptionEnabled = $false }
+        Options              = $Options
+        # The three option-tree paths hold identical values on a real server.
+        BackupStorageOptions = $Options.BackupStorageOptions
     }
     if ($Extra) { foreach ($k in $Extra.Keys) { $j | Add-Member -NotePropertyName $k -NotePropertyValue $Extra[$k] -Force } }
     Add-MockMethod $j 'GetOptions' { [pscustomobject]@{ BackupStorageOptions = $this.BackupStorageOptions } }
@@ -19,11 +46,44 @@ function New-MockCBackupJob {
 }
 
 # Job-VM-Daily is also listed by Get-VBRJob: the collector keeps the first source only.
-$null = Add-MockJob (New-MockCBackupJob $ids.JobVm 'Job-VM-Daily' 'Backup') -Typed 'Get-VBRJob'
-$null = Add-MockJob (New-MockCBackupJob $ids.JobCopy 'Job-Copy-01' 'SimpleBackupCopyPolicy' $false @{ LinkedJobIds = @([guid]$ids.JobVm); LinkedRepositoryIds = @([guid]$ids.Sobr) })
-$null = Add-MockJob (New-MockCBackupJob $ids.JobAhv 'Job-AHV-01' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Nutanix AHV Backup' })
+# GFS policy on: weekly 4 and monthly 12 on, yearly switched off (count 3 is filler).
+$null = Add-MockJob (New-MockCBackupJob $ids.JobVm 'Job-VM-Daily' 'Backup' -Options (New-MockOptionTree -Days 14 -Cycles 7 -DeletedOn $true -DeletedDays 30 -Gfs @{ On = $true; Weekly = @($true, 4); Monthly = @($true, 12); Yearly = @($false, 3) })) -Typed 'Get-VBRJob'
+# Restore-point retention (Cycles), and a weekly flag left on under a GFS policy switched off.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobCopy 'Job-Copy-01' 'SimpleBackupCopyPolicy' $false @{ LinkedJobIds = @([guid]$ids.JobVm); LinkedRepositoryIds = @([guid]$ids.Sobr) } -Options (New-MockOptionTree -RetentionType 'Cycles' -Days 21 -Cycles 10 -Gfs @{ On = $false; Weekly = @($true, 8); Monthly = @($false, 2); Yearly = @($false, 1) }))
+# Option tree without a GfsPolicy: GFS unreadable, short-term retention still read.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobAhv 'Job-AHV-01' 'VmbApiPolicyTempJob' $true @{ TypeToString = 'Nutanix AHV Backup' } -Options (New-MockOptionTree -Days 9 -Cycles 7))
+# Agent job listed by GetAll and by Get-VBRComputerBackupJob (separate objects, same Id).
+$null = Add-MockJob (New-MockCBackupJob $ids.JobAgentManaged 'Job-Agent-Managed-01' 'EpAgentBackup' -Options (New-MockOptionTree -Days 30 -Cycles 7 -Gfs @{ On = $true; Weekly = @($false, 2); Monthly = @($false, 6); Yearly = @($true, 5) }))
+$null = Add-MockTypedJob 'Get-VBRComputerBackupJob' ([pscustomobject][ordered]@{ Id = [guid]$ids.JobAgentManaged; Name = 'Job-Agent-Managed-01'; Type = 'Windows'; JobEnabled = $true; Mode = 'ManagedByBackupServer' })
+# Replica: retention columns don't apply.
+$null = Add-MockJob (New-MockCBackupJob $ids.JobReplica 'Job-Replica-01' 'Replica' -Options (New-MockOptionTree -RetentionType 'Cycles' -Cycles 3))
+# NAS job listed first by GetAll with the wrong option-tree value (7 days); the NAS cmdlet
+# returns its own object with the real retention (28 days, long-term 3 years on).
+$null = Add-MockJob (New-MockCBackupJob $ids.JobNas 'Job-NAS-01' 'NasBackup' -Options (New-MockOptionTree -Days 7 -Cycles 7))
+$null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' ([pscustomobject][ordered]@{
+    Id = [guid]$ids.JobNas; Name = 'Job-NAS-01'
+    ShortTermRetentionType = 'Daily'; ShortTermRetentionPeriod = 28
+    LongTermRetentionPeriodEnabled = $true; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3
+})
+# NAS job only the NAS cmdlet lists, long-term off: its type and period are filler (Yearly, 3).
+$null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' (New-MockObject ([ordered]@{
+    Id = [guid]$ids.JobNasOnly; Name = 'Job-NAS-03'
+    ShortTermRetentionType = 'Daily'; ShortTermRetentionPeriod = 60
+    LongTermRetentionPeriodEnabled = $false; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3
+}))
+# NAS job the NAS cmdlet doesn't return: its retention can't be read (the option tree is wrong).
+$null = Add-MockJob (New-MockCBackupJob $ids.JobNasMissing 'Job-NAS-02' 'NasBackup' -Options (New-MockOptionTree -Days 7 -Cycles 7))
 
 $null = Add-MockTypedJob 'Get-VBRComputerBackupJob' ([pscustomobject][ordered]@{ Id = [guid]$ids.JobAgent; Name = 'Job-Agent-01'; Type = 'Windows'; JobEnabled = $true })
 # VBR-managed application policy, and the per-host plug-in job it creates (backups link to that one).
-$null = Add-MockTypedJob 'Get-VBRApplicationBackupJob' ([pscustomobject][ordered]@{ Id = [guid]$ids.JobSqlPolicy; Name = 'Policy-SQL-01'; ApplicationType = 'MSSQL'; ScheduleEnabled = $true; RetentionPolicy = 14 })
+# GFSOptions: weekly 2 on; monthly switched off (count 6 is filler); yearly off.
+$null = Add-MockTypedJob 'Get-VBRApplicationBackupJob' ([pscustomobject][ordered]@{
+    Id = [guid]$ids.JobSqlPolicy; Name = 'Policy-SQL-01'; ApplicationType = 'MSSQL'; ScheduleEnabled = $true; RetentionPolicy = 14
+    GFSOptions = [pscustomobject][ordered]@{
+        WeeklyOptions  = [pscustomobject]@{ RetentionPeriod = 2 }
+        MonthlyOptions = [pscustomobject]@{ RetentionPeriod = 6 }
+        YearlyOptions  = [pscustomobject]@{ RetentionPeriod = 1 }
+        WeeklyGFSEnabled = $true; MonthlyGFSEnabled = $false; YearlyGFSEnabled = $false
+    }
+})
 $null = Add-MockTypedJob 'Get-VBRPluginJob' ([pscustomobject][ordered]@{ Id = [guid]$ids.JobSqlHost; Name = 'Policy-SQL-01\host-sql-01 db backup (Repo-Local-01)'; Type = 'MSSQLPluginBackup'; IsStandalone = $false; IsEnabled = $true })

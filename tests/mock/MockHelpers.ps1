@@ -10,6 +10,7 @@ $global:MockVbr = @{
     ServerInfo           = $null
     Servers              = (New-Object System.Collections.Generic.List[object])
     Localhost            = $null
+    ServersError         = $null         # message Get-VBRServer throws, for a list that can't be read
     Repositories         = (New-Object System.Collections.Generic.List[object])
     ScaleOut             = (New-Object System.Collections.Generic.List[object])
     CapacityExtents      = @{}           # SOBR Id -> capacity extents
@@ -238,4 +239,31 @@ function New-MockPoint {
     Add-MockMethod $p 'GetBackup' { Get-MockBackupById ([string]$this.BackupId) }
     $global:MockVbr.Points.Add($p)
     $p
+}
+
+# A CPhysicalHost, as GetPhysicalHost() returns it: OsType (EHostOsType name) and
+# UnixBasedOsInfo.{Type, DistribVersion}; OsWindowsVersion has no readable properties.
+function New-MockPhysicalHost {
+    param([string]$OsType, [string]$UnixType, [string]$DistribVersion)
+    [pscustomobject][ordered]@{
+        OsType           = $OsType
+        OsPlatform       = 'X64'
+        UnixBasedOsInfo  = [pscustomobject]@{ Type = $UnixType; DistribVersion = $DistribVersion }
+        OsWindowsVersion = (New-Object psobject)
+    }
+}
+
+# A host record as Get-VBRServer / Get-VBRLocalhost return it, with GetPhysicalHost().
+# -PhysicalHostError makes GetPhysicalHost() throw that message.
+function New-MockServerHost {
+    param([string]$Id, [string]$Name, [string]$Type, $PhysicalHost, [string]$PhysicalHostError)
+    $h = [pscustomobject][ordered]@{ Id = [guid]$Id; Name = $Name; Type = $Type; TypeDescription = 'Backup server' }
+    if ($PhysicalHostError) {
+        $msg = $PhysicalHostError
+        Add-MockMethod $h 'GetPhysicalHost' { throw $msg }.GetNewClosure()
+    } else {
+        $ph = $PhysicalHost
+        Add-MockMethod $h 'GetPhysicalHost' { $ph }.GetNewClosure()
+    }
+    $h
 }

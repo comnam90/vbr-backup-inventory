@@ -7,10 +7,13 @@ Assert-HeaderStartsWith $run.Files.Backups @(
     'ParentBackupId', 'ParentJobName', 'ParentJobId', 'PointsRead',
     'StorageFileCount', 'BackupSizeBytes', 'FullFileCount', 'OldestFileTime', 'NewestFileTime') 'Backups'
 
-# Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken (the tape backup
-# is skipped). Found through FindChildBackups: the two per-VM children. The agent child is both
-# listed and found as a child, and appears once.
-Assert-Equal 10 $run.Backups.Count 'Backups row count'
+# Listed: VM parent, copy, imported, orphan, SQL, agent parent, agent child, broken, AHV parent
+# (the tape backup is skipped). Found through FindChildBackups: the two per-VM children and the
+# two AHV children. The agent child is both listed and found as a child, and appears once.
+$expectedBackups = @($ids.BackupVm, $ids.BackupVmApp, $ids.BackupVmDb, $ids.BackupCopy, $ids.BackupImported,
+    $ids.BackupOrphan, $ids.BackupSql, $ids.BackupAgent, $ids.BackupAgentHost, $ids.BackupBroken,
+    $ids.BackupAhv, $ids.BackupAhvVm1, $ids.BackupAhvVm2)
+foreach ($e in $expectedBackups) { Assert-Equal 1 @($run.Backups | Where-Object { $_.BackupId -eq $e }).Count "backup $e has one row" }
 Assert-Equal @($run.Backups | ForEach-Object BackupId | Sort-Object -Unique).Count $run.Backups.Count 'each backup appears once'
 Assert-Equal $null (Find-Row $run.Backups 'BackupId' $ids.BackupTape) 'no row for the tape backup'
 
@@ -92,6 +95,22 @@ Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupBroken) ([ordered]@{
     StorageFileCount = $null; BackupSizeBytes = $null; FullFileCount = $null; OldestFileTime = $null; NewestFileTime = $null
 }) 'backup with unreadable points and files'
 
-# Totals: rows with no parent count every file once (6 + 2 + 1 + 1 + 2 + 2 files).
-$top = @($run.Backups | Where-Object { -not $_.ParentBackupId })
-Assert-Equal 14 (($top | Where-Object { $_.StorageFileCount } | Measure-Object StorageFileCount -Sum).Sum) 'files counted once across rows with no parent'
+# Hypervisor plug-in backup: refused directly but read through its children, so the parent reads
+# Yes; each child has its own result. The child with no files reads 0, not empty.
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhv) ([ordered]@{
+    JobName = 'Job-AHV-01'; JobType = 'VmbApiPolicyTempJob'; JobId = $ids.JobAhv; ParentBackupId = $null; PointsRead = 'Yes'
+    StorageFileCount = '2'; BackupSizeBytes = '13958643712'; FullFileCount = '1'
+    OldestFileTime = '2026-11-05T21:05:00Z'; NewestFileTime = '2026-11-06T21:05:00Z'
+}) 'AHV parent'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvVm1) ([ordered]@{
+    BackupName = 'Job-AHV-01 - ahv-vm-01'; ParentBackupId = $ids.BackupAhv; ParentJobName = 'Job-AHV-01'; ParentJobId = $ids.JobAhv
+    PointsRead = 'Yes'; StorageFileCount = '2'; BackupSizeBytes = '13958643712'; FullFileCount = '1'
+}) 'AHV child read'
+Assert-Row (Find-Row $run.Backups 'BackupId' $ids.BackupAhvVm2) ([ordered]@{
+    BackupName = 'Job-AHV-01 - ahv-vm-02'; ParentBackupId = $ids.BackupAhv; PointsRead = 'Error'
+    StorageFileCount = '0'; BackupSizeBytes = '0'; FullFileCount = '0'; OldestFileTime = $null; NewestFileTime = $null
+}) 'AHV child whose read fails, with no files'
+
+# Totals: rows with no parent count every file once (6 + 2 + 1 + 1 + 2 + 2 + 2 files).
+$top = @($run.Backups | Where-Object { -not $_.ParentBackupId -and $expectedBackups -contains $_.BackupId })
+Assert-Equal 16 (($top | Where-Object { $_.StorageFileCount } | Measure-Object StorageFileCount -Sum).Sum) 'files counted once across rows with no parent'

@@ -3,6 +3,7 @@
 # All synthetic. IDs follow a readable pattern: the first block names the kind of object.
 #   a1...  repositories and extents     b1...  backups      c1...  jobs
 #   d1...  restore points               e1...  storages     f1...  workloads (ObjectId)
+#   ab...  host records (Get-VBRServer)
 $ids = @{
     Server          = 'vbr-mock-01'
     Build           = '13.2.0.193'
@@ -15,6 +16,10 @@ $ids = @{
     PerfExtentRepo  = 'a1000000-0000-0000-0000-000000000012'   # Extent-Perf-01, its repository
     CapExtent       = 'a1000000-0000-0000-0000-000000000013'   # Cap-Object-01 (extent Id = repository Id)
     ArchExtent      = 'a1000000-0000-0000-0000-000000000014'   # Arch-Glacier-01 (extent Id = repository Id)
+    SobrVault       = 'a1000000-0000-0000-0000-000000000020'   # SOBR-Vault: capacity tier off, archive tier off
+    VaultPerfExtent = 'a1000000-0000-0000-0000-000000000021'   # its performance extent entry
+    VaultPerfRepo   = 'a1000000-0000-0000-0000-000000000022'   # Vault-Perf-01 (Type VeeamVault)
+    VaultCapExtent  = 'a1000000-0000-0000-0000-000000000023'   # Vault-Cap-01 (Type DataCloudVault; extent Id = repository Id)
 
     # Jobs
     JobVm           = 'c1000000-0000-0000-0000-000000000001'   # Job-VM-Daily (CBackupJob, also Get-VBRJob)
@@ -23,6 +28,11 @@ $ids = @{
     JobAgent        = 'c1000000-0000-0000-0000-000000000004'   # Job-Agent-01 (Get-VBRComputerBackupJob)
     JobSqlPolicy    = 'c1000000-0000-0000-0000-000000000005'   # Policy-SQL-01 (Get-VBRApplicationBackupJob)
     JobSqlHost      = 'c1000000-0000-0000-0000-000000000006'   # per-host plug-in job of Policy-SQL-01
+    JobNas          = 'c1000000-0000-0000-0000-000000000007'   # Job-NAS-01: GetAll (wrong 7-day option tree) + Get-VBRUnstructuredBackupJob
+    JobAgentManaged = 'c1000000-0000-0000-0000-000000000008'   # Job-Agent-Managed-01: GetAll + Get-VBRComputerBackupJob
+    JobReplica      = 'c1000000-0000-0000-0000-000000000009'   # Job-Replica-01 (retention doesn't apply)
+    JobNasMissing   = 'c1000000-0000-0000-0000-00000000000a'   # Job-NAS-02: GetAll only, NAS cmdlet doesn't return it
+    JobNasOnly      = 'c1000000-0000-0000-0000-00000000000b'   # Job-NAS-03: only Get-VBRUnstructuredBackupJob, long-term off
     JobDeleted      = 'c1000000-0000-0000-0000-0000000000ff'   # named by the orphaned backup; no such job
 
     # Backups
@@ -65,4 +75,17 @@ $ids = @{
     StorageSqlLog   = 'e1000000-0000-0000-0000-000000000102'
     StorageAgentFull = 'e1000000-0000-0000-0000-000000000201'  # host-agent-01 files in the agent child
     StorageAgentInc  = 'e1000000-0000-0000-0000-000000000202'
+
+    # Host records (Get-VBRServer). The backup server's fixed host Id is VBR's own, not synthetic.
+    HostBackupServer = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'   # the backup server's fixed host Id
+    HostOther        = 'ab000000-0000-0000-0000-000000000001'   # a backup server host with another Id
+    HostProxy        = 'ab000000-0000-0000-0000-000000000002'   # a Linux proxy, listed first
+    # Hypervisor plug-in backup (ticket #40): Get-VBRRestorePoint refuses the parent; its
+    # points are read through one child backup per VM.
+    BackupAhv       = 'b1000000-0000-0000-0000-000000000040'   # Job-AHV-01 parent, refused directly
+    BackupAhvVm1    = 'b1000000-0000-0000-0000-000000000041'   # child for ahv-vm-01, readable
+    BackupAhvVm2    = 'b1000000-0000-0000-0000-000000000042'   # child for ahv-vm-02, its read fails
+    WlAhv1          = 'f1000000-0000-0000-0000-000000000040'   # ahv-vm-01
+    PointAhvFull    = 'd1000000-0000-0000-0000-000000000041'   # ahv-vm-01 full
+    PointAhvInc     = 'd1000000-0000-0000-0000-000000000042'   # ahv-vm-01 increment
 }
