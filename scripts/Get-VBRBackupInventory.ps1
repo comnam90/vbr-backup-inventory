@@ -1256,7 +1256,7 @@ if ($null -eq $sweepError) {
     # 13.2.0.193 it returned no point of the application plug-in backups (SQL Server, Oracle RMAN,
     # SAP HANA) that Get-VBRRestorePoint -Backup refuses. So a listed backup is covered only when
     # a point names it or one of its children. One the sweep didn't cover is read on its own
-    # when it holds files or they can't be listed (refused: RefusedPlugin, its files go to
+    # when it or a child backup holds files, or they can't be listed (refused: RefusedPlugin, its files go to
     # StorageFiles); with no files it has no points and reads Yes. Not read on its own otherwise: -Backup on an empty backup
     # returns every point on the server (13.1.2.57).
     $sweepCount = $pointPairs.Count
@@ -1275,8 +1275,18 @@ if ($null -eq $sweepError) {
         $backupId = Get-Safe { [string]$backup.Id }
         if (-not $backupId) { continue }
         if ($coveredIds.Contains($backupId)) { $pointsReadById[$backupId] = 'Yes'; continue }
+        # Its own files and its child backups' files: a plug-in backup copy's parent holds none
+        # of its own, its unlisted child does (13.2.0.193). Files that can't be listed count as
+        # some, so an unreadable backup isn't taken for empty.
         $fileCount = Get-Safe { @($backup.GetAllStorages() | Where-Object { $null -ne $_ }).Count }
-        # Files that can't be listed: read it too, so an unreadable backup isn't taken for empty.
+        if ($fileCount -eq 0) {
+            $childMap = Get-ChildBackupMap $backup
+            foreach ($cid in @($childMap.Keys)) {
+                $c = $childMap[$cid]
+                $fileCount = Get-Safe { @($c.GetAllStorages() | Where-Object { $null -ne $_ }).Count }
+                if ($null -eq $fileCount -or $fileCount -gt 0) { break }
+            }
+        }
         if ($null -eq $fileCount -or $fileCount -gt 0) { Read-BackupPoints $backup; $sweepRead++ } else { $pointsReadById[$backupId] = 'Yes' }
     }
     Write-Log "Restore points: read every point in one call (sweep): $sweepCount points; $sweepRead backups with files but no points read on their own, $($pointPairs.Count - $sweepCount) points more."

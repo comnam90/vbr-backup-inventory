@@ -101,6 +101,8 @@ $scenarios = @(
     # The sweep succeeds but leaves out refused plug-in backups' points (13.2.0.193): the
     # default world's refused backups and StorageFiles must come out as on the per-backup path.
     @{ Name = 'Sweep-OmitsRefused'; Asserts = @('BackupsSweepOmitsRefused', 'StorageFiles') }
+    # A refused plug-in copy whose files sit on an unlisted child (13.2.0.193 Vault copy).
+    @{ Name = 'Sweep-OmitsRefusedCopyChild'; Asserts = @('BackupsSweepCopyChild') }
     # An Application Backup Repository (13.2.0.193): rows like any backup, probe dump of the
     # ABR cmdlets. Adds a backup, so the default counts don't apply.
     @{ Name = 'AbrRepository'; Asserts = @('AbrRepository') }
