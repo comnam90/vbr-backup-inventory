@@ -3714,6 +3714,66 @@ Invoke-ProbeSection 'Backup server OS (#24)' {
         }
     }
 }
+# The raw objects behind the StorageFiles rows (S4, #81): one refused backup per JobType (PointsRead
+# RefusedPlugin: application plug-in backups and plug-in backup copies, whose points VBR won't list),
+# the backup, its first GetAllStorages() file and its first child backup, if any. A plug-in copy's
+# files can sit on a child (13.2.0.193), so its child is dumped too. A hypervisor plug-in parent is
+# refused with the same message but read through its children, so it isn't one (PointsRead Yes).
+Invoke-ProbeSection 'Refused backup samples' {
+    # The backups StorageFiles lists as refused: Backups rows ($bkById) whose PointsRead is RefusedPlugin.
+    $refused = @(foreach ($rbId in @($bkById.Keys)) { if ($pointsReadById[$rbId] -eq 'RefusedPlugin') { $bkById[$rbId] } })
+    $refusedByType = [ordered]@{}
+    foreach ($rb in $refused) {
+        $rtype = [string](Get-Safe { [string]$rb.JobType })
+        if (-not $refusedByType.Contains($rtype)) { $refusedByType[$rtype] = $rb }
+    }
+    [void]$probe.AppendLine("==== Refused backup samples: $($refusedByType.Count) of $($refused.Count) refused backups")
+    foreach ($rtype in $refusedByType.Keys) {
+        $rb = $refusedByType[$rtype]
+        [void]$probe.AppendLine("==== Refused backup sample [JobType] = $rtype  (backup '$(Get-Safe { [string]$rb.Name })')")
+        [void]$probe.AppendLine('-- CBackup (refused by Get-VBRRestorePoint)')
+        [void]$probe.AppendLine(($rb | Format-ProbeDump))
+        $rbStorages = $null; $rbStorageError = $null
+        try { $rbStorages = @($rb.GetAllStorages() | Where-Object { $null -ne $_ }) } catch { $rbStorageError = $_.Exception.Message }
+        if ($rbStorageError) { [void]$probe.AppendLine("-- CBackup.GetAllStorages() threw: $rbStorageError") }
+        elseif ($rbStorages.Count -eq 0) { [void]$probe.AppendLine('-- CBackup.GetAllStorages(): none') }
+        else {
+            [void]$probe.AppendLine("-- CBackup.GetAllStorages() first (of $($rbStorages.Count))")
+            [void]$probe.AppendLine(($rbStorages[0] | Format-ProbeDump))
+        }
+        $rbChild = @((Get-ChildBackupMap $rb).Values) | Select-Object -First 1
+        if ($null -eq $rbChild) { [void]$probe.AppendLine('-- CBackup child backup: none') }
+        else {
+            [void]$probe.AppendLine('-- CBackup child backup (first)')
+            [void]$probe.AppendLine(($rbChild | Format-ProbeDump))
+        }
+    }
+}
+# The raw objects behind the BackupServer row (S6, #81): Get-VBRBackupServerInfo, the host record
+# the Backup server region chose ($bsHost, not looked up again), and its GetPhysicalHost() with the
+# UnixBasedOsInfo the OS columns read. A host that wasn't found, or a GetPhysicalHost() that
+# throws, is named rather than left out.
+Invoke-ProbeSection 'Backup server sample' {
+    [void]$probe.AppendLine('==== Backup server sample')
+    [void]$probe.AppendLine('-- Get-VBRBackupServerInfo')
+    [void]$probe.AppendLine((Get-Safe { $serverInfo | Format-ProbeDump }))
+    if ($null -eq $bsHost) {
+        [void]$probe.AppendLine('-- Backup server host record: not found (fixed host Id, Get-VBRLocalhost, name match on Get-VBRBackupServerInfo.Name)')
+        return
+    }
+    [void]$probe.AppendLine('-- Backup server host record (as chosen for BackupServer_*.csv)')
+    [void]$probe.AppendLine(($bsHost | Format-ProbeDump))
+    $bsSamplePhys = $null; $bsSamplePhysError = $null
+    try { $bsSamplePhys = @($bsHost.GetPhysicalHost())[0] } catch { $bsSamplePhysError = $_.Exception.Message }
+    if ($bsSamplePhysError) { [void]$probe.AppendLine("-- Backup server host record .GetPhysicalHost() threw: $bsSamplePhysError") }
+    elseif ($null -eq $bsSamplePhys) { [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost(): none') }
+    else {
+        [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost()')
+        [void]$probe.AppendLine(($bsSamplePhys | Format-ProbeDump))
+        [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost().UnixBasedOsInfo')
+        [void]$probe.AppendLine((Get-Safe { $bsSamplePhys.UnixBasedOsInfo | Format-ProbeDump }))
+    }
+}
 Set-Content -Path $probeTxt -Value $probe.ToString() -Encoding UTF8
 Write-Log ("Probe dump written in {0:N1}s." -f ((Get-Date) - $probeStarted).TotalSeconds)
 #endregion
