@@ -14,6 +14,10 @@ $expectedWarnings = @(
     "^Backup 'Broken-Files-01' \[$($ids.BackupBroken)\] skipped, restore points could not be read: The backup metadata could not be read\.$",
     "^Backup 'Broken-Files-01' \[$($ids.BackupBroken)\]: storage files could not be read: .*Storage metadata unavailable\."
 )
+# Get-VBREncryptedBackup throws (tests/mock/scenarios/LockedBackups-Unreadable.ps1): the locked
+# backup sample (S5, #80) reads it unguarded, so its probe section fails.
+$lockedSampleFailure = "^Probe section 'Locked backup sample' failed: "
+if ($sc.Name -eq 'LockedBackups-Unreadable') { $expectedWarnings += $lockedSampleFailure }
 
 Assert-True ($run.Log.Count -gt 0) 'log written'
 $problems = @($run.Log | Where-Object { $_ -match '\[(WARNING|ERROR)\] ' })
@@ -41,7 +45,9 @@ Assert-True (@($run.Calls) -contains 'CStorage::FindShadowStorageByOriginalStora
 
 # Probe file: written, and no section failed against the mock.
 Assert-True ($run.Probe.Length -gt 1000) 'probe file written'
-Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'
+$failedSections = @([regex]::Matches($run.Probe, "Probe section '([^']+)' failed") | ForEach-Object { $_.Groups[1].Value })
+if ($sc.Name -eq 'LockedBackups-Unreadable') { $failedSections = @($failedSections | Where-Object { $_ -ne 'Locked backup sample' }) }
+Assert-True ($failedSections.Count -eq 0) "no probe section failed (failed: $($failedSections -join ', '))"
 
 # The probe file's section list, pinned (#77): every name the collector passed to
 # Invoke-ProbeSection in the default run. Adding or removing a section fails here until this list
@@ -71,6 +77,8 @@ $expectedProbeSections = @(
     'External repositories and unresolved repository Ids'
     'Hidden jobs (OwnJobId not in Jobs)'
     'Repository space and used space'
+    'Child backup samples'
+    'Locked backup sample'
     'Backup server OS (#24)'
     'Refused backup samples'
     'Backup server sample'
