@@ -96,8 +96,9 @@ foreach ($g in @($noBackups | Group-Object { $t = $_.JobType; if ($_.PSObject.Pr
     Write-Output ('  {0,3}  {1}' -f $g.Count, $g.Name)
 }
 
-# ---- NAS backups. Parents: a NAS JobType, or (no job) a row whose children have no storage files
-# and whose Id the probe's NAS section names. Children: rows naming a NAS parent.
+# ---- NAS backups. Parents: a NAS JobType, an Id the probe's NAS section (runs before #57) or
+# NasStorage names, or a job-less row whose children have no storage files. Children: rows naming
+# a NAS parent.
 $probeFile = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'Probe_*.txt' | Select-Object -First 1
 $probeText = if ($probeFile) { [IO.File]::ReadAllText($probeFile.FullName) } else { '' }
 $probeNasIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -124,7 +125,20 @@ foreach ($line in ($probeText -split "`r?`n")) {
         $cur = $null
     }
 }
-$nasParents = @($b | Where-Object { -not $_.ParentBackupId -and ($_.JobType -like 'Nas*' -or $probeNasIds.Contains([string]$_.BackupId)) })
+# Runs from #57 on have no NAS probe section, so a NAS backup with no job is also found from the
+# CSVs: a NasStorage BackupId, or a job-less parent with no storage files whose children (shares)
+# have none either. On 13.2.0.193 that found the probe's 7 NAS backups and no other; it misses a
+# job-less NAS backup with no points, which no check below has anything to compare for.
+$nsParentIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($r in $ns) { if ($r.BackupId) { [void]$nsParentIds.Add([string]$r.BackupId) } }
+$childrenOf = @{}
+foreach ($r in $b) { if ($r.ParentBackupId) { $k = ([string]$r.ParentBackupId).ToLowerInvariant(); if (-not $childrenOf.ContainsKey($k)) { $childrenOf[$k] = New-Object System.Collections.Generic.List[object] }; $childrenOf[$k].Add($r) } }
+$isFilelessShareParent = {
+    param($Row)
+    $kids = $childrenOf[([string]$Row.BackupId).ToLowerInvariant()]
+    -not $Row.JobType -and -not $Row.StorageFileCount -and $kids -and -not @($kids | Where-Object { $_.StorageFileCount }).Count
+}
+$nasParents = @($b | Where-Object { -not $_.ParentBackupId -and ($_.JobType -like 'Nas*' -or $probeNasIds.Contains([string]$_.BackupId) -or $nsParentIds.Contains([string]$_.BackupId) -or (& $isFilelessShareParent $_)) })
 $nasNote = $null
 if ($nasParents.Count -eq 0) { Write-Output ('{0,-46} none' -f 'NAS backups') }
 else {

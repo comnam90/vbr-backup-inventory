@@ -118,13 +118,15 @@ $scenarios = @(
     # An Application Backup Repository (13.2.0.193): rows like any backup, probe dump of the
     # ABR cmdlets. Adds a backup, so the default counts don't apply.
     @{ Name = 'AbrRepository'; Asserts = @('AbrRepository') }
-    # NAS backups (#46): probe dump of the unstructured backup cmdlets and the CNasBackup and
-    # CNasBackupPoint classes, with one share that throws. The data covers the spec #51 cases
+    # NAS backups (#46, spec #51), with one share that throws. The data covers the spec #51 cases
     # (orphaned copies with and without a repository, a long-term repository with bytes).
     # Backups_*.csv rows for them (#53): a parent per backup, a child per share. NasStorage_*.csv
-    # (#54): each share's bytes per repository. RestorePoints_*.csv rows for their points (#55). DocRecipes runs docs/reading-the-export.md's recipes.
-    # OfflineNas runs Measure and Compare on this output (#56).
-    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'RestorePointsNas', 'NasRunTools', 'DocRecipes', 'OfflineNas') }
+    # (#54): each share's bytes per repository. RestorePoints_*.csv rows for their points (#55).
+    # NasRunTools runs the lab-run tools on this run, which has no NAS probe section since #57, and
+    # on a copy carrying the section's frozen lines (tests/mock/data/NasProbeSection.txt).
+    # DocRecipes runs docs/reading-the-export.md's recipes. OfflineNas runs Measure and Compare on
+    # this output (#56).
+    @{ Name = 'NasBackups'; Asserts = @('BackupsNas', 'NasStorage', 'RestorePointsNas', 'NasRunTools', 'DocRecipes', 'OfflineNas') }
     # -BackupName applies to NAS backups, and their share rows (#53) and points (#55) follow them.
     @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter', 'RestorePointsNasNameFilter') }
     # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
