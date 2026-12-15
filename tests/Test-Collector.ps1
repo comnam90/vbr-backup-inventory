@@ -239,6 +239,13 @@ $cmp = Join-Path $work 'compare-run.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $defaultOut, '-After', $defaultOut) $cmp
 Assert-Equal 0 $exit 'Compare-ProbeRun exits 0'
 Assert-True ((Get-Content $cmp -Raw) -match 'Compare-ProbeRun: 0 row difference') 'a run compared with itself has no differences'
+$readSec = Join-Path $work 'read-section.console.txt'
+$exit = Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut, '-Section', '^==== ', '-MaxLines', '5') $readSec
+Assert-Equal 0 $exit 'Read-ProbeRun -Section exits 0'
+Assert-True ((Get-Content $readSec -Raw) -match '-- line \d+\s+==== ') 'Read-ProbeRun -Section prints a matching section from its header'
+$readNone = Join-Path $work 'read-section-none.console.txt'
+$exit = Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut, '-Section', 'no-such-section-xyz') $readNone
+Assert-True ((Get-Content $readNone -Raw) -match 'No probe section header matches') 'Read-ProbeRun -Section says when nothing matches'
 } else { Write-Host "Offline scripts and column contract skipped: 'default' isn't among -Scenario." }
 #endregion
 

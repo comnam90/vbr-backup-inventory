@@ -18,8 +18,13 @@
     names with placeholders, so the summary can be quoted in an issue. It is a best effort: read anything quoted from
     the probe file itself before posting it.
 
-    A zip is expanded into a new folder under -Destination (default: the system temp
-    folder) and left there for follow-up reads; the summary prints its path.
+    A zip is expanded into a folder under -Destination (default: the system temp
+    folder) and left there for follow-up reads; the summary prints its path. The folder
+    name comes from the zip's name, size and time, so a second read of the same zip
+    reuses it instead of expanding it again.
+
+    With -Section, prints only the probe sections whose header matches the pattern,
+    masked like the summary: the way to read one section after the index named it.
 
 .PARAMETER Path
     A run's .zip file, or the folder holding its Probe_*/Log_*/*.csv files.
@@ -27,13 +32,26 @@
 .PARAMETER Destination
     Where a zip is expanded. Defaults to the system temp folder.
 
+.PARAMETER Section
+    A regular expression matched against probe section headers (the '==== ' lines the
+    index lists). Prints each matching section, header to the next header, masked,
+    instead of the summary.
+
+.PARAMETER MaxLines
+    With -Section: the most lines to print. Default 300.
+
 .EXAMPLE
     pwsh -NoProfile -File tools/Read-ProbeRun.ps1 -Path lab-runs/VbrBackupInventory_lab.zip
+
+.EXAMPLE
+    pwsh -NoProfile -File tools/Read-ProbeRun.ps1 -Path lab-runs/VbrBackupInventory_lab.zip -Section '^==== NAS'
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Path,
-    [string]$Destination = [System.IO.Path]::GetTempPath()
+    [string]$Destination = [System.IO.Path]::GetTempPath(),
+    [string]$Section,
+    [int]$MaxLines = 300
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,12 +60,20 @@ $item = Get-Item -LiteralPath $Path
 if ($item.PSIsContainer) {
     $runDir = $item.FullName
 } else {
-    $runDir = Join-Path $Destination ('probe-run-' + [IO.Path]::GetFileNameWithoutExtension($item.Name) + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    New-Item -ItemType Directory -Path $runDir | Out-Null
-    Expand-Archive -LiteralPath $item.FullName -DestinationPath $runDir
+    # Same zip (name, size, time) -> same folder, so a follow-up read skips the expand.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stampBytes = [System.Text.Encoding]::UTF8.GetBytes(('{0}|{1}|{2}' -f $item.FullName, $item.Length, $item.LastWriteTimeUtc.Ticks))
+    $tag = (-join ($sha.ComputeHash($stampBytes) | Select-Object -First 4 | ForEach-Object { $_.ToString('x2') }))
+    $runDir = Join-Path $Destination ('probe-run-' + [IO.Path]::GetFileNameWithoutExtension($item.Name) + '-' + $tag)
+    if (-not (Test-Path -LiteralPath (Join-Path $runDir '.expanded'))) {
+        if (Test-Path -LiteralPath $runDir) { Remove-Item -LiteralPath $runDir -Recurse -Force }
+        New-Item -ItemType Directory -Path $runDir | Out-Null
+        Expand-Archive -LiteralPath $item.FullName -DestinationPath $runDir
+        Set-Content -LiteralPath (Join-Path $runDir '.expanded') -Value $item.FullName
+    }
 }
 
-$files = @(Get-ChildItem -LiteralPath $runDir -Recurse -File)
+$files = @(Get-ChildItem -LiteralPath $runDir -Recurse -File | Where-Object { $_.Name -ne '.expanded' })
 $probeFile = $files | Where-Object { $_.Name -like 'Probe_*.txt' } | Select-Object -First 1
 $logFile = $files | Where-Object { $_.Name -like 'Log_*.txt' } | Select-Object -First 1
 
@@ -100,6 +126,26 @@ function Hide-Names {
 
 Write-Output ('Run folder: ' + $runDir)
 Write-Output ''
+
+if ($Section) {
+    if (-not $probeFile) { Write-Output 'No Probe_*.txt in this run.'; return }
+    $probe = @(Get-Content -LiteralPath $probeFile.FullName)
+    $printed = 0
+    $hits = 0
+    $inside = $false
+    for ($i = 0; $i -lt $probe.Count; $i++) {
+        if ($probe[$i] -match '^==== ') {
+            $inside = $probe[$i] -match $Section
+            if ($inside) { $hits++; Write-Output ('-- line {0}' -f ($i + 1)) }
+        }
+        if (-not $inside) { continue }
+        if ($printed -ge $MaxLines) { Write-Output "... stopped at -MaxLines $MaxLines"; break }
+        Write-Output (Hide-Names $probe[$i])
+        $printed++
+    }
+    if ($hits -eq 0) { Write-Output "No probe section header matches '$Section'. Run without -Section for the index." }
+    return
+}
 Write-Output '== Files'
 foreach ($f in $files | Sort-Object Name) {
     $kind = ($f.Name -split '_')[0]

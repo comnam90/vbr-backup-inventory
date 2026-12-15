@@ -23,3 +23,7 @@ lab-runs/
 .DS_Store
 .vscode/
 *.swp
+
+# Claude Code worktrees and plugin plan/spec files stay local
+.claude/worktrees/
+docs/superpowers/
