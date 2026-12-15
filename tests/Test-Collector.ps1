@@ -18,7 +18,8 @@
          may be missing: the collector's Get-Safe helper swallows errors, so a missing stub or
          property otherwise passes silently as an empty cell.
       4. Compare-VBRBackupInventory and Measure-VBRSizingInput run on the mock output and on
-         tests/fixtures/old-format, an export from the collector before issue #27. Every
+         tests/fixtures/old-format, an export from the collector before issue #27 (and on the
+         NasBackups output, in tests/mock/asserts/OfflineNas.ps1). Every
          column of the old-format files must still be in the new files, in the same order.
 
     Exits 1 and lists every failure, or exits 0.
@@ -120,7 +121,8 @@ $scenarios = @(
     # (orphaned copies with and without a repository, a long-term repository with bytes).
     # Backups_*.csv rows for them (#53): a parent per backup, a child per share. NasStorage_*.csv
     # (#54): each share's bytes per repository. RestorePoints_*.csv rows for their points (#55). DocRecipes runs docs/reading-the-export.md's recipes.
-    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'RestorePointsNas', 'NasRunTools', 'DocRecipes') }
+    # OfflineNas runs Measure and Compare on this output (#56).
+    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'RestorePointsNas', 'NasRunTools', 'DocRecipes', 'OfflineNas') }
     # -BackupName applies to NAS backups, and their share rows (#53) and points (#55) follow them.
     @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter', 'RestorePointsNasNameFilter') }
     # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
