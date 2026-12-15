@@ -303,6 +303,22 @@ foreach ($c in $checks) {
 Assert-True ((Get-Content (Join-Path $work 'names.console.txt') -Raw) -notmatch 'Synth-Payroll') 'the check never prints a name in full'
 #endregion
 
+#region 6. Rules check (tests/Test-ScriptRules.ps1) on a synthetic tree
+Start-AssertGroup 'Rules check'
+$fakeRoot = Join-Path $work 'fake-rules-root'
+New-Item -ItemType Directory -Path (Join-Path $fakeRoot 'scripts'), (Join-Path $fakeRoot 'tools') -Force | Out-Null
+Set-Content -Path (Join-Path $fakeRoot 'scripts/Clean.ps1') -Value '$ok = @(if ($a) { $b })'
+Set-Content -Path (Join-Path $fakeRoot 'tools/Unroll.ps1') -Value @(
+    '$kids = $(if ($a) { @($b) } else { @() })'
+    '$fine = @(if ($a) { $b })'
+    '$text = "$(if ($a) { ''x'' })"')
+$rulesOut = Join-Path $work 'rules.console.txt'
+Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1') @('-Root', $fakeRoot) $rulesOut) 'the rules check exits 1 on an array assigned through $(...)'
+$rulesText = Get-Content $rulesOut -Raw
+Assert-True ($rulesText -match 'tools/Unroll\.ps1:1: array assigned through') 'it names the unrolling line'
+Assert-True ($rulesText -match '(?m)^1 violation\(s\)') 'it leaves @(if ...) and a plain $(...) alone'
+#endregion
+
 $failed = Complete-Asserts
 if ($failed) {
     # Caught errors are the usual cause of an unexpected empty cell; show them.

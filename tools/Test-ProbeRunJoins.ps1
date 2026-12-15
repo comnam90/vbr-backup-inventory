@@ -20,6 +20,9 @@
     repository went unfound). While the probe's NAS section exists, each share's size is
     compared with the probe's GetSizeByRepository on its repository.
 
+    It only reports: it exits 0 whatever it finds, and 1 only when the run can't be read. A
+    test reads its counts, not its exit code.
+
 .PARAMETER Path
     A run's zip or folder.
 

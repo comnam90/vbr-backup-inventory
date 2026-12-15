@@ -1,6 +1,10 @@
 # Coding Standards
 
-Rules for reviewing a diff to `scripts/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, Get-only VBR cmdlets, no write-named methods, probe dumps only through `Format-ProbeDump`, each after its own heading, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
+Rules for reviewing a diff to `scripts/`, `tools/` and `tests/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, no array assigned through `$(...)`, Get-only VBR cmdlets, no write-named methods, probe dumps only through `Format-ProbeDump`, each after its own heading, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
+
+## Every script
+
+- **`.Count` only on an `@()`.** On Windows PowerShell 5.1 a lone `[pscustomobject]` (one `Import-Csv` row, one `Select-Object` result) has no `.Count`, so a pipeline or lookup that can return one item is wrapped in `@()` before it is counted or indexed. Nothing here runs 5.1 before CI does.
 
 ## Collector (`Get-VBRBackupInventory.ps1`)
 
@@ -27,6 +31,8 @@ Any change to matching or sizing logic is consistent with [docs/vbr-sdk-notes.md
 ## Tests
 
 - **A fix's test fails before the fix.** A new assertion that passes on the old code proves nothing; the mock then needs the case that made the bug real.
+- **A check fires in its test.** A check, comparison or report gets a test where it finds something, not only one where it stays quiet: comparing a run with itself passes whether or not a switch works.
+- **The collector is tested both ways it starts** when the change depends on how it was started: as a file, and pasted in as a function.
 - **A mock returns what the lab returns,** including values that look wrong (False where VBR can't read the setting, capacity equal to used space). A mock that returns empty where VBR returns a wrong value hides the bug the code guards against.
 
 ## Help

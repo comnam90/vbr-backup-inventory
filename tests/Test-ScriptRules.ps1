@@ -6,6 +6,8 @@
     Every script under scripts/ and tools/, and every script and module under tests/:
       - parses without errors (run under both Windows PowerShell 5.1 and PowerShell 7 in CI)
       - is pure ASCII
+      - assigns no array through $(...), which unrolls a one-item array to the lone item;
+        on Windows PowerShell 5.1 that item has no .Count (write @(if ...) instead)
 
     The collector (Get-VBRBackupInventory.ps1) only:
       - calls VBR cmdlets with the Get- verb, plus Connect-VBRServer
@@ -115,6 +117,21 @@ foreach ($file in $files) {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
     foreach ($e in $errors) {
         $violations.Add("${rel}:$($e.Extent.StartLineNumber): parse error: $($e.Message)")
+    }
+
+    # No array assigned through $(...): it unrolls a one-item array to the lone item, which
+    # has no .Count on Windows PowerShell 5.1 (#62: NAS backups with one share went uncounted).
+    $unrolls = $ast.FindAll({
+        param($n)
+        if ($n -isnot [System.Management.Automation.Language.AssignmentStatementAst]) { return $false }
+        $r = $n.Right
+        if ($r -is [System.Management.Automation.Language.PipelineAst] -and $r.PipelineElements.Count -eq 1) { $r = $r.PipelineElements[0] }
+        if ($r -is [System.Management.Automation.Language.CommandExpressionAst]) { $r = $r.Expression }
+        ($r -is [System.Management.Automation.Language.SubExpressionAst]) -and
+            ($null -ne $r.Find({ param($m) $m -is [System.Management.Automation.Language.ArrayExpressionAst] }, $true))
+    }, $true)
+    foreach ($u in $unrolls) {
+        $violations.Add("${rel}:$($u.Extent.StartLineNumber): array assigned through `$(...), which unrolls one item to a lone object with no .Count on 5.1; write @(if ...) instead")
     }
 
     if ($file.Name -ne $collectorName) { continue }
