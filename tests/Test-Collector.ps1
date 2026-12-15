@@ -71,7 +71,7 @@ function Invoke-ChildScript {
 # tests/mock/data/*.ps1; another scenario adds tests/mock/scenarios/<name>.ps1 on top and
 # lists the assertion files that apply to it.
 $scenarios = @(
-    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'DocRecipes', 'Log') }
+    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'DocRecipes', 'ChildBackupSample', 'LockedBackupSample', 'Log') }
     # VBR 12.3 SOBR properties (tests/mock/scenarios/vbr12.ps1).
     @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'Log') }
     # An unreadable per-file encryption flag (#38, tests/mock/scenarios/Encryption-Unreadable.ps1).
@@ -90,6 +90,8 @@ $scenarios = @(
     @{ Name = 'LockedBackups-Unreadable'; Asserts = @('LockedBackupsUnreadable', 'Log') }
     # -BackupName applies to Locked rows as to any listed backup (#43, lab findings on PR #45).
     @{ Name = 'LockedBackups-NameFilter'; Asserts = @('LockedBackupsNameFilter') }
+    # No locked backups (S5, #80): the locked backup sample says none were returned.
+    @{ Name = 'LockedBackups-None'; Asserts = @('LockedBackupSample', 'Log') }
     # Application policy matched by name (#42): standalone, no matching policy, case-only
     # difference, no prefix, unreadable IsStandalone. Adds jobs, so the Log job count doesn't apply.
     @{ Name = 'PolicyByName'; Asserts = @('BackupsPolicyByName') }
