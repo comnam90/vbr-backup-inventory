@@ -21,7 +21,7 @@ Read [docs/vbr-sdk-notes.md](docs/vbr-sdk-notes.md) before changing matching or 
 ## Working on the Scripts
 
 - **There's no VBR server here (macOS).** Run the offline scripts with `pwsh` against lab CSVs. Collector changes are done only after a run on a lab VBR server; say which build.
-- **To try a new SDK property,** add it to the `Probe_*.txt` dump, have it run in a lab, and build a column on it once you know what it returns.
+- **To try a new SDK property,** add it to the `Probe_*.txt` dump, have it run in a lab, and build a column on it once you know what it returns. Adding or removing a probe section or sample follows [docs/probe-sections.md](docs/probe-sections.md).
 - **Lab runs come back as zips** in `lab-runs/` (gitignored). Start each one with `pwsh -NoProfile -File tools/Read-ProbeRun.ps1` (the newest zip; `-Path <zip>` for another): it says first when the run isn't from the working copy's collector, expands the zip, prints a masked summary and a probe section index, and gives the folder for follow-up reads. For a rerun, `tools/Compare-ProbeRun.ps1 -Before <zip> -After <zip>` diffs the two runs row by row, and `tools/Test-ProbeRunJoins.ps1 -Path <zip>` checks every join; both mask names.
 - **On macOS use `Sort-Object`;** `sort` is an alias only on Windows.
 - **Pass array arguments with `pwsh -Command`** (`-BackupName a,b`); `pwsh -File` delivers them as one string.
