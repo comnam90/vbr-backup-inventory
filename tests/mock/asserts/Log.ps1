@@ -49,6 +49,7 @@ Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe sect
 $expectedProbeSections = @(
     'Job samples'
     'NAS samples'
+    'Repository sample (S2)'
     'Retention: job options (#5)'
     'Retention: typed jobs (#5)'
     'Move settings: jobs (#32)'

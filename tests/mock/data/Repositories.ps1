@@ -49,8 +49,9 @@ Add-MockContainer $repoCopy 2199023255552 1374389534720
 $global:MockVbr.Repositories.Add($repoCopy)
 $global:MockVbr.EPPermissions[$ids.RepoCopy] = [pscustomobject][ordered]@{ RepositoryId = [guid]$ids.RepoCopy; PermissionType = 'Everyone'; Users = @('MOCK\user1'); IsEncryptionEnabled = $true; EncryptionKey = 'mock-key' }
 # SOBR-Main: Get-VBREPPermission -Repository <SOBR> returns IsEncryptionEnabled False, no error
-# (13.1.2.57, 13.2.0.193). SOBR-Vault has no permission object: empty.
-$global:MockVbr.EPPermissions[$ids.Sobr] = [pscustomobject][ordered]@{ RepositoryId = [guid]$ids.Sobr; PermissionType = 'Everyone'; Users = @(); IsEncryptionEnabled = $false; EncryptionKey = $null }
+# (13.1.2.57, 13.2.0.193). SOBR-Vault has no permission object: empty. SOBR-Main's carries users,
+# a type and a key, which the probe's repository sample must not print.
+$global:MockVbr.EPPermissions[$ids.Sobr] = [pscustomobject][ordered]@{ RepositoryId = [guid]$ids.Sobr; PermissionType = 'Custom'; Users = @('MOCK\user2'); IsEncryptionEnabled = $false; EncryptionKey = 'mock-sobr-key' }
 
 # Extent-Perf-01: VBR 12 shaped settings (no ImmutabilityMode), immutability off; in maintenance.
 $perfRepo = New-MockRepository $ids.PerfExtentRepo 'Extent-Perf-01' 'WinLocal' -Immutability ([ordered]@{ IsEnabled = $false; IntervalDays = 7 })
