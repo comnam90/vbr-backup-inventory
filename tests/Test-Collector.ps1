@@ -119,10 +119,10 @@ $scenarios = @(
     # CNasBackupPoint classes, with one share that throws. The data covers the spec #51 cases
     # (orphaned copies with and without a repository, a long-term repository with bytes).
     # Backups_*.csv rows for them (#53): a parent per backup, a child per share. NasStorage_*.csv
-    # (#54): each share's bytes per repository. DocRecipes runs docs/reading-the-export.md's recipes.
-    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'NasRunTools', 'DocRecipes') }
-    # -BackupName applies to NAS backups, and their share rows follow them (#53).
-    @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter') }
+    # (#54): each share's bytes per repository. RestorePoints_*.csv rows for their points (#55). DocRecipes runs docs/reading-the-export.md's recipes.
+    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'RestorePointsNas', 'NasRunTools', 'DocRecipes') }
+    # -BackupName applies to NAS backups, and their share rows (#53) and points (#55) follow them.
+    @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter', 'RestorePointsNasNameFilter') }
     # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
     @{ Name = 'NasBackups-PointsUnreadable'; Asserts = @('BackupsNasPointsUnreadable') }
     @{ Name = 'Sweep'; Asserts = @('RestorePointsSweep') }

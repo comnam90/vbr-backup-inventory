@@ -38,3 +38,6 @@ Assert-True ($p -match ('       extents: {0} \(Repo-Copy-01\) DataSize=400000000
 Assert-True ($p -match ('       extents: e4600000-0000-0000-0000-000000000030 \(Vault-Archive-01\) DataSize=3000000000 ContainsData=True; {0} \(Repo-Copy-01\) DataSize=0 ContainsData=False' -f $ids.RepoCopy)) 'the archive share lists both its extents'
 Assert-True ($p -match '       extents: none') 'a share with no extent says so'
 Assert-True ($p -notmatch "Probe section '[^']+' failed") 'no probe section failed'
+# Info.CreationTimeUtc and its Kind on a sampled point (#55), for the lab run to settle which Kind the SDK returns.
+Assert-True ($p -match 'newest point e4600000-0000-0000-0000-000000000022 .*CNasBackupPoint ProtectedSize=9100000000 Info\.CreationTimeUtc=2026-11-03T04:17:00 Kind=Utc') 'the probe shows a point''s Info.CreationTimeUtc and its Kind'
+Assert-True ($p -match 'newest point e4600000-0000-0000-0000-000000000035 .*Info\.CreationTimeUtc=2026-11-04T04:17:00 Kind=Unspecified') 'the probe shows an Unspecified Kind'

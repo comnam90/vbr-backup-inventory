@@ -48,7 +48,7 @@
     backups still locked without their password (Get-VBREncryptedBackup) get a Backups row
     with PointsRead = Locked, their Id and name, and little else. NAS (file share and object
     storage) backups get a Backups row each and one per share or bucket, sized on the backup's
-    repository; their restore points aren't collected yet. NasStorage holds each share's bytes on
+    repository, and a RestorePoints row per point, with no file or size of its own. NasStorage holds each share's bytes on
     every repository it uses: its target, the job's long-term repository, the metadata cache.
 
     Restore points are read with one Get-VBRRestorePoint call when VBR allows it, else backup
@@ -78,7 +78,7 @@
     points), so each RestorePoints row joins to a Backups row. A restore point is kept only
     when its own backup's or its top-level backup's name matches. Locked backups from
     Get-VBREncryptedBackup and NAS backups from Get-VBRUnstructuredBackup are filtered on their
-    name like listed backups; a NAS backup's share rows follow it.
+    name like listed backups; a NAS backup's share rows and restore points follow it.
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1
@@ -148,6 +148,19 @@ function ConvertTo-UtcString {
         $dt = [datetime]$When
         if ($dt.Kind -ne [System.DateTimeKind]::Utc) { $dt = $dt.ToUniversalTime() }
         return $dt.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    } catch { return $null }
+}
+
+# A DateTime the SDK names as UTC (a ...Utc field) as a UTC DateTime: an Unspecified Kind is taken
+# as UTC as it stands, never converted through the clock of the machine the collector runs on,
+# which isn't the VBR server's when it is remote. $null when empty or unreadable.
+function ConvertFrom-UtcField {
+    param($When)
+    if ($null -eq $When) { return $null }
+    try {
+        $dt = [datetime]$When
+        if ($dt.Kind -eq [System.DateTimeKind]::Unspecified) { return [datetime]::SpecifyKind($dt, [System.DateTimeKind]::Utc) }
+        return $dt.ToUniversalTime()
     } catch { return $null }
 }
 
@@ -1490,6 +1503,18 @@ if ($null -eq $sweepError) {
     Write-Log "Restore points: read backup by backup (per-backup fallback): $($pointPairs.Count) points."
 }
 
+# The RestorePoints columns in file order: the order of the row built below. A NAS point's row
+# (Backups CSV region) is built from this list, so the header is right when a NAS row comes first,
+# and an export with no rows still gets it. A new column goes at the end of both.
+$rpHeader = @('VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
+    'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'PointBackupId', 'EnumeratedBackup',
+    'RepositoryName', 'RepositoryIsSobr', 'WorkloadName', 'ObjectId', 'RestorePointId', 'OriginalOibId',
+    'CreationTimeUtc', 'CreationTimeLocal', 'StorageCreationUtc', 'PointType', 'GfsPeriod', 'GfsDates',
+    'IsShadowArchive', 'IsImmutable', 'ImmutableTillUtc', 'OnPerformanceTier', 'OnCapacityTier', 'CapacityExtent',
+    'OnArchiveTier', 'ArchiveExtent', 'IsAvailable', 'IsCorrupted', 'IsConsistent', 'HealthStatus', 'StorageId',
+    'BackupSizeBytes', 'DataSizeBytes', 'DedupRatio', 'CompressRatio', 'SourceSizeBytes', 'StorageFile',
+    'IsEncrypted', 'JobTypeName')
+
 foreach ($pair in $pointPairs) {
     $rp = $pair.Rp
     $enumBackup = $pair.Enum   # the backup being read when the point came back; $null on the sweep path
@@ -1659,8 +1684,8 @@ foreach ($pair in $pointPairs) {
 }
 
 Write-Progress -Activity 'Collecting restore points' -Completed
-Export-InventoryCsv $rows $rpCsv
-Write-Log "Exported $($rows.Count) restore points to $rpCsv"
+# RestorePoints_*.csv is written after the NAS backups (Backups CSV region), whose points are added
+# to $rows there.
 Write-Log "Tape: skipped $tapePointsSkipped restore points and $($tapeSkippedIds.Count) backups held on tape."
 #endregion
 
@@ -2303,7 +2328,64 @@ function Add-NasStorageRows {
     }
 }
 
+# RestorePoints_*.csv rows for a share's points (#55, spec #51), added to $rows:
+#   BackupId, BackupName, job, repository and JobTypeName columns  the parent NAS backup's row.
+#   PointBackupId           the share's child row BackupId (its share Id when its lookup threw).
+#   RestorePointId, WorkloadName, ObjectId, PointType  the cmdlet point's Id, ServerName, ServerId, Type.
+#   CreationTimeLocal       the cmdlet point's CreationTime (VBR server local).
+#   CreationTimeUtc, GfsPeriod, ImmutableTillUtc, IsImmutable, IsConsistent, SourceSizeBytes
+#                           CNasBackupPoint.Info (CreationTimeUtc, ..., ProtectedSize). The cmdlet
+#                           point has no UTC time, and converting its local time on the collector
+#                           machine would use the wrong clock when that machine is remote.
+#   IsEncrypted             the NAS backup's IsEncrypted.
+# The CNasBackupPoint objects come from one CNasBackup.GetNasPoints() call per share, joined to the
+# cmdlet's points on Id; never one call per point, since chains run to thousands. On 13.2.0.193
+# GetNasPoints() returned every point and each joined on Id, and Info.CreationTimeUtc read Kind Utc;
+# its cost on a chain of thousands is TBC. A point the bulk read misses, or a share whose
+# lookup threw, keeps those columns empty. A NAS point has no file and no size of its own, so the
+# storage, size, ratio and tier columns stay empty.
+function Add-NasPointRows {
+    param($Share, [System.Collections.IDictionary]$ParentRow, $IsEncrypted, [string]$BackupLabel)
+    $infoById = @{}
+    if ($null -ne $Share.NasBackup) {
+        try {
+            foreach ($cp in @($Share.NasBackup.GetNasPoints())) {
+                $cpId = Get-Safe { ([string]$cp.Id).ToLowerInvariant() }
+                if ($cpId) { $infoById[$cpId] = Get-Safe { $cp.Info } }
+            }
+        } catch { Write-Log "NAS backup $BackupLabel`: share '$($Share.ShareName)' [$($Share.ShareId)]: its points' details could not be read (GetNasPoints): $($_.Exception.Message)" 'WARNING' }
+    }
+    foreach ($np in $Share.Points) {
+        $npId = Get-Safe { ([string]$np.Id).ToLowerInvariant() }
+        $info = if ($npId -and $infoById.ContainsKey($npId)) { $infoById[$npId] } else { $null }
+        $r = [ordered]@{}
+        foreach ($c in $rpHeader) { $r[$c] = $null }
+        foreach ($c in @('VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
+                'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'RepositoryName', 'RepositoryIsSobr', 'JobTypeName')) {
+            $r[$c] = $ParentRow[$c]
+        }
+        $r.PointBackupId     = $Share.ShareBackupId
+        $r.WorkloadName      = $Share.ShareName
+        $r.ObjectId          = $Share.ShareId
+        $r.RestorePointId    = $npId
+        $r.CreationTimeLocal = Get-Safe { ([datetime]$np.CreationTime).ToString('yyyy-MM-ddTHH:mm:ss') }
+        $r.PointType         = Get-Safe { $v = $np.Type; if ($null -ne $v) { [string]$v } else { $null } }
+        $r.IsEncrypted       = $IsEncrypted
+        if ($null -ne $info) {
+            $r.CreationTimeUtc  = ConvertTo-UtcString (ConvertFrom-UtcField (Get-Safe { $info.CreationTimeUtc }))
+            $r.GfsPeriod        = Get-Safe { $v = $info.GfsPeriod; if ($null -ne $v) { [string]$v } else { $null } }
+            $immutableTill      = ConvertFrom-UtcField (Get-Safe { $info.ImmutableTillUtc })
+            $r.ImmutableTillUtc = ConvertTo-UtcString $immutableTill
+            $r.IsImmutable      = ($null -ne $immutableTill) -and $immutableTill -gt [datetime]::UtcNow
+            $r.IsConsistent     = Get-Safe { ConvertTo-NullableBool $info.IsConsistent }
+            $r.SourceSizeBytes  = Get-Safe { ConvertTo-NullableInt64 $info.ProtectedSize }
+        }
+        $rows.Add([pscustomobject]$r)
+    }
+}
+
 $nasShareCount = 0
+$rpRowsBeforeNas = $rows.Count
 foreach ($nb in $nasBackupList) {
     $nbId = Get-Safe { ([string]$nb.Id).ToLowerInvariant() }
     $nbName = Get-Safe { $n = $nb.Name; if ($n) { [string]$n } else { $null } }
@@ -2418,10 +2500,18 @@ foreach ($nb in $nasBackupList) {
         if ($null -eq $sh.NasBackup) { continue }
         Add-NasStorageRows -Share $sh -BackupId $nbId -BackupLabel "'$nbName' [$nbId]" -TargetId $nbRepoId -LongTermId $nbLongTermId
     }
+
+    # RestorePoints rows (#55): one per point, so -BackupName applies through the point's backup.
+    $nbEncrypted = Get-Safe { ConvertTo-NullableBool $nb.IsEncrypted }
+    foreach ($sh in $shareList) {
+        Add-NasPointRows -Share $sh -ParentRow $nbRow -IsEncrypted $nbEncrypted -BackupLabel "'$nbName' [$nbId]"
+    }
 }
 if ($nasBackupList.Count -gt 0) { Write-Log "Found $($nasBackupList.Count) NAS backups; $nasShareCount shares have rows; $($nasStorageRows.Count) NasStorage rows." }
 # Written with its header even with no NAS backups, so every run has the file.
 Export-InventoryCsv $nasStorageRows $outFiles.NasStorage $nasStorageHeader
+Export-InventoryCsv $rows $rpCsv $rpHeader
+Write-Log "Exported $($rows.Count) restore points to $rpCsv ($($rows.Count - $rpRowsBeforeNas) NAS points)"
 
 # ---- #43 locked imported backups: imported encrypted backups still locked without their
 # password. Get-VBREncryptedBackup returns only these, and Get-VBRBackup never does (13.1.2.57,
@@ -3612,7 +3702,9 @@ Invoke-ProbeSection 'NAS backups (#46)' {
         $cbText = if ($cbError) { "GetByNasPointId threw: $cbError" } elseif ($null -eq $cb) { 'GetByNasPointId returned nothing' } else {
             'CNasBackup Id={0} [{1}] {2}' -f (Get-Safe { [string]$cb.Id }), (Get-Safe { $cb.GetType().FullName }), (& $nasRepoText $cb) }
         $cpText = if ($cpError) { "CNasBackupPoint.Get threw: $cpError" } elseif ($null -eq $cp) { 'CNasBackupPoint.Get returned nothing' } else {
-            'CNasBackupPoint ProtectedSize={0}' -f (Get-Safe { [string]$cp.Info.ProtectedSize }) }
+            # Info.CreationTimeUtc with its Kind (#55): RestorePoints reads an Unspecified Kind as UTC.
+            'CNasBackupPoint ProtectedSize={0} Info.CreationTimeUtc={1} Kind={2}' -f (Get-Safe { [string]$cp.Info.ProtectedSize }),
+                (Get-Safe { ([datetime]$cp.Info.CreationTimeUtc).ToString('s') }), (Get-Safe { [string]$cp.Info.CreationTimeUtc.Kind }) }
         if (-not $Dump) { [void]$probe.AppendLine(('     {0} point {1} {2}: {3} | {4} | {5} | {6}' -f $Label, $pointId, (Get-Safe { ([datetime]$Point.CreationTime).ToString('s') }),
             $cbText, (& $nasPartText 'ShortTerm' $st $stError), (& $nasPartText 'LongTerm' $lt $ltError), $cpText)) }
         if (-not $Dump -and $null -ne $cb -and $Label -eq 'newest') {

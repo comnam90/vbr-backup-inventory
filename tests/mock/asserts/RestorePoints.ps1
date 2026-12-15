@@ -2,18 +2,9 @@
 # (capacity and archive tier copies from the documented cmdlet).
 # Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
 
-Assert-HeaderStartsWith $run.Files.Rp @(
-    'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
-    'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'PointBackupId', 'EnumeratedBackup',
-    'RepositoryName', 'RepositoryIsSobr', 'WorkloadName', 'ObjectId', 'RestorePointId', 'OriginalOibId',
-    'CreationTimeUtc', 'CreationTimeLocal', 'StorageCreationUtc', 'PointType', 'GfsPeriod', 'GfsDates',
-    'IsShadowArchive', 'IsImmutable', 'ImmutableTillUtc', 'OnPerformanceTier', 'OnCapacityTier', 'CapacityExtent',
-    'OnArchiveTier', 'ArchiveExtent', 'IsAvailable', 'IsCorrupted', 'IsConsistent', 'HealthStatus', 'StorageId',
-    'BackupSizeBytes', 'DataSizeBytes', 'DedupRatio', 'CompressRatio', 'SourceSizeBytes', 'StorageFile',
-    # #38
-    'IsEncrypted',
-    # spec #27: the console's job type label
-    'JobTypeName') 'RestorePoints'
+# Exactly $rpColumns: a column added to the row but not to the collector's $rpHeader would then
+# fail here or in the NAS-only header check (RestorePointsNasNameFilter).
+Assert-Equal $rpColumns @(Get-CsvHeader $run.Files.Rp) 'RestorePoints header'
 
 # 4 vm-app-01 + 2 vm-db-01 + 2 copies + 1 imported + 1 orphaned + 2 ahv-vm-01. The SQL plug-in
 # backup is refused and the tape backup skipped, so neither has rows.

@@ -104,6 +104,7 @@ Job-NAS-01                         JobType NasBackup     PointsRead Yes   Backup
 - **The repository** is the job's target. A copy whose job is gone reads the repository that holds its data, as far as VBR names one; with neither, `RepositoryName` and the sizes are empty.
 - **A share that couldn't be read** keeps its row, keyed on the share's Id rather than its backup's, with an empty size; the parent's size is then empty too, and the log names the share.
 - **A copy protects the same share as its source**, so the same share name appears under both backups, each with its own `BackupId`.
+- **Its restore points** are in `RestorePoints_*.csv`, one row per point: `PointBackupId` is the share's child row and `BackupId` the parent. They have no `StorageId` and no sizes; the sizes are in `Backups_*.csv` and `NasStorage_*.csv`.
 - **The size is on the backup's repository only.** Data a NAS job keeps on its long-term (archive) repository, and the metadata a backup straight to Vault Archive keeps on its cache repository, aren't in it. `NasStorage_*.csv` has those: one row per share and repository, with the repository's roles for that share (`Target`, `LongTerm`, `Cache`, `Extent`) and its `Bytes` there.
 
 **Locked backup**: an imported encrypted backup still locked without its password. One thin row, `PointsRead` `Locked`, with only its name, ID and `RetentionSource` `None`. Its size isn't known and it has no files in `StorageFiles_*.csv`.

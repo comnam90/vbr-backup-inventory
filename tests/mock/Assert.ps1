@@ -4,6 +4,18 @@
 
 $assertState = @{ Group = ''; Passed = 0; Failures = (New-Object System.Collections.Generic.List[string]) }
 
+# RestorePoints_*.csv columns in file order (#27, #38 IsEncrypted, spec #27 JobTypeName). The default
+# world's header must start with them; a run whose rows are all NAS points (#55) must have exactly them.
+$rpColumns = @(
+    'VbrServer', 'JobName', 'JobType', 'JobId', 'JobLinkState', 'JobExists', 'JobEnabled', 'BackupIsImported',
+    'BackupPolicyTag', 'PolicyTagJobName', 'BackupName', 'BackupId', 'PointBackupId', 'EnumeratedBackup',
+    'RepositoryName', 'RepositoryIsSobr', 'WorkloadName', 'ObjectId', 'RestorePointId', 'OriginalOibId',
+    'CreationTimeUtc', 'CreationTimeLocal', 'StorageCreationUtc', 'PointType', 'GfsPeriod', 'GfsDates',
+    'IsShadowArchive', 'IsImmutable', 'ImmutableTillUtc', 'OnPerformanceTier', 'OnCapacityTier', 'CapacityExtent',
+    'OnArchiveTier', 'ArchiveExtent', 'IsAvailable', 'IsCorrupted', 'IsConsistent', 'HealthStatus', 'StorageId',
+    'BackupSizeBytes', 'DataSizeBytes', 'DedupRatio', 'CompressRatio', 'SourceSizeBytes', 'StorageFile',
+    'IsEncrypted', 'JobTypeName')
+
 function Start-AssertGroup {
     param([string]$Name)
     $assertState.Group = $Name
