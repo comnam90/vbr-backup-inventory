@@ -51,8 +51,6 @@ namespace MockVbr
         // Lowercase NAS point Ids for which CNasBackup.GetByNasPointId(Guid) throws, as vHC saw
         // for a share whose repository is gone ("Unable to find repository id").
         public static HashSet<string> NasBackupThrows = new HashSet<string>();
-        // Lowercase NAS point Id -> CNasBackupPoint, for CNasBackupPoint.Get(Guid) (#46).
-        public static Dictionary<string, object> NasPointById = new Dictionary<string, object>();
         // Static calls made, "Type::Method", for assertions.
         public static List<string> Calls = new List<string>();
 
@@ -103,7 +101,7 @@ namespace Veeam.Backup.Core
         }
     }
 
-    // NAS backups (#46), read as vHC reads them. Synthetic: no lab has confirmed the shape yet.
+    // NAS backups (#46), shaped as on 13.1.2.57 and 13.2.0.193 (docs/vbr-sdk-notes.md, NAS Backups).
     public class CNasBackup
     {
         public static object GetByNasPointId(Guid pointId)
@@ -113,16 +111,6 @@ namespace Veeam.Backup.Core
             if (MockVbr.Store.NasBackupThrows.Contains(key)) { throw new InvalidOperationException("mock: Unable to find repository id for point " + key); }
             object backup;
             return MockVbr.Store.NasBackupByPointId.TryGetValue(key, out backup) ? backup : null;
-        }
-    }
-
-    public class CNasBackupPoint
-    {
-        public static object Get(Guid pointId)
-        {
-            MockVbr.Store.Calls.Add("CNasBackupPoint::Get");
-            object point;
-            return MockVbr.Store.NasPointById.TryGetValue(pointId.ToString().ToLowerInvariant(), out point) ? point : null;
         }
     }
 

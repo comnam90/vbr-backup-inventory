@@ -1,10 +1,10 @@
 # NAS backups (#46, spec #51): Get-VBRBackup and the restore point sweep don't return them; the
 # collector reads them through Get-VBRUnstructuredBackup, Get-VBRUnstructuredBackupRestorePoint and
-# the SDK classes (CNasBackup, CNasBackupPoint). Shaped as on 13.1.2.57 and 13.2.0.193: one
-# CNasBackup per share, whose short-term DataSize and MetaSize read the same from every point; no
-# part carries a RepositoryId (the extents name the repositories, in ExtentId);
-# GetNasBackupLongTerm() throws "not found" where FindNasBackupLongTerm() returns null; every
-# backup's FindCacheRepositoryId() names the same metadata cache repository (Repo-Copy-01).
+# the SDK classes (CNasBackup and the CNasBackupPoint objects its GetNasPoints() returns).
+# Shaped as on 13.1.2.57 and 13.2.0.193: one CNasBackup per share, whose short-term DataSize and
+# MetaSize read the same from every point; no part carries a RepositoryId (the extents name the
+# repositories, in ExtentId); every backup's FindCacheRepositoryId() names the same metadata
+# cache repository (Repo-Copy-01).
 # Ids, names and sizes are synthetic.
 #   - NAS-Backup-01, from Job-NAS-01: two shares. share-a has 3 points; share-b's point throws in
 #     GetByNasPointId, as vHC saw for a share whose repository is gone. The cache holds nothing.
@@ -66,8 +66,6 @@ function New-MockNasBackup {
     Add-MockMethod $st 'GetNasBackupTermExtentInfo' { $exts }.GetNewClosure()
     $cb = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject]@{ BackupId = [guid]$Id } })
     Add-MockMethod $cb 'GetNasBackupShortTerm' { $st }.GetNewClosure()
-    Add-MockMethod $cb 'FindNasBackupLongTerm' { $null }
-    Add-MockMethod $cb 'GetNasBackupLongTerm' { throw "Nas backup long term with nas backup id $($this.Id) is not found" }
     $cache = $cacheRepoId
     Add-MockMethod $cb 'FindCacheRepositoryId' { [guid]$cache }.GetNewClosure()
     Add-MockMethod $cb 'GetSizeByRepository' { param($RepoId) $k = ([string]$RepoId).ToLowerInvariant(); if ($SizeByRepo.ContainsKey($k)) { [long]$SizeByRepo[$k] } else { [long]0 } }.GetNewClosure()
@@ -78,8 +76,8 @@ function New-MockNasBackup {
     $cb
 }
 
-# A point: the cmdlet's VBRNASBackupRestorePoint and the SDK's CNasBackupPoint (one instance, for
-# both CNasBackupPoint.Get and its CNasBackup's GetNasPoints). -NasBackup $null: GetByNasPointId
+# A point: the cmdlet's VBRNASBackupRestorePoint and the SDK's CNasBackupPoint, which its
+# CNasBackup's GetNasPoints() returns. -NasBackup $null: GetByNasPointId
 # throws. -NotInBulk: GetNasPoints() leaves it out. -UnspecifiedKind: Info's UTC times carry Kind
 # Unspecified, which the collector must read as UTC, not through the test machine's clock (the
 # SDK returned Kind Utc on 13.2.0.193; Unspecified is kept as a guard for other builds).
@@ -98,7 +96,6 @@ function Add-MockNasPoint {
         Id = [guid]$Id; NasBackupId = $cbId; CreationTime = $localTime
         CreationTimeUtc = [datetime]::SpecifyKind($localTime.AddHours(3).AddMinutes(17), $utcKind)
         IsConsistent = $true; ProtectedSize = $Protected; ImmutableTillUtc = $immutable; GfsPeriod = $GfsPeriod } })
-    [MockVbr.Store]::NasPointById[$Id] = $cp
     if ($null -eq $NasBackup) { [void][MockVbr.Store]::NasBackupThrows.Add($Id); return }
     [MockVbr.Store]::NasBackupByPointId[$Id] = $NasBackup
     if (-not $NotInBulk) { $nasPointLists[[string]$NasBackup.Id].Add($cp) }

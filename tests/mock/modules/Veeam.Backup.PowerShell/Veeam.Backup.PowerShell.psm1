@@ -174,8 +174,8 @@ function Get-VBRUnstructuredBackup {
     Get-MockList 'UnstructuredBackups'
 }
 
-# NAS restore points (#46). Synthetic, shaped from what vHC reads (ServerName, Id, CreationTime);
-# no lab has confirmed the shape yet. -Backup returns the points whose mock-only BackupId is that
+# NAS restore points (#46), shaped as on 13.1.2.57 and 13.2.0.193 (docs/vbr-sdk-notes.md, NAS
+# Backups); the data is synthetic. -Backup returns the points whose mock-only BackupId is that
 # backup's Id; with no parameter, every point.
 function Get-VBRUnstructuredBackupRestorePoint {
     [CmdletBinding(DefaultParameterSetName = 'All')]
