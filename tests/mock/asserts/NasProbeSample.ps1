@@ -31,5 +31,10 @@ Assert-True ($nasSampleText -match "==== NAS sample \[JobType\|JobLinkState\] = 
 Assert-True ($nasSampleText -match "==== NAS sample \[JobType\|JobLinkState\] = \|JobNotFound  \(backup 'NAS-Copy-Gone-01', ") 'a backup with no readable share is passed over for its kind'
 Assert-True ($nasSampleText -notmatch "backup 'NAS-Copy-01'") 'a NAS backup with no shares is never a sample'
 
+# A CNasBackup's Salt, on it and on its Info, is left out of every dump. (The mock's Info prints
+# its fields on its parent's Info line, Salt too; the real Info's summary line has no Salt.)
+Assert-True ($run.Probe -notmatch '(?m)^\s*Salt\s*:') 'no Salt property is dumped'
+Assert-True ($nasSampleText -match '(?m)^-- CNasBackup\.Info\s+BackupId\s*:') 'the CNasBackup.Info dump still shows its other properties'
+
 # The samples stay out of the joins tool's NAS probe parsing: its probe checks still skip.
 Assert-True ($nasSampleText -notmatch '(?m)^== NAS backup Id=|^\s+(newest|oldest) point ') 'the samples share no line shape with the removed NAS probe section'

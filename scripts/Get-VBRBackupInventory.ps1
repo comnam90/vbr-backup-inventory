@@ -181,8 +181,8 @@ function Get-Safe {
 }
 
 # Lists every property of the piped objects for the probe file, minus properties that can
-# hold credentials, hardware or network identifiers, or hypervisor detail (AuxData), so a
-# probe file can be shared without them. Every probe dump goes through here; the rules check
+# hold credentials or key material (a CNasBackup's Salt, 13.2.0.193), hardware or network
+# identifiers, or hypervisor detail (AuxData), so a probe file can be shared without them. Every probe dump goes through here; the rules check
 # rejects Format-List anywhere else in the collector.
 function Format-ProbeDump {
     param([Parameter(ValueFromPipeline = $true)]$InputObject)
@@ -190,7 +190,7 @@ function Format-ProbeDump {
     process { if ($null -ne $InputObject) { $items.Add($InputObject) } }
     end {
         $exclude = @('AuxData*', 'BiosUuid', 'Users', '*Password*', '*Cred*', '*Secret*', '*PrivateKey*',
-            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*', '*Sensitive*')
+            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*', '*Sensitive*', '*Salt*')
         $items | Select-Object -Property * -ExcludeProperty $exclude -ErrorAction SilentlyContinue |
             Format-List | Out-String -Width 250
     }

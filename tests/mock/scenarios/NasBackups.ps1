@@ -64,7 +64,8 @@ function New-MockNasBackup {
         $first = $false })
     $st = New-MockObject ([ordered]@{ Info = [pscustomobject]@{ DataSize = $DataSize; MetaSize = $MetaSize } })
     Add-MockMethod $st 'GetNasBackupTermExtentInfo' { $exts }.GetNewClosure()
-    $cb = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject]@{ BackupId = [guid]$Id } })
+    # Salt sits on the CNasBackup and its Info (13.2.0.193); the probe dump must leave it out.
+    $cb = New-MockObject ([ordered]@{ Id = [guid]$Id; Salt = 'MockSaltValue'; Info = [pscustomobject]@{ BackupId = [guid]$Id; Salt = 'MockSaltValue' } })
     Add-MockMethod $cb 'GetNasBackupShortTerm' { $st }.GetNewClosure()
     # No backup had a long-term part on 13.1.2.57 or 13.2.0.193, where this returned null.
     Add-MockMethod $cb 'FindNasBackupLongTerm' { $null }
