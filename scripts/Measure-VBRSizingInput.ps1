@@ -31,6 +31,11 @@
 
     Sizes are summed once per backup file (StorageId, or BackupId + StorageFile).
 
+    NAS restore points (JobType matching Nas*: NasBackup, NasBackupCopy) are left out, with a
+    line saying how many: they have no file and no backup size of their own, and their sizes are
+    per share and repository in NasStorage_*.csv. An orphaned NAS copy has an empty JobType, so
+    its points stay in, with no backup or data size (their source size still counts).
+
     Writes Sizing_ByJob_<stamp>.csv (one row per job plus a Total row) to OutputFolder.
 
 .PARAMETER InventoryPath
@@ -107,12 +112,18 @@ Write-Host "Restore point files: $(($files | ForEach-Object Name) -join ', ')"
 $points = [System.Collections.Generic.List[object]]::new()
 $repos  = @{}
 $hasRatios = $false
+$nasLeftOut = 0
+$nasRepos  = @{}
 foreach ($f in $files) {
     foreach ($c in Import-Csv $f.FullName) {
         $repos[$c.RepositoryName] = $true
         if ($c.RepositoryName -notlike $Repository) { continue }
-        if (-not $c.CreationTimeUtc) { continue }
         $has = { param($n) [bool]($c.PSObject.Properties[$n] -and $c.$n) }
+        # NAS points (NasBackup, NasBackupCopy; 13.2.0.193) have no file and no backup size of
+        # their own: their sizes are per share and repository in NasStorage_*.csv. An orphaned
+        # NAS copy has an empty JobType, so its points stay in, with no backup or data size.
+        if ((& $has 'JobType') -and $c.JobType -like 'Nas*') { $nasLeftOut++; $nasRepos[$c.RepositoryName] = $true; continue }
+        if (-not $c.CreationTimeUtc) { continue }
         if ((& $has 'DedupRatio') -or (& $has 'CompressRatio')) { $hasRatios = $true }
         # The job's current name: the policy tag's job when the backup still carries an old name.
         $job = if (& $has 'PolicyTagJobName') { $c.PolicyTagJobName } else { $c.JobName }
@@ -134,8 +145,15 @@ foreach ($f in $files) {
         })
     }
 }
+$nasLine = $null
+if ($nasLeftOut -gt 0) {
+    $nasLine = "Left out $nasLeftOut NAS restore points on $((@($nasRepos.Keys | Sort-Object)) -join ', '): their sizes are per share and repository in NasStorage_*.csv."
+    Write-Host $nasLine -ForegroundColor Yellow
+}
 if ($points.Count -eq 0) {
-    throw "No restore points on a repository matching '$Repository'. Repositories found: $((@($repos.Keys | Sort-Object)) -join ', ')"
+    $msg = "No restore points on a repository matching '$Repository'. Repositories found: $((@($repos.Keys | Sort-Object)) -join ', ')"
+    if ($nasLine) { $msg += " $nasLine" }
+    throw $msg
 }
 Write-Host ("'{0}': {1} restore points on {2}." -f $Repository, $points.Count, ((@($points.Repository | Sort-Object -Unique)) -join ', '))
 if (-not $hasRatios) { Write-Host 'No DedupRatio/CompressRatio columns (older collector): only the combined data reduction is shown.' -ForegroundColor Yellow }

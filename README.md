@@ -269,6 +269,8 @@ For each job, the script gives:
 
 Measure change rate on the primary backup jobs, not on backup copy targets, which keep only a short chain. Point counts are what's on disk today, not the jobs' retention settings.
 
+NAS restore points are left out, and the script says how many. They have no file or size of their own: their sizes are per share and repository in `NasStorage_*.csv`. A point counts as NAS when its `JobType` matches `Nas*` (`NasBackup`, `NasBackupCopy`). An orphaned NAS copy has an empty `JobType`, so its points stay in under a job with no name: they add their source size but no backup or data size. If only NAS points are on the repository, the script stops with "No restore points" and says how many NAS points it left out.
+
 ## Notes
 
 - [docs/reading-the-export.md](docs/reading-the-export.md) explains how the files join, what parent and child backup rows look like for each kind of backup, which file to total sizes from, and what the export leaves out.
