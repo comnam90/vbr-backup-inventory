@@ -71,9 +71,11 @@ function Invoke-ChildScript {
 # tests/mock/data/*.ps1; another scenario adds tests/mock/scenarios/<name>.ps1 on top and
 # lists the assertion files that apply to it.
 $scenarios = @(
-    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'DocRecipes', 'Log') }
+    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'DocRecipes', 'RepositorySample', 'Log') }
     # VBR 12.3 SOBR properties (tests/mock/scenarios/vbr12.ps1).
-    @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'Log') }
+    @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'RepositorySample', 'Log') }
+    # The repository sample's caps (#79): more repository Types than 12 and more SOBRs than 4.
+    @{ Name = 'RepositorySampleCaps'; Asserts = @('RepositorySampleCaps') }
     # An unreadable per-file encryption flag (#38, tests/mock/scenarios/Encryption-Unreadable.ps1).
     @{ Name = 'Encryption-Unreadable'; Asserts = @('EncryptionUnreadable', 'Log') }
     # Backup server host lookup and platform (#30): one world per case.
@@ -109,7 +111,7 @@ $scenarios = @(
     # by these scenarios, not one itself. They add backups, so the default counts don't apply.
     # A job target no cmdlet lists (a Vault Archive repository), found through
     # CBackupRepository.Get. Adds a job, so the default counts don't apply.
-    @{ Name = 'ArchiveRepository'; Asserts = @('RepositoriesArchive') }
+    @{ Name = 'ArchiveRepository'; Asserts = @('RepositoriesArchive', 'RepositorySample') }
     # The sweep succeeds but leaves out refused plug-in backups' points (13.2.0.193): the
     # default world's refused backups and StorageFiles must come out as on the per-backup path.
     @{ Name = 'Sweep-OmitsRefused'; Asserts = @('BackupsSweepOmitsRefused', 'StorageFiles') }

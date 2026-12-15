@@ -48,6 +48,7 @@ Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe sect
 # is updated, which is a step of both checklists in docs/probe-sections.md.
 $expectedProbeSections = @(
     'NAS samples'
+    'Repository sample (S2)'
     'Retention: job options (#5)'
     'Retention: typed jobs (#5)'
     'Move settings: jobs (#32)'

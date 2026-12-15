@@ -2831,6 +2831,123 @@ Invoke-ProbeSection 'NAS samples' {
         }
     }
 }
+# The raw objects behind the Repositories rows (S2, #79), so a run whose space, immutability, tier
+# policy, extent status or size limit columns look wrong can be read without a second run. One
+# repository per Type (cap 12), from standalone repositories, extents' repositories and archive
+# repositories: the repository, its GetContainer() with CachedTotalSpace and CachedFreeSpace, and
+# GetImmutabilitySettings() where the object has it. Then up to 4 SOBRs, each with its performance,
+# capacity and archive extents and their repositories, and Get-VBREPPermission's
+# IsEncryptionEnabled only: never the permission's users, type or key.
+Invoke-ProbeSection 'Repository sample (S2)' {
+    $repoCandidates = [System.Collections.Generic.List[object]]::new()
+    foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) {
+        if ($null -ne $r) { $repoCandidates.Add(@('Get-VBRBackupRepository', $r, 'Type')) }
+    }
+    $s2Sobrs = @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+    foreach ($so in $s2Sobrs) {
+        foreach ($e in @(Get-Safe { $so.Extent })) {
+            $er = Get-Safe { $e.Repository }
+            if ($null -ne $er) { $repoCandidates.Add(@('VBRScaleOutBackupRepository.Extent.Repository', $er, 'Type')) }
+        }
+    }
+    foreach ($list in @($capacityExtentsBySobr.Values)) {
+        foreach ($e in @($list)) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $repoCandidates.Add(@('Get-VBRCapacityExtent.Repository', $er, 'Type')) } }
+    }
+    foreach ($list in @($archiveExtentsBySobr.Values)) {
+        foreach ($e in @($list)) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $repoCandidates.Add(@('Get-VBRArchiveExtent.Repository', $er, 'ArchiveType')) } }
+    }
+    foreach ($row in @($repoRows | Where-Object { $_.Kind -eq 'ArchiveRepository' })) {
+        $ar = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$row.Id) }
+        if ($null -ne $ar) { $repoCandidates.Add(@('CBackupRepository.Get(Id)', $ar, 'Type')) }
+    }
+
+    # One per Type, as the Repositories rows read it (an archive extent's from ArchiveType).
+    $repoSamples = [ordered]@{}
+    foreach ($cand in $repoCandidates) {
+        if ($repoSamples.Count -ge 12) { break }
+        $t = [string](Get-Safe { $cand[1].($cand[2]) })
+        if (-not $t) { $t = [string](Get-Safe { $cand[1].Type }) }
+        if (-not $t) { $t = '(unreadable)' }
+        if (-not $repoSamples.Contains($t)) { $repoSamples[$t] = $cand }
+    }
+    [void]$probe.AppendLine("==== Repository samples: $($repoSamples.Count) repository Types (cap 12), from $($repoCandidates.Count) repositories")
+    foreach ($t in $repoSamples.Keys) {
+        $path = $repoSamples[$t][0]
+        $r = $repoSamples[$t][1]
+        [void]$probe.AppendLine("==== Repository sample [Type] = $t  ($path, repository '$(Get-Safe { $r.Name })')")
+        [void]$probe.AppendLine("-- $path")
+        [void]$probe.AppendLine(($r | Format-ProbeDump))
+
+        # Get-VBRCapacityExtent's Repository has no GetContainer() (13.1.2.57): read the core
+        # object CBackupRepository.Get returns for its Id, as the Repositories rows do.
+        $cPath = "$path.GetContainer()"
+        $cSource = $r
+        if (-not (Get-Safe { [bool]$r.PSObject.Methods['GetContainer'] })) {
+            $cPath = "CBackupRepository.Get($path.Id).GetContainer()"
+            $cSource = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$r.Id) }
+        }
+        $container = $null; $cError = $null
+        if ($null -ne $cSource) { try { $container = $cSource.GetContainer() } catch { $cError = $_.Exception.Message } }
+        if ($cError) { [void]$probe.AppendLine("-- $cPath threw: $cError") }
+        elseif ($null -eq $container) { [void]$probe.AppendLine("-- ${cPath}: none") }
+        else {
+            [void]$probe.AppendLine("-- $cPath")
+            [void]$probe.AppendLine((Get-Safe { $container | Format-ProbeDump }))
+            [void]$probe.AppendLine("-- $cPath.CachedTotalSpace")
+            [void]$probe.AppendLine((Get-Safe { $container.CachedTotalSpace | Format-ProbeDump }))
+            [void]$probe.AppendLine("-- $cPath.CachedFreeSpace")
+            [void]$probe.AppendLine((Get-Safe { $container.CachedFreeSpace | Format-ProbeDump }))
+        }
+
+        # Block repositories have GetImmutabilitySettings(); object repositories carry their
+        # immutability as properties on the repository, dumped above.
+        if (-not (Get-Safe { [bool]$r.PSObject.Methods['GetImmutabilitySettings'] })) {
+            [void]$probe.AppendLine("-- $path.GetImmutabilitySettings(): not on this object")
+        } else {
+            $imm = $null; $immError = $null
+            try { $imm = $r.GetImmutabilitySettings() } catch { $immError = $_.Exception.Message }
+            if ($immError) { [void]$probe.AppendLine("-- $path.GetImmutabilitySettings() threw: $immError") }
+            elseif ($null -eq $imm) { [void]$probe.AppendLine("-- $path.GetImmutabilitySettings(): none") }
+            else {
+                [void]$probe.AppendLine("-- $path.GetImmutabilitySettings()")
+                [void]$probe.AppendLine(($imm | Format-ProbeDump))
+            }
+        }
+    }
+
+    $sobrSamples = @($s2Sobrs | Select-Object -First 4)
+    [void]$probe.AppendLine("==== SOBR samples: $($sobrSamples.Count) of $($s2Sobrs.Count) SOBRs (cap 4)")
+    foreach ($so in $sobrSamples) {
+        $soId = [string](Get-Safe { $so.Id })
+        [void]$probe.AppendLine("==== SOBR sample '$(Get-Safe { $so.Name })'")
+        [void]$probe.AppendLine('-- Get-VBRBackupRepository -ScaleOut')
+        [void]$probe.AppendLine(($so | Format-ProbeDump))
+        # The encryption flag only: the permission object also holds users, a type and a key.
+        $permFlag = $null; $permError = $null
+        try {
+            $perm = @(Get-VBREPPermission -Repository $so -WarningAction SilentlyContinue)[0]
+            if ($null -ne $perm) { $permFlag = [string](Get-Safe { $perm.IsEncryptionEnabled }) } else { $permFlag = '(no permission object)' }
+        } catch { $permError = $_.Exception.Message }
+        if ($permError) { [void]$probe.AppendLine("-- Get-VBREPPermission -Repository <SOBR>: IsEncryptionEnabled = (threw: $permError)") }
+        else { [void]$probe.AppendLine("-- Get-VBREPPermission -Repository <SOBR>: IsEncryptionEnabled = $permFlag") }
+
+        $extentLists = @(
+            @('VBRScaleOutBackupRepository.Extent', @(Get-Safe { $so.Extent } | Where-Object { $null -ne $_ })),
+            @('Get-VBRCapacityExtent', @($capacityExtentsBySobr[$soId] | Where-Object { $null -ne $_ })),
+            @('Get-VBRArchiveExtent', @($archiveExtentsBySobr[$soId] | Where-Object { $null -ne $_ }))
+        )
+        foreach ($el in $extentLists) {
+            $exts = @($el[1])
+            [void]$probe.AppendLine("-- $($el[0]): $($exts.Count)")
+            for ($i = 0; $i -lt $exts.Count; $i++) {
+                [void]$probe.AppendLine("-- $($el[0])[$($i + 1)]")
+                [void]$probe.AppendLine(($exts[$i] | Format-ProbeDump))
+                [void]$probe.AppendLine("-- $($el[0])[$($i + 1)].Repository")
+                [void]$probe.AppendLine((Get-Safe { $exts[$i].Repository | Format-ProbeDump }))
+            }
+        }
+    }
+}
 # Shows which property on these backups (if any) matches a point's BackupId.
 $osBackups = @(Get-Safe { Get-VBRSOBRObjectStorageBackup -WarningAction SilentlyContinue })
 [void]$probe.AppendLine("==== Get-VBRSOBRObjectStorageBackup : $($osBackups.Count) backups")
