@@ -93,7 +93,8 @@ else {
     foreach ($r in $b) { if ($r.ParentBackupId) { if (-not $byParent.ContainsKey($r.ParentBackupId)) { $byParent[$r.ParentBackupId] = @() }; $byParent[$r.ParentBackupId] += $r } }
     $sumMiss = 0; $noRepo = 0
     foreach ($np in $nasParents) {
-        $kids = $(if ($byParent.ContainsKey([string]$np.BackupId)) { @($byParent[[string]$np.BackupId]) } else { @() })
+        # @() around the whole: $(...) unrolls one share to a lone row, which has no .Count on 5.1.
+        $kids = @(if ($byParent.ContainsKey([string]$np.BackupId)) { $byParent[[string]$np.BackupId] })
         $sizes = @($kids | ForEach-Object { $_.BackupSizeBytes })
         $expected = if ($kids.Count -eq 0 -or @($sizes | Where-Object { -not $_ }).Count -gt 0) { '' } else { [string](($sizes | ForEach-Object { [decimal]$_ } | Measure-Object -Sum).Sum) }
         # Empty on both sides is right: a share of unknown size leaves the parent unknown too.
