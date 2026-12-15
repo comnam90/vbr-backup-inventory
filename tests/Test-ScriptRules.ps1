@@ -6,6 +6,8 @@
     Every script under scripts/ and tools/, and every script and module under tests/:
       - parses without errors (run under both Windows PowerShell 5.1 and PowerShell 7 in CI)
       - is pure ASCII
+      - assigns no array through a bare if or switch (one with a branch that outputs @(...)),
+        which unrolls a one-item array to the lone item; see the rule for why
 
     The collector (Get-VBRBackupInventory.ps1) only:
       - calls VBR cmdlets with the Get- verb, plus Connect-VBRServer
@@ -115,6 +117,37 @@ foreach ($file in $files) {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
     foreach ($e in $errors) {
         $violations.Add("${rel}:$($e.Extent.StartLineNumber): parse error: $($e.Message)")
+    }
+
+    # No array assigned through a bare if or switch: a branch that outputs @(...) shows an array
+    # was meant, but the statement's value unrolls a one-item array to the lone item, and on
+    # Windows PowerShell 5.1 a lone [pscustomobject] has no .Count (#62: NAS backups with one
+    # share went uncounted). $(...) around the statement unrolls the same way.
+    $unrolls = $ast.FindAll({
+        param($n)
+        if ($n -isnot [System.Management.Automation.Language.AssignmentStatementAst]) { return $false }
+        $r = $n.Right
+        if ($r -is [System.Management.Automation.Language.PipelineAst] -and $r.PipelineElements.Count -eq 1) { $r = $r.PipelineElements[0] }
+        if ($r -is [System.Management.Automation.Language.CommandExpressionAst] -and $r.Expression -is [System.Management.Automation.Language.SubExpressionAst] -and $r.Expression.SubExpression.Statements.Count -eq 1) {
+            $r = $r.Expression.SubExpression.Statements[0]
+        }
+        $branches = @()
+        if ($r -is [System.Management.Automation.Language.IfStatementAst]) {
+            $branches = @($r.Clauses | ForEach-Object { $_.Item2 }) + @($r.ElseClause)
+        } elseif ($r -is [System.Management.Automation.Language.SwitchStatementAst]) {
+            $branches = @($r.Clauses | ForEach-Object { $_.Item2 }) + @($r.Default)
+        }
+        foreach ($block in @($branches | Where-Object { $_ })) {
+            foreach ($st in $block.Statements) {
+                $e = $st
+                if ($e -is [System.Management.Automation.Language.PipelineAst] -and $e.PipelineElements.Count -eq 1) { $e = $e.PipelineElements[0] }
+                if ($e -is [System.Management.Automation.Language.CommandExpressionAst] -and $e.Expression -is [System.Management.Automation.Language.ArrayExpressionAst]) { return $true }
+            }
+        }
+        $false
+    }, $true)
+    foreach ($u in $unrolls) {
+        $violations.Add("${rel}:$($u.Extent.StartLineNumber): array assigned through a bare if/switch, which unrolls one item (a lone [pscustomobject] has no .Count on 5.1); wrap it: `$x = @(if ...)")
     }
 
     if ($file.Name -ne $collectorName) { continue }

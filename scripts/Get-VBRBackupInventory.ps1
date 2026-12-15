@@ -2380,7 +2380,7 @@ foreach ($bkId in @($bkById.Keys)) {
         if (-not $owner -or -not $bkById.Contains($owner)) { $owner = $bkId }
         if ($sfPointsRead[$owner] -eq 'Yes') { continue }
         $ownerCtx = $contextByBackupId[$owner]
-        $capExtents = if ($ownerCtx) { @($ownerCtx.CapExtents) } else { @() }
+        $capExtents = @(if ($ownerCtx) { $ownerCtx.CapExtents })
 
         # Tier placement and sizes as in RestorePoints (Get-StorageFileFacts).
         $facts = Get-StorageFileFacts $st $capExtents

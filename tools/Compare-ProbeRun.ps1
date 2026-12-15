@@ -82,10 +82,10 @@ $a = Get-Csvs (Open-Run $Before)
 $b = Get-Csvs (Open-Run $After)
 $total = 0
 foreach ($kind in @(@($a.Keys) + @($b.Keys) | Select-Object -Unique)) {
-    $ra = if ($a.Contains($kind)) { $a[$kind] } else { @() }
-    $rb = if ($b.Contains($kind)) { $b[$kind] } else { @() }
-    $colsA = if ($ra.Count) { @($ra[0].PSObject.Properties.Name) } else { @() }
-    $colsB = if ($rb.Count) { @($rb[0].PSObject.Properties.Name) } else { @() }
+    $ra = @(if ($a.Contains($kind)) { $a[$kind] })
+    $rb = @(if ($b.Contains($kind)) { $b[$kind] })
+    $colsA = @(if ($ra.Count) { $ra[0].PSObject.Properties.Name })
+    $colsB = @(if ($rb.Count) { $rb[0].PSObject.Properties.Name })
     $common = @($colsB | Where-Object { $colsA -contains $_ })
     $cols = @($common | Where-Object { $IncludeVolatile -or ($_ -notmatch $timeColumn -and ($IncludeSizes -or $_ -notmatch $sizeColumn)) })
     $key = $keyColumns | Where-Object { $common -contains $_ } | Select-Object -First 1
