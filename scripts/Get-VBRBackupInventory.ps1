@@ -78,7 +78,7 @@
     points), so each RestorePoints row joins to a Backups row. A restore point is kept only
     when its own backup's or its top-level backup's name matches. Locked backups from
     Get-VBREncryptedBackup and NAS backups from Get-VBRUnstructuredBackup are filtered on their
-    name like listed backups; a NAS backup's share rows follow it.
+    name like listed backups; a NAS backup's share rows and restore points follow it.
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1

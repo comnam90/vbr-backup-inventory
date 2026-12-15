@@ -2,7 +2,9 @@
 # (capacity and archive tier copies from the documented cmdlet).
 # Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
 
-Assert-HeaderStartsWith $run.Files.Rp $rpColumns 'RestorePoints'
+# Exactly $rpColumns: a column added to the row but not to the collector's $rpHeader would then
+# fail here or in the NAS-only header check (RestorePointsNasNameFilter).
+Assert-Equal $rpColumns @(Get-CsvHeader $run.Files.Rp) 'RestorePoints header'
 
 # 4 vm-app-01 + 2 vm-db-01 + 2 copies + 1 imported + 1 orphaned + 2 ahv-vm-01. The SQL plug-in
 # backup is refused and the tape backup skipped, so neither has rows.
