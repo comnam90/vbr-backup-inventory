@@ -125,6 +125,15 @@ function Get-MockRun {
     }
 }
 
+# Runs one assert file. Call it dot-sourced (. Invoke-AssertFile <path>) so the file runs in the
+# caller's scope and sees $run, $out and the rest. A file that throws (a missing output file, a
+# bad path) records one failure naming it, and the run goes on to the next file and scenario.
+function Invoke-AssertFile {
+    param([string]$AssertFilePath)   # dot-sourced, so this name lands in the caller's scope
+    try { . $AssertFilePath }
+    catch { Add-AssertResult $false ('{0} threw: {1}' -f (Split-Path -Leaf $AssertFilePath), $_.Exception.Message) }
+}
+
 function Complete-Asserts {
     foreach ($f in $assertState.Failures) { Write-Host "FAIL $f" }
     Write-Host ('{0} passed, {1} failed (PowerShell {2})' -f $assertState.Passed, $assertState.Failures.Count, $PSVersionTable.PSVersion)

@@ -5,7 +5,8 @@
 .DESCRIPTION
     For a rerun after a collector change: which rows each CSV gained, lost or changed, and
     which columns changed and how. Rows are keyed by their Id column (BackupId, RestorePointId,
-    JobId, Id, StorageId), so a reordered file reads as unchanged.
+    JobId, Id, StorageId), or NasStorage's ShareBackupId + RepositoryId, so a reordered file reads
+    as unchanged.
 
     Columns that move between runs on their own (times, ages, sizes and space) are left out
     unless -IncludeVolatile is given; -IncludeSizes brings back only the size and space
@@ -67,7 +68,9 @@ $typeColumn = '(TypeName|Type|Kind)$'
 $timeColumn = '(Time|Date|Utc|Last|Next|Age)'
 $sizeColumn = '(Bytes|Size|Space|Free|Used|Capacity|Gb|GB)'
 # Most specific first: an object storage point has both Id and BackupId, and Id is the row's own.
-$keyColumns = @('RestorePointId', 'StorageId', 'Id', 'BackupId', 'JobId')
+# A key is one or more columns whose values together name one row: a NasStorage row is one share
+# on one repository, and its BackupId repeats on every share and repository (#54).
+$keyColumns = @(@('RestorePointId'), @('StorageId'), @('Id'), @('ShareBackupId', 'RepositoryId'), @('BackupId'), @('JobId'))
 
 function Hide-Value([string]$Column, [string]$Value) {
     if ([string]::IsNullOrEmpty($Value)) { return '(empty)' }
@@ -88,14 +91,16 @@ foreach ($kind in @(@($a.Keys) + @($b.Keys) | Select-Object -Unique)) {
     $colsB = @(if ($rb.Count) { $rb[0].PSObject.Properties.Name })
     $common = @($colsB | Where-Object { $colsA -contains $_ })
     $cols = @($common | Where-Object { $IncludeVolatile -or ($_ -notmatch $timeColumn -and ($IncludeSizes -or $_ -notmatch $sizeColumn)) })
-    $key = $keyColumns | Where-Object { $common -contains $_ } | Select-Object -First 1
+    $key = $null
+    foreach ($kc in $keyColumns) { if (@($kc | Where-Object { $common -notcontains $_ }).Count -eq 0) { $key = $kc; break } }
 
     # Rows by key; rows sharing a key (or with no key column) are keyed by their whole content.
     function Index($rows) {
         $h = @{}
         foreach ($r in $rows) {
             $vals = @($cols | ForEach-Object { [string]$r.$_ })
-            $k = if ($key -and $r.$key) { [string]$r.$key } else { $vals -join '|' }
+            $kv = @(foreach ($c in @($key)) { if ($c) { [string]$r.$c } })
+            $k = if ($key -and @($kv | Where-Object { -not $_ }).Count -eq 0) { $kv -join '|' } else { $vals -join '|' }
             while ($h.ContainsKey($k)) { $k += '+' }
             $h[$k] = $r
         }
@@ -113,7 +118,7 @@ foreach ($kind in @(@($a.Keys) + @($b.Keys) | Select-Object -Unique)) {
         if ($diffs.Count) { $changed.Add($diffs) }
     }
     $total += $added.Count + $removed.Count + $changed.Count
-    Write-Output ('{0}: {1} -> {2} rows; {3} changed, {4} added, {5} removed (key {6})' -f $kind, $ra.Count, $rb.Count, $changed.Count, $added.Count, $removed.Count, $(if ($key) { $key } else { 'whole row' }))
+    Write-Output ('{0}: {1} -> {2} rows; {3} changed, {4} added, {5} removed (key {6})' -f $kind, $ra.Count, $rb.Count, $changed.Count, $added.Count, $removed.Count, $(if ($key) { @($key) -join '+' } else { 'whole row' }))
     foreach ($c in @($colsB | Where-Object { $colsA -notcontains $_ })) { Write-Output "  column added: $c" }
     foreach ($c in @($colsA | Where-Object { $colsB -notcontains $_ })) { Write-Output "  column removed: $c" }
     $n = 0

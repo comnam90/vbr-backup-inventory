@@ -68,7 +68,7 @@ function Invoke-ChildScript {
 # tests/mock/data/*.ps1; another scenario adds tests/mock/scenarios/<name>.ps1 on top and
 # lists the assertion files that apply to it.
 $scenarios = @(
-    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'Log') }
+    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'DocRecipes', 'Log') }
     # VBR 12.3 SOBR properties (tests/mock/scenarios/vbr12.ps1).
     @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'Log') }
     # An unreadable per-file encryption flag (#38, tests/mock/scenarios/Encryption-Unreadable.ps1).
@@ -119,8 +119,8 @@ $scenarios = @(
     # CNasBackupPoint classes, with one share that throws. The data covers the spec #51 cases
     # (orphaned copies with and without a repository, a long-term repository with bytes).
     # Backups_*.csv rows for them (#53): a parent per backup, a child per share. NasStorage_*.csv
-    # (#54): each share's bytes per repository.
-    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'NasRunTools') }
+    # (#54): each share's bytes per repository. DocRecipes runs docs/reading-the-export.md's recipes.
+    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'NasRunTools', 'DocRecipes') }
     # -BackupName applies to NAS backups, and their share rows follow them (#53).
     @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter') }
     # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
@@ -176,6 +176,20 @@ foreach ($s in $staticCalls) {
 }
 #endregion
 
+#region Assert harness: an assert file that throws fails, and the run goes on
+Start-AssertGroup 'Assert harness'
+$throwing = Join-Path $work 'throwing-assert.ps1'
+Set-Content -Path $throwing -Value "`$harnessReached = `$true`nthrow 'synthetic assert failure'"
+$harnessReached = $false
+$failuresBefore = $assertState.Failures.Count
+. Invoke-AssertFile $throwing
+$harnessAdded = @($assertState.Failures | Select-Object -Skip $failuresBefore)
+while ($assertState.Failures.Count -gt $failuresBefore) { $assertState.Failures.RemoveAt($assertState.Failures.Count - 1) }
+Assert-True $harnessReached 'an assert file runs in the caller''s scope up to its throw'
+Assert-Equal 1 $harnessAdded.Count 'an assert file that throws records one failure'
+Assert-True (@($harnessAdded | Where-Object { $_ -match 'throwing-assert\.ps1 threw: synthetic assert failure' }).Count -eq 1) 'the failure names the file and the error'
+#endregion
+
 #region 2-3. Scenarios
 foreach ($sc in $scenarios) {
     $out = Join-Path $work $sc.Name
@@ -193,7 +207,7 @@ foreach ($sc in $scenarios) {
     }
     foreach ($a in $sc.Asserts) {
         Start-AssertGroup "$($sc.Name): $a"
-        . (Join-Path $mockDir "asserts/$a.ps1")
+        . Invoke-AssertFile (Join-Path $mockDir "asserts/$a.ps1")
     }
 }
 #endregion
