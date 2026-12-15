@@ -76,3 +76,5 @@ Assert-Row (Find-Row $run.Backups 'BackupId' 'e4600000-0000-0000-0000-0000000000
 # NAS rows add no StorageFiles rows (they have no files), and the default world's rows remain.
 Assert-Equal 0 @($run.StorageFiles | Where-Object { $_.BackupId -like 'e4600000-*' }).Count 'no StorageFiles rows for NAS backups'
 Assert-True ($null -ne (Find-Row $run.Backups 'BackupId' $ids.BackupVm)) 'listed backups still have their rows'
+# A repository no cmdlet lists (the Vault Archive one) still has its Repositories row.
+Assert-Row (Find-Row $run.Repo 'Id' 'e4600000-0000-0000-0000-000000000030') ([ordered]@{ Name = 'Vault-Archive-01'; Kind = 'ArchiveRepository' }) 'the Vault Archive repository a NAS backup names has a Repositories row'

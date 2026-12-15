@@ -122,6 +122,8 @@ $scenarios = @(
     @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas') }
     # -BackupName applies to NAS backups, and their share rows follow them (#53).
     @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter') }
+    # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
+    @{ Name = 'NasBackups-PointsUnreadable'; Asserts = @('BackupsNasPointsUnreadable') }
     @{ Name = 'Sweep'; Asserts = @('RestorePointsSweep') }
     @{ Name = 'Sweep-NameFilter'; Asserts = @('RestorePointsSweepNameFilter') }
     @{ Name = 'TapeBackup-Unreadable'; Asserts = @('TapeBackupUnreadable') }
