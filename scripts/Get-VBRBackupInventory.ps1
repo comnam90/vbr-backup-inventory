@@ -3629,8 +3629,8 @@ Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
         if ($null -eq $hjob) { $hiddenMissing.Add([string]$hid); continue }
         $htype = Get-Safe { [string]$hjob.JobType }
         if (-not $htype) { $htype = '(unreadable)' }
-        if (-not $hiddenByType.Contains($htype)) { $hiddenByType[$htype] = @{ Id = $hid; Job = $hjob; Count = 0 } }
-        $hiddenByType[$htype].Count++
+        if (-not $hiddenByType.Contains($htype)) { $hiddenByType[$htype] = @{ Id = $hid; Job = $hjob; N = 0 } }
+        $hiddenByType[$htype].N++
     }
     if ($hiddenMissing.Count -gt 0) {
         [void]$probe.AppendLine("-- CBackupJob.Get returned nothing for $($hiddenMissing.Count) hidden jobs")
@@ -3638,7 +3638,7 @@ Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
     }
     foreach ($htype in $hiddenByType.Keys) {
         $first = $hiddenByType[$htype]
-        [void]$probe.AppendLine("-- JobType ${htype}: $($first.Count) hidden jobs")
+        [void]$probe.AppendLine("-- JobType ${htype}: $($first.N) hidden jobs")
         $hparent = $ownParentJobIdCache[$first.Id]
         $hjob = $first.Job
         [void]$probe.AppendLine("-- job $($first.Id) -> OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }) ($(Get-Safe { $hjob.GetType().FullName }))")
