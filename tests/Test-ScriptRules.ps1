@@ -13,6 +13,9 @@
         a method named at run time is allowed only inside the $probeCall query helper
       - formats objects with Format-List only inside Format-ProbeDump, which drops
         sensitive properties (credentials, hardware ids, AuxData) from probe dumps
+      - writes a heading line before each probe dump, so two dumps never run together:
+        an object's nested Info dumped straight after the object reads as the object's own
+        properties (#53: an extent's Info.DataSize was read as the extent's DataSize)
       - imports no module other than Veeam.Backup.PowerShell
       - has no dot-sourcing, no 'using module' and no $script: variables
 
@@ -41,6 +44,32 @@ $writeVerbPattern = '^(Set|Update|Delete|Remove|Start|Stop|Save|Create|Add|Clear
 $collectionMethods = @('Add', 'Clear', 'Remove', 'CopyTo')
 $dynamicCallHelper = 'probeCall'
 $dumpHelper = 'Format-ProbeDump'
+
+# The probe write nearest before a statement, walking back through its block and out through
+# enclosing if/foreach bodies; statements that write nothing to the probe are skipped. $null when
+# the walk reaches a function or the top of the file first.
+function Get-PreviousProbeWrite {
+    param($Statement)
+    $cur = $Statement
+    while ($null -ne $cur) {
+        $block = $cur.Parent
+        if ($block -is [System.Management.Automation.Language.NamedBlockAst] -or $block -is [System.Management.Automation.Language.StatementBlockAst]) {
+            $siblings = @($block.Statements)
+            $i = [array]::IndexOf($siblings, $cur)
+            for ($j = $i - 1; $j -ge 0; $j--) {
+                if ($siblings[$j].Extent.Text -match '\.AppendLine\(') { return $siblings[$j] }
+            }
+        }
+        # Out of this block to the statement holding it (if, foreach, ...); stop at a function.
+        $up = $cur.Parent
+        while ($null -ne $up -and -not ($up -is [System.Management.Automation.Language.StatementAst] -and ($up.Parent -is [System.Management.Automation.Language.NamedBlockAst] -or $up.Parent -is [System.Management.Automation.Language.StatementBlockAst]))) {
+            if ($up -is [System.Management.Automation.Language.FunctionDefinitionAst] -or $up -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) { return $null }
+            $up = $up.Parent
+        }
+        $cur = $up
+    }
+    return $null
+}
 
 # Walks up from an AST node; returns $true when $Test matches any ancestor.
 function Test-AstAncestor {
@@ -115,6 +144,18 @@ foreach ($file in $files) {
             $inHelper = Test-AstAncestor $c { param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $dumpHelper }
             if (-not $inHelper) {
                 $violations.Add("${rel}:${ln}: '$name' outside $dumpHelper; pipe the object to $dumpHelper so sensitive properties are dropped")
+            }
+        }
+
+        # Probe dumps: each one follows a heading line, not another dump.
+        if ($name -eq $dumpHelper) {
+            # The statement that writes the dump: the nearest one around it that calls AppendLine
+            # (the dump itself often sits inside a Get-Safe { } script block).
+            $stmt = $c
+            while ($null -ne $stmt -and -not ($stmt -is [System.Management.Automation.Language.StatementAst] -and $stmt.Extent.Text -match '\.AppendLine\(' -and ($stmt.Parent -is [System.Management.Automation.Language.NamedBlockAst] -or $stmt.Parent -is [System.Management.Automation.Language.StatementBlockAst]))) { $stmt = $stmt.Parent }
+            $prev = if ($null -ne $stmt) { Get-PreviousProbeWrite $stmt } else { $null }
+            if ($null -ne $prev -and $prev.Extent.Text -match [regex]::Escape($dumpHelper)) {
+                $violations.Add("${rel}:${ln}: probe dump straight after another dump (line $($prev.Extent.StartLineNumber)); write a '-- <path>' heading line before it")
             }
         }
 

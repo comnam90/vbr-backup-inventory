@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Fails when text about to be published holds a name from a lab or customer run.
+    Fails when text about to be published holds a name or a figure from a lab or customer run.
 
 .DESCRIPTION
     The repo is public: commit messages, PR and issue text are as public as the code. This
@@ -9,10 +9,15 @@
     path), every GUID in those CSVs, the server name from the file names, each zip's base name
     (less a trailing -v<N>) and its first two hyphen-separated parts, and the labels of every
     DNS name. Names in tools/lab-names-allow.txt (generic VBR defaults and product names) are
-    skipped.
+    skipped. It also collects the run's figures of four digits or more, less round multiples of 1024: each value of a size
+    column (...Bytes, ...Size...) and each number on a probe line that mentions a size
+    (DataSize=1234, GetSizeByRepository: <id> (repo)=1234).
 
-    It then scans the text given and prints each name it finds with its line number, masked
-    to its first two characters. Exit code 1 when one is found, 0 otherwise, and 0 with a note
+    It then scans the text given and prints each name or figure it finds with its line number,
+    masked to its first two characters. A figure counts as a whole number, digit groups with
+    commas included, and not when it touches - : . or / (dates, times, versions, file:line).
+    A figure rounded or converted (219 GB) isn't caught: CODING_STANDARDS.md leaves those to
+    review. Exit code 1 when one is found, 0 otherwise, and 0 with a note
     when there are no runs to read names from.
 
     Used by the git hooks in .githooks (commit message and staged lines), and by hand before
@@ -76,7 +81,24 @@ if ($runs.Count -eq 0) { Write-Output "Test-NoLabNames: no lab runs under $LabRu
 
 $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $guids = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$figures = New-Object 'System.Collections.Generic.HashSet[string]'
 $guidPattern = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+$sizeColumn = '(Bytes|Size\w*)$'
+# A figure of four digits or more, standing alone: not part of a date, time, version or file:line.
+$figurePattern = '(?<![\d.:/-])\d{4,}(?![\d.:/-])'
+function Add-Figure([string]$Value) {
+    $v = $Value.Trim()
+    # A multiple of 1024 is a round configured size (a capacity, a limit, 1 GiB) that names no
+    # one and that synthetic mocks use too; measured sizes almost never are.
+    if ($v -match '^\d{4,}$' -and ([decimal]$v % 1024) -ne 0) { [void]$figures.Add($v) }
+}
+# Probe lines that mention a size: every number of four digits or more on them.
+function Read-Probe([string]$Content) {
+    foreach ($line in ($Content -split "`r?`n")) {
+        if ($line -notmatch '(?i)size') { continue }
+        foreach ($m in [regex]::Matches($line, '[=:]\s*(\d{4,})\b')) { Add-Figure $m.Groups[1].Value }
+    }
+}
 $nameColumn = '(Name|Names|Server|Host|Path|Folder|Fqdn|Dns)$'
 $typeColumn = '(TypeName|Type|Kind)$'   # JobTypeName and the like hold VBR's own labels
 function Add-Name([string]$Value) {
@@ -103,6 +125,7 @@ function Read-Csv([string]$Name, [string]$Content) {
             $cell = [string]$r.$c
             if (-not $cell) { continue }
             if ($nameCols -contains $c) { foreach ($v in ($cell -split ';')) { Add-Name $v } }
+            if ($c -match $sizeColumn) { Add-Figure $cell }
             foreach ($m in [regex]::Matches($cell, $guidPattern)) { Add-Name $m.Value }
         }
     }
@@ -115,12 +138,13 @@ foreach ($run in $runs) {
     if ($parts.Count -gt 2) { Add-Name ($parts[0..1] -join '-') }
     if ($run.PSIsContainer) {
         foreach ($f in @(Get-ChildItem -LiteralPath $run.FullName -Recurse -Filter '*.csv')) { Read-Csv $f.Name (Get-Content -LiteralPath $f.FullName -Raw) }
+        foreach ($f in @(Get-ChildItem -LiteralPath $run.FullName -Recurse -Filter 'Probe_*.txt')) { Read-Probe (Get-Content -LiteralPath $f.FullName -Raw) }
     } else {
         $zip = [IO.Compression.ZipFile]::OpenRead($run.FullName)
         try {
-            foreach ($e in @($zip.Entries | Where-Object { $_.Name -like '*.csv' })) {
+            foreach ($e in @($zip.Entries | Where-Object { $_.Name -like '*.csv' -or $_.Name -like 'Probe_*.txt' })) {
                 $reader = New-Object IO.StreamReader ($e.Open())
-                try { Read-Csv $e.Name $reader.ReadToEnd() } finally { $reader.Dispose() }
+                try { if ($e.Name -like '*.csv') { Read-Csv $e.Name $reader.ReadToEnd() } else { Read-Probe $reader.ReadToEnd() } } finally { $reader.Dispose() }
             }
         } finally { $zip.Dispose() }
     }
@@ -129,7 +153,7 @@ $allowFile = Join-Path $PSScriptRoot 'lab-names-allow.txt'
 if (Test-Path -LiteralPath $allowFile) {
     foreach ($a in @(Get-Content -LiteralPath $allowFile | Where-Object { $_ -and $_ -notmatch '^\s*#' })) { [void]$names.Remove($a.Trim()) }
 }
-if ($names.Count -eq 0 -and $guids.Count -eq 0) { Write-Output 'Test-NoLabNames: the lab runs hold no names.'; exit 0 }
+if ($names.Count -eq 0 -and $guids.Count -eq 0 -and $figures.Count -eq 0) { Write-Output 'Test-NoLabNames: the lab runs hold no names.'; exit 0 }
 
 # ---- Whole-word, case-insensitive match, longest names first; GUIDs found by pattern and
 # looked up, so thousands of them don't slow the match.
@@ -139,23 +163,27 @@ if ($names.Count -gt 0) {
     $pattern = New-Object regex ('(?<![A-Za-z0-9])(' + $alternation + ')(?![A-Za-z0-9])'), 'IgnoreCase'
 }
 $guidRegex = New-Object regex $guidPattern
+$figureRegex = New-Object regex $figurePattern
+$groupedRegex = New-Object regex '(?<![\d.:/-])\d{1,3}(,\d{3})+(?![\d.:/-])'
 $hits = 0
 $revealed = @{}
 foreach ($l in $lines) {
     $found = @()
     if ($pattern) { $found += @($pattern.Matches([string]$l.Text) | ForEach-Object Value) }
     $found += @($guidRegex.Matches([string]$l.Text) | ForEach-Object Value | Where-Object { $guids.Contains($_) })
-    foreach ($f in $found) {
+    $figs = @($figureRegex.Matches([string]$l.Text) | ForEach-Object Value) + @($groupedRegex.Matches([string]$l.Text) | ForEach-Object { $_.Value -replace ',', '' })
+    foreach ($f in @($found) + @($figs | Where-Object { $figures.Contains($_) })) {
         $hits++
         if ($Reveal) { $revealed[$f] = 1 + [int]$revealed[$f]; continue }
+        $kind = if ($f -match '^\d+$') { 'figure' } else { 'name' }
         $shown = $f.Substring(0, [Math]::Min(2, $f.Length)) + ('*' * [Math]::Max(0, $f.Length - 2))
-        Write-Output "$($l.Where): lab name '$shown'"
+        Write-Output "$($l.Where): lab $kind '$shown'"
     }
 }
 if ($Reveal) { $revealed.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { '{0,5}  {1}' -f $_.Value, $_.Key } }
 if ($hits -gt 0) {
-    Write-Output "Test-NoLabNames: $hits lab name(s) found. Reword with generic terms (the VBR build, a repository type), or add a generic name to tools/lab-names-allow.txt."
+    Write-Output "Test-NoLabNames: $hits lab name(s) or figure(s) found. Reword with generic terms (the VBR build, a repository type, 'over a GB'), or add a generic name to tools/lab-names-allow.txt."
     exit 1
 }
-Write-Output "Test-NoLabNames: no lab names in $($lines.Count) line(s), checked against $($names.Count + $guids.Count) name(s) from $($runs.Count) run(s)."
+Write-Output "Test-NoLabNames: no lab names in $($lines.Count) line(s), checked against $($names.Count + $guids.Count) name(s) and $($figures.Count) figure(s) from $($runs.Count) run(s)."
 exit 0

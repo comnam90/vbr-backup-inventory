@@ -14,6 +14,12 @@
     labels), which is enough to tell the expected (NAS, tape, snapshot-only policies) from a
     gap. Missing columns of older runs are skipped with a note.
 
+    NAS backups (JobType NasBackup or NasBackupCopy, or a parent of share rows from
+    Get-VBRUnstructuredBackup) are checked too: a parent's BackupSizeBytes is the sum of its
+    shares', and a NAS backup with shares but no repository is counted (#53: an orphaned copy's
+    repository went unfound). While the probe's NAS section exists, each share's size is
+    compared with the probe's GetSizeByRepository on its repository.
+
 .PARAMETER Path
     A run's zip or folder.
 
@@ -72,5 +78,61 @@ Write-Output ('{0,-46} {1} of {2} have none (joined on {3})' -f 'Jobs with backu
 foreach ($g in @($noBackups | Group-Object { $t = $_.JobType; if ($_.PSObject.Properties['JobTypeName'] -and $_.JobTypeName) { $t += ' / ' + $_.JobTypeName }; $t } | Sort-Object Count -Descending)) {
     Write-Output ('  {0,3}  {1}' -f $g.Count, $g.Name)
 }
+
+# ---- NAS backups. Parents: a NAS JobType, or (no job) a row whose children have no storage files
+# and whose Id the probe's NAS section names. Children: rows naming a NAS parent.
+$probeFile = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'Probe_*.txt' | Select-Object -First 1
+$probeText = if ($probeFile) { [IO.File]::ReadAllText($probeFile.FullName) } else { '' }
+$probeNasIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($m in [regex]::Matches($probeText, '(?m)^== NAS backup Id=([0-9a-fA-F-]{36})')) { [void]$probeNasIds.Add($m.Groups[1].Value) }
+$nasParents = @($b | Where-Object { -not $_.ParentBackupId -and ($_.JobType -like 'Nas*' -or $probeNasIds.Contains([string]$_.BackupId)) })
+$nasNote = $null
+if ($nasParents.Count -eq 0) { Write-Output ('{0,-46} none' -f 'NAS backups') }
+else {
+    $byParent = @{}
+    foreach ($r in $b) { if ($r.ParentBackupId) { if (-not $byParent.ContainsKey($r.ParentBackupId)) { $byParent[$r.ParentBackupId] = @() }; $byParent[$r.ParentBackupId] += $r } }
+    $sumMiss = 0; $noRepo = 0
+    foreach ($np in $nasParents) {
+        # @() around the whole: $(...) unrolls one share to a lone row, which has no .Count on 5.1.
+        $kids = @(if ($byParent.ContainsKey([string]$np.BackupId)) { $byParent[[string]$np.BackupId] })
+        $sizes = @($kids | ForEach-Object { $_.BackupSizeBytes })
+        $expected = if ($kids.Count -eq 0 -or @($sizes | Where-Object { -not $_ }).Count -gt 0) { '' } else { [string](($sizes | ForEach-Object { [decimal]$_ } | Measure-Object -Sum).Sum) }
+        # Empty on both sides is right: a share of unknown size leaves the parent unknown too.
+        if ($kids.Count -gt 0 -and [string]$np.BackupSizeBytes -ne $expected) { $sumMiss++ }
+        if ($kids.Count -gt 0 -and -not $np.RepositoryName) { $noRepo++ }
+    }
+    $script:gaps += $sumMiss
+    Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS parent size = sum of its shares', $sumMiss, $nasParents.Count)
+    Write-Output ('{0,-46} {1} of {2}' -f 'NAS backups with shares but no repository', $noRepo, $nasParents.Count)
+
+    # Each share's size against the probe: the share's CNasBackup Id (its BackupId) leads a
+    # 'newest point' line; the next GetSizeByRepository line has <repository Id> (<name>)=<bytes>.
+    $probeSize = @{}
+    $cur = $null
+    foreach ($line in ($probeText -split "`r?`n")) {
+        if ($line -match '^\s+newest point \S+ \S+: CNasBackup Id=([0-9a-fA-F-]{36})') { $cur = $Matches[1].ToLowerInvariant(); continue }
+        if ($cur -and $line -match '^\s+GetSizeByRepository: (.*)$') {
+            foreach ($m in [regex]::Matches($Matches[1], '([0-9a-fA-F-]{36}) \([^)]*\)=(\d+)')) { $probeSize["$cur|$($m.Groups[1].Value.ToLowerInvariant())"] = $m.Groups[2].Value }
+            $cur = $null
+        }
+    }
+    if ($probeSize.Count -eq 0) { Write-Output ('{0,-46} skipped (no NAS probe section)' -f 'NAS share size = probe GetSizeByRepository') }
+    else {
+        $repoIdByName = @{}
+        foreach ($r in $repo) { if ($r.Name -and -not $repoIdByName.ContainsKey($r.Name)) { $repoIdByName[$r.Name] = ([string]$r.Id).ToLowerInvariant() } }
+        $compared = 0; $miss = 0
+        foreach ($np in $nasParents) {
+            foreach ($k in $(if ($byParent.ContainsKey([string]$np.BackupId)) { @($byParent[[string]$np.BackupId]) } else { @() })) {
+                if (-not $k.BackupSizeBytes -or -not $k.RepositoryName -or -not $repoIdByName.ContainsKey($k.RepositoryName)) { continue }
+                $pk = '{0}|{1}' -f ([string]$k.BackupId).ToLowerInvariant(), $repoIdByName[$k.RepositoryName]
+                if (-not $probeSize.ContainsKey($pk)) { continue }
+                $compared++
+                if ($probeSize[$pk] -ne [string]$k.BackupSizeBytes) { $miss++ }
+            }
+        }
+        $script:gaps += $miss
+        Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS share size = probe GetSizeByRepository', $miss, $compared)
+    }
+}
 Write-Output ''
-Write-Output "Test-ProbeRunJoins: $gaps row(s) that don't join; $($noBackups.Count) job(s) with no backups (read their types above)."
+Write-Output "Test-ProbeRunJoins: $gaps row(s) that don't join or don't add up; $($noBackups.Count) job(s) with no backups (read their types above)."

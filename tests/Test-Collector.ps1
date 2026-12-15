@@ -119,7 +119,7 @@ $scenarios = @(
     # CNasBackupPoint classes, with one share that throws. The data covers the spec #51 cases
     # (orphaned copies with and without a repository, a long-term repository with bytes).
     # Backups_*.csv rows for them (#53): a parent per backup, a child per share.
-    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas') }
+    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasRunTools') }
     # -BackupName applies to NAS backups, and their share rows follow them (#53).
     @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter') }
     # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
@@ -255,6 +255,15 @@ Assert-True ((Get-Content $readSec -Raw) -match '-- line \d+\s+==== ') 'Read-Pro
 $readNone = Join-Path $work 'read-section-none.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut, '-Section', 'no-such-section-xyz') $readNone
 Assert-True ((Get-Content $readNone -Raw) -match 'No probe section header matches') 'Read-ProbeRun -Section says when nothing matches'
+$readFp = Join-Path $work 'read-fingerprint.console.txt'
+[void](Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut) $readFp)
+Assert-True ((Get-Content $readFp -Raw) -match 'Fingerprint [0-9a-f]{12} \(script file\): matches the working copy') 'Read-ProbeRun matches the run to the working copy'
+# Pasted in as a function, the collector hashes its Definition: once LF and trimmed, that is the file.
+$collectorText = [System.IO.File]::ReadAllText((Join-Path $root 'scripts/Get-VBRBackupInventory.ps1'))
+$pasted = [scriptblock]::Create("function Get-PastedCollector {`n$collectorText`n}")
+. $pasted
+$definition = (Get-Command Get-PastedCollector).Definition
+Assert-Equal (($collectorText -replace "`r`n", "`n").Trim()) (($definition -replace "`r`n", "`n").Trim()) 'a pasted collector fingerprints the same as the file'
 } else { Write-Host "Offline scripts and column contract skipped: 'default' isn't among -Scenario." }
 #endregion
 
@@ -264,8 +273,14 @@ $fakeRuns = Join-Path $work 'fake-lab-runs'
 $fakeRun = Join-Path $fakeRuns 'synthlab-alpha-srv01-v3'
 New-Item -ItemType Directory -Path $fakeRun -Force | Out-Null
 Set-Content -Path (Join-Path $fakeRun 'Backups_SYNTHSRV01_20260101_000000.csv') -Value @(
-    '"VbrServer","BackupName","JobTypeName","BackupId"'
-    '"synthsrv01.synth-corp.test","Synth-Payroll-Backup","VMware Backup","9e3a1f00-1111-2222-3333-444455556666"')
+    '"VbrServer","BackupName","JobTypeName","BackupId","BackupSizeBytes"'
+    '"synthsrv01.synth-corp.test","Synth-Payroll-Backup","VMware Backup","9e3a1f00-1111-2222-3333-444455556666","318273645091"')
+# Figures from the probe (#53): a size on a size line; the 2026 there must not catch a date.
+Set-Content -Path (Join-Path $fakeRun 'Probe_SYNTHSRV01_20260101_000000.txt') -Value @(
+    '       extents: <id> (repo) DataSize=1907 ContainsData=True'
+    'DataSize        : 2026'
+    'Count=5555 on a line with no s-i-z-e word'
+    'CapacityBytes : 1073741824')
 $checks = @(
     @{ Text = 'fix: rerun of synthlab-alpha shows it'; Exit = 1; Why = 'run name prefix' }
     @{ Text = 'docs: Synth-Payroll-Backup reads PerMachine'; Exit = 1; Why = 'backup name' }
@@ -273,6 +288,11 @@ $checks = @(
     @{ Text = 'job 9E3A1F00-1111-2222-3333-444455556666'; Exit = 1; Why = 'GUID, any case' }
     @{ Text = 'feat: VMware Backup rows read PerMachine'; Exit = 0; Why = 'type label is not a name' }
     @{ Text = 'feat: add OwnJobId'; Exit = 0; Why = 'clean text' }
+    @{ Text = 'a copy extent read 1907 bytes'; Exit = 1; Why = 'figure from a probe size line' }
+    @{ Text = 'it held 318,273,645,091 bytes'; Exit = 1; Why = 'figure from a size column, comma-grouped' }
+    @{ Text = 'points from 2026-11-01 at line foo.ps1:1907, v13.2.1907'; Exit = 0; Why = 'a date, file:line and version are not figures' }
+    @{ Text = 'one point read 5555 items'; Exit = 0; Why = 'a number from a probe line with no size' }
+    @{ Text = 'a mock capacity of 1073741824 bytes'; Exit = 0; Why = 'a round multiple of 1024' }
 )
 foreach ($c in $checks) {
     $msg = Join-Path $work 'msg.txt'

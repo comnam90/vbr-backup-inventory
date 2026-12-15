@@ -6,6 +6,8 @@
     Reads the files one run of Get-VBRBackupInventory.ps1 writes and prints a short,
     masked summary:
       - the files found and each CSV's row count
+      - the collector's fingerprint from the log, and which local version of
+        scripts/Get-VBRBackupInventory.ps1 it matches: the working copy or a commit
       - the VBR build, and the backup server's OS type if the probe recorded it
       - probe sections that failed, with their messages
       - log lines by level, and WARNING/ERROR messages grouped by kind
@@ -76,6 +78,33 @@ if ($item.PSIsContainer) {
 $files = @(Get-ChildItem -LiteralPath $runDir -Recurse -File | Where-Object { $_.Name -ne '.expanded' })
 $probeFile = $files | Where-Object { $_.Name -like 'Probe_*.txt' } | Select-Object -First 1
 $logFile = $files | Where-Object { $_.Name -like 'Log_*.txt' } | Select-Object -First 1
+
+# The collector's fingerprint as the collector computes it: SHA-256 of the text, line endings LF,
+# trimmed (a pasted function's body differs from the file only in outer whitespace).
+function Get-TextFingerprint([string]$Text) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes((($Text -replace "`r`n", "`n").Trim()))
+    (Get-FileHash -InputStream (New-Object System.IO.MemoryStream (, $bytes)) -Algorithm SHA256).Hash.Substring(0, 12).ToLowerInvariant()
+}
+# Which local version of the collector wrote the run: the working copy, else the newest of the
+# last 200 commits that touched it. Runs from before the fingerprint have no log line.
+function Get-CollectorMatch {
+    $line = if ($logFile) { @(Get-Content -LiteralPath $logFile.FullName | Where-Object { $_ -match 'Collector fingerprint: ' }) | Select-Object -First 1 } else { $null }
+    if (-not $line) { return 'No fingerprint in the log (a run from before it was logged).' }
+    $fp = ([regex]::Match($line, 'Collector fingerprint: (\S+) \((.*)\)')).Groups
+    $hash = $fp[1].Value; $how = $fp[2].Value
+    if ($hash -notmatch '^[0-9a-f]{12}$') { return "Fingerprint: $hash ($how)." }
+    $repoRoot = Split-Path -Parent $PSScriptRoot
+    $rel = 'scripts/Get-VBRBackupInventory.ps1'
+    $local = Join-Path $repoRoot $rel
+    if ((Test-Path -LiteralPath $local) -and (Get-TextFingerprint ([IO.File]::ReadAllText($local))) -eq $hash) { return "Fingerprint $hash ($how): matches the working copy of $rel." }
+    $commits = @(git -C $repoRoot log -n 200 --format='%h %s' -- $rel 2>$null)
+    foreach ($c in $commits) {
+        $sha = ($c -split ' ', 2)[0]
+        $text = (git -C $repoRoot show "${sha}:$rel" 2>$null) -join "`n"
+        if ($text -and (Get-TextFingerprint ($text + "`n")) -eq $hash) { return "Fingerprint $hash ($how): matches commit $c." }
+    }
+    return "Fingerprint $hash ($how): matches no local version (edited, pasted as a function, or from a branch not here)."
+}
 
 # Server name as it appears in the file names: <Kind>_<Server>_<yyyyMMdd>_<HHmmss>.<ext>
 $serverNames = @($files | ForEach-Object {
@@ -159,6 +188,9 @@ foreach ($f in $files | Sort-Object Name) {
 
 if ($probeFile) {
     $probe = @(Get-Content -LiteralPath $probeFile.FullName)
+    Write-Output ''
+    Write-Output '== Collector'
+    Write-Output (Get-CollectorMatch)
     Write-Output ''
     Write-Output '== Server'
     $build = $probe | Where-Object { $_ -match '^VBR build:' } | Select-Object -First 1
