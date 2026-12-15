@@ -118,7 +118,7 @@ function Set-OutputNames {
     $outFiles.Repo  = Join-Path $OutputFolder "Repositories_${safe}_$stamp.csv"
     $outFiles.Backups = Join-Path $OutputFolder "Backups_${safe}_$stamp.csv"
     $outFiles.StorageFiles = Join-Path $OutputFolder "StorageFiles_${safe}_$stamp.csv"
-$outFiles.NasStorage = Join-Path $OutputFolder "NasStorage_${safe}_$stamp.csv"
+    $outFiles.NasStorage = Join-Path $OutputFolder "NasStorage_${safe}_$stamp.csv"
     $outFiles.BackupServer = Join-Path $OutputFolder "BackupServer_${safe}_$stamp.csv"
     $outFiles.Probe = Join-Path $OutputFolder "Probe_${safe}_$stamp.txt"
     $outFiles.Log   = Join-Path $OutputFolder "Log_${safe}_$stamp.txt"
@@ -2225,21 +2225,32 @@ function Get-NasExtentRepositoryId {
 
 # NasStorage_*.csv (#54, spec #51): one row per share and repository, with every role the
 # repository has for that share, in this order and joined with ';':
-#   Target    the repository the backup's row names (job target, else the extent holding data)
-#   LongTerm  the NAS job's Get-VBRUnstructuredBackupJob LongTermBackupRepository: it held as much
-#             as the short-term repository while the backup had no long-term part (13.2.0.193)
+#   Target    the repository the backup's row names (job target, else the extent holding data).
+#             A job target on a scale-out repository is the SOBR's Id while its extents name the
+#             extents' Ids, so that share would get a SOBR row and an extent row (inferred: no lab
+#             has had a NAS backup on a SOBR; GetSizeByRepository on a SOBR Id is unknown).
+#   LongTerm  Get-VBRUnstructuredBackupJob .LongTermBackupRepository.Id of a linked NAS job: it
+#             held as much as the short-term repository while the backup had no long-term part
+#             (13.2.0.193)
 #   Cache     CNasBackup.FindCacheRepositoryId(): metadata, e.g. of a backup straight to Vault
-#             Archive (13.1.2.57, 13.2.0.193)
+#             Archive (13.2.0.193)
 #   Extent    named by a short-term term extent (CNasBackupTermExtentInfo.ExtentId)
 # One row per repository, not per role: the cache repository was the target for most backups on
 # 13.2.0.193, so a row per role would list the same bytes twice.
-#   Bytes                CNasBackup.GetSizeByRepository(RepositoryId); empty when it throws.
+#   VbrServer, BackupId, ShareBackupId, ShareName  as the parent and child Backups rows.
+#   RepositoryName, RepositoryId  the Id the role names and that repository's own name (an extent's,
+#                        not its SOBR's); the Id joins to Repositories_*.csv Id.
+#   Bytes                CNasBackup.GetSizeByRepository(RepositoryId): the console's Backup Size on
+#                        the backup's repository (13.2.0.193); empty when it throws.
 #   ExtentDataSizeBytes  CNasBackupTermExtentInfo.Info.DataSize of the extent naming the
 #                        repository (on the extent itself it read empty, 13.2.0.193); empty when
 #                        no extent names it.
 # Target and LongTerm always get a row, even at 0 bytes, so a configured but empty long-term
-# repository shows; Cache and Extent only when Bytes is above 0 or unreadable (an unknown size
-# must not hide a repository). A share whose CNasBackup lookup threw gets no rows.
+# repository shows; Cache and Extent only when Bytes is above 0. GetSizeByRepository read 0 on a
+# repository that holds nothing of the share, and a cache extent with no data read DataSize 0 and
+# ContainsData False (13.2.0.193). An unreadable size is logged, and a Cache or Extent repository whose size can't be
+# read gets no row, as spec #51 says ("holds data (Bytes above 0)"). A share whose CNasBackup
+# lookup threw gets no rows.
 $nasStorageHeader = @('VbrServer', 'BackupId', 'ShareBackupId', 'ShareName', 'RepositoryName', 'RepositoryId', 'Role', 'Bytes', 'ExtentDataSizeBytes')
 $nasStorageRows = [System.Collections.Generic.List[object]]::new()
 $nasRoleOrder = @('Target', 'LongTerm', 'Cache', 'Extent')
@@ -2275,7 +2286,7 @@ function Add-NasStorageRows {
         try { $bytes = ConvertTo-NullableInt64 $cb.GetSizeByRepository([guid]$rid) }
         catch { Write-Log "NAS backup $BackupLabel`: share '$($Share.ShareName)' [$($Share.ShareId)]: size on repository [$rid] could not be read: $($_.Exception.Message)" 'WARNING' }
         $fromJob = $roles.Contains('Target') -or $roles.Contains('LongTerm')
-        if (-not $fromJob -and $null -ne $bytes -and $bytes -le 0) { continue }
+        if (-not $fromJob -and -not ($bytes -gt 0)) { continue }
         # Adds a Repositories row for a repository no cmdlet lists, so RepositoryId joins.
         $info = Resolve-RepositoryById $rid
         $nasStorageRows.Add([pscustomobject][ordered]@{

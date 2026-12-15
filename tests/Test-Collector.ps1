@@ -245,7 +245,13 @@ $joins = Join-Path $work 'joins.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $defaultOut) $joins
 Assert-Equal 0 $exit 'Test-ProbeRunJoins exits 0'
 Assert-True ((Get-Content $joins -Raw) -match 'RestorePoints\.PointBackupId -> Backups\s+0 of \d+ miss') 'every mock point joins to a backup'
-Assert-True ((Get-Content $joins -Raw) -match 'NasStorage\.BackupId -> Backups\s+no rows') 'a run with no NAS backups has no NasStorage rows to join'
+foreach ($nsJoin in @('NasStorage\.BackupId -> Backups', 'NasStorage\.ShareBackupId -> Backups', 'NasStorage\.RepositoryId -> Repositories')) {
+    Assert-True ((Get-Content $joins -Raw) -match "$nsJoin\s+no rows") "a run with no NAS backups has no rows for $nsJoin"
+}
+# A run from before #54 has no NasStorage file at all: the joins tool still runs and says so.
+$joinsOld = Join-Path $work 'joins-old-format.console.txt'
+Assert-Equal 0 (Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $fixture) $joinsOld) 'Test-ProbeRunJoins exits 0 on a run with no NasStorage file'
+Assert-True ((Get-Content $joinsOld -Raw) -match 'NasStorage\.RepositoryId -> Repositories\s+no rows') 'a run with no NasStorage file reports no rows'
 $cmp = Join-Path $work 'compare-run.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $defaultOut, '-After', $defaultOut) $cmp
 Assert-Equal 0 $exit 'Compare-ProbeRun exits 0'

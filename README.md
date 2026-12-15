@@ -225,11 +225,11 @@ An empty cell means the value doesn't apply or couldn't be read. For how the fil
 | `BackupId` | The NAS backup: its parent row's `BackupId` in `Backups_*.csv`. | Never. |
 | `ShareBackupId` | The share's child row `BackupId` in `Backups_*.csv`. | Never. |
 | `ShareName` | The share or bucket. | It couldn't be read. |
-| `RepositoryName` | The repository's own name (a scale-out extent's, not its SOBR's). | No repository has that Id. |
+| `RepositoryName` | The repository's own name: for an Id that names a scale-out extent, the extent's, not its SOBR's. No lab has had a NAS backup on a scale-out repository yet. | No repository has that Id. |
 | `RepositoryId` | The repository; joins to `Repositories_*.csv` `Id`. | Never. |
 | `Role` | Every role the repository has for this share, in this order and joined with `;`: `Target` (the repository the backup's `Backups` row names), `LongTerm` (the job's long-term repository), `Cache` (the metadata cache), `Extent` (named by the backup's storage extents). Example: `Target;Cache;Extent`. | Never. |
-| `Bytes` | The share's bytes on this repository, as VBR reports them per repository. | It couldn't be read. |
-| `ExtentDataSizeBytes` | The data size of the storage extent that names this repository. VBR reports a part's whole data on one extent and 0 on the others. | No extent names the repository. |
+| `Bytes` | The share's bytes on this repository, as VBR reports them per repository. On the backup's repository this is the console's Backup Size. | It couldn't be read (the log says so). A cache or other repository whose size couldn't be read has no row. |
+| `ExtentDataSizeBytes` | The data size VBR records on the storage extent that names this repository. It is not the bytes stored there: an extent reads either 0 or the whole short-term data size, and with a long-term repository both extents read the same figure. Use `Bytes` for sizing. | No extent names the repository. |
 
 ## Comparing two repositories
 

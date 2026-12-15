@@ -131,11 +131,11 @@ $files   = Import-Csv (Get-ChildItem StorageFiles_*.csv).FullName
 $nas     = @(Get-ChildItem NasStorage_*.csv | ForEach-Object { Import-Csv $_.FullName })   # none before #54
 ```
 
-**Size per repository**, one figure per backup chain. NAS backups are left out of `Backups` here and their `NasStorage` bytes added instead, so their long-term and metadata cache bytes count on the repository that holds them:
+**Size per repository**, one figure per backup chain. NAS backups with `NasStorage` rows are left out of `Backups` here and those bytes added instead, so their long-term and metadata cache bytes count on the repository that holds them. An export from before `NasStorage` keeps its NAS backups' `Backups` sizes:
 
 ```powershell
 $nasIds = @($nas | ForEach-Object BackupId | Sort-Object -Unique)
-$chains = $backups | Where-Object { -not $_.ParentBackupId -and $_.PointsRead -ne 'Locked' -and $_.JobType -notlike 'Nas*' -and $nasIds -notcontains $_.BackupId } |
+$chains = $backups | Where-Object { -not $_.ParentBackupId -and $_.PointsRead -ne 'Locked' -and $nasIds -notcontains $_.BackupId } |
     ForEach-Object { [pscustomobject]@{ Repository = $_.RepositoryName; Chain = $_.BackupId; Bytes = $_.BackupSizeBytes } }
 $nasBytes = $nas | ForEach-Object { [pscustomobject]@{ Repository = $_.RepositoryName; Chain = $_.BackupId; Bytes = $_.Bytes } }
 @($chains) + @($nasBytes) | Group-Object Repository | ForEach-Object {
