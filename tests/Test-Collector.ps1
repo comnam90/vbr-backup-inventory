@@ -265,6 +265,9 @@ $joins = Join-Path $work 'joins.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $defaultOut) $joins
 Assert-Equal 0 $exit 'Test-ProbeRunJoins exits 0'
 Assert-True ((Get-Content $joins -Raw) -match 'RestorePoints\.PointBackupId -> Backups\s+0 of \d+ miss') 'every mock point joins to a backup'
+# The server's UTC offset, read as CreationTimeLocal - CreationTimeUtc: the mock server is UTC+10.
+Assert-True ((Get-Content $joins -Raw) -match 'RestorePoints local - UTC = a UTC offset\s+0 of \d+ miss') 'every mock point''s local time is its UTC time plus a UTC offset'
+Assert-True ((Get-Content $joins -Raw) -match '(?m)^  \d{4}-\d{2}\s+\+10:00 x\d+') 'the offsets are listed by month'
 foreach ($nsJoin in @('NasStorage\.BackupId -> Backups', 'NasStorage\.ShareBackupId -> Backups', 'NasStorage\.RepositoryId -> Repositories')) {
     Assert-True ((Get-Content $joins -Raw) -match "$nsJoin\s+no rows") "a run with no NAS backups has no rows for $nsJoin"
 }

@@ -15,6 +15,9 @@
         the probe shows holding bytes has a NasStorage row
       - every Jobs row has backups, through Backups JobId, OwnJobId, OwnParentJobId,
         LinkedJobId or PolicyId
+      - each RestorePoints row's CreationTimeLocal - CreationTimeUtc is a UTC offset (a whole
+        quarter hour within 14 hours); the offsets are listed by month, so daylight saving and
+        an imported backup's other clock show
     It prints a count for each and, for jobs with no backups, their job types (VBR's own
     labels), which is enough to tell the expected (NAS, tape, snapshot-only policies) from a
     gap. Missing columns of older runs are skipped with a note.
@@ -87,6 +90,31 @@ Report 'Jobs.TargetRepositoryId -> Repositories' $j 'TargetRepositoryId' $repoId
 Report 'NasStorage.BackupId -> Backups' $ns 'BackupId' $bkIds
 Report 'NasStorage.ShareBackupId -> Backups' $ns 'ShareBackupId' $bkIds
 Report 'NasStorage.RepositoryId -> Repositories' $ns 'RepositoryId' $repoIds
+
+# ---- Times: each point's CreationTimeLocal - CreationTimeUtc is the VBR server's UTC offset when
+# the point was made, so it is a whole quarter hour within 14 hours; a point that isn't took one of
+# its times from the wrong clock. Both are parsed as plain strings: [datetime] on a 'Z' time
+# converts it to this machine's local time. The offsets are listed by month, local time, so a
+# daylight-saving change shows as a second offset.
+$timeWhat = 'RestorePoints local - UTC = a UTC offset'
+if ($rp.Count -eq 0) { Write-Output ('{0,-46} no rows' -f $timeWhat) }
+elseif (-not (Has $rp 'CreationTimeLocal') -or -not (Has $rp 'CreationTimeUtc')) { Write-Output ('{0,-46} skipped (no CreationTimeLocal column, an older run)' -f $timeWhat) }
+else {
+    $ci = [Globalization.CultureInfo]::InvariantCulture
+    $plain = { param([string]$v) [datetime]::Parse($v.TrimEnd('Z'), $ci, [Globalization.DateTimeStyles]::None) }
+    $timed = @($rp | Where-Object { $_.CreationTimeLocal -and $_.CreationTimeUtc })
+    $offsets = @($timed | ForEach-Object {
+        $local = & $plain $_.CreationTimeLocal
+        [pscustomobject]@{ Month = $local.ToString('yyyy-MM', $ci); Minutes = [int][math]::Round(($local - (& $plain $_.CreationTimeUtc)).TotalMinutes) } })
+    $offMiss = @($offsets | Where-Object { $_.Minutes % 15 -ne 0 -or [math]::Abs($_.Minutes) -gt 14 * 60 }).Count
+    $script:gaps += $offMiss
+    Write-Output ('{0,-46} {1} of {2} miss' -f $timeWhat, $offMiss, $timed.Count)
+    $fmt = { param([int]$m) '{0}{1:00}:{2:00}' -f $(if ($m -lt 0) { '-' } else { '+' }), [math]::Floor([math]::Abs($m) / 60), ([math]::Abs($m) % 60) }
+    foreach ($mg in @($offsets | Group-Object Month | Sort-Object Name)) {
+        $parts = @($mg.Group | Group-Object Minutes | Sort-Object { [int]$_.Name } | ForEach-Object { '{0} x{1}' -f (& $fmt ([int]$_.Name)), $_.Count })
+        Write-Output ('  {0}  {1}' -f $mg.Name, ($parts -join ', '))
+    }
+}
 
 $joinCols = @('JobId', 'OwnJobId', 'OwnParentJobId', 'LinkedJobId', 'PolicyId')
 $present = @($joinCols | Where-Object { Has $b $_ })
