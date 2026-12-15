@@ -6,6 +6,8 @@
 #     same CNasBackup, so they read one short-term size; share-b's point throws in
 #     GetByNasPointId, as vHC saw for a share whose repository is gone.
 #   - NAS-Copy-01: a job no job source lists, and no points.
+#   - NAS-Archive-01, from Job-NAS-Archive-01, straight to a Vault Archive repository that only
+#     CBackupRepository.Get finds: its CNasBackup has no short-term part, only a long-term one.
 $nasBackupId = 'e4600000-0000-0000-0000-000000000001'
 $nasCopyId   = 'e4600000-0000-0000-0000-000000000002'
 $nasCopyJob  = 'e4600000-0000-0000-0000-000000000003'
@@ -34,4 +36,29 @@ foreach ($p in $points) {
     [MockVbr.Store]::NasPointById[$p.Id] = New-MockObject ([ordered]@{ Id = [guid]$p.Id; Info = [pscustomobject]@{ ProtectedSize = [long]$p.Protected } })
     if ($p.Share -like '*share-a') { [MockVbr.Store]::NasBackupByPointId[$p.Id] = $cnas }
     else { [void][MockVbr.Store]::NasBackupThrows.Add($p.Id) }
+}
+
+# The archive case. The repository and job are shaped like the ArchiveRepository scenario's.
+$archiveRepoId = 'e4600000-0000-0000-0000-000000000030'
+$archiveJobId  = 'e4600000-0000-0000-0000-000000000031'
+$archiveBkId   = 'e4600000-0000-0000-0000-000000000032'
+$archiveRepo = New-MockObject ([ordered]@{ Id = [guid]$archiveRepoId; Name = 'Vault-Archive-01'; Type = 'VeeamVaultAzureArchive'; Group = 'ArchiveRepository' })
+[MockVbr.Store]::RepoById[$archiveRepoId] = $archiveRepo
+$null = Add-MockJob (New-MockCBackupJob $archiveJobId 'Job-NAS-Archive-01' 'NasBackup')
+$null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' (New-MockObject ([ordered]@{
+    Id = [guid]$archiveJobId; Name = 'Job-NAS-Archive-01'; ShortTermBackupRepository = $archiveRepo
+    ShortTermRetentionType = 'Daily'; ShortTermRetentionPeriod = 180
+    LongTermRetentionPeriodEnabled = $false; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3 }))
+$global:MockVbr.UnstructuredBackups.Add((New-MockObject ([ordered]@{
+    Id = [guid]$archiveBkId; Name = 'NAS-Archive-01'; JobId = [guid]$archiveJobId
+    CreationTime = [datetime]'2026-10-05T01:00:00'; LastRestorePointCreationTime = [datetime]'2026-11-04T01:00:00'; IsEncrypted = $false })))
+$longTerm = New-MockObject ([ordered]@{ RepositoryId = [guid]$archiveRepoId; Info = [pscustomobject]@{ DataSize = 4000000000; MetaSize = 780000000 } })
+$cnasArchive = New-MockObject ([ordered]@{ Id = [guid]'e4600000-0000-0000-0000-000000000033'; Info = [pscustomobject]@{ Name = 'share-c' } })
+Add-MockMethod $cnasArchive 'GetNasBackupShortTerm' { $null }
+Add-MockMethod $cnasArchive 'GetNasBackupLongTerm' { $longTerm }.GetNewClosure()
+foreach ($a in @(@('e4600000-0000-0000-0000-000000000034', '2026-11-02T01:00:00'), @('e4600000-0000-0000-0000-000000000035', '2026-11-04T01:00:00'))) {
+    $global:MockVbr.UnstructuredPoints.Add((New-MockObject ([ordered]@{
+        Id = [guid]$a[0]; ServerName = '\\nas-02\share-c'; CreationTime = [datetime]$a[1]; BackupId = [guid]$archiveBkId })))
+    [MockVbr.Store]::NasPointById[$a[0]] = New-MockObject ([ordered]@{ Id = [guid]$a[0]; Info = [pscustomobject]@{ ProtectedSize = [long]6000000000 } })
+    [MockVbr.Store]::NasBackupByPointId[$a[0]] = $cnasArchive
 }
