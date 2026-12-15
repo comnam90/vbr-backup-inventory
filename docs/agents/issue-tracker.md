@@ -14,6 +14,10 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
+## Tickets that prepare mock data
+
+A ticket that prepares mock data for the tickets after it lists its cases from the acceptance criteria of every sibling ticket, so those tickets only add assertions and code. Its review checks each sibling criterion against the data and names the datum that serves it.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
