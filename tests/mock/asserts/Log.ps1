@@ -1,7 +1,7 @@
 # Log_*.txt and Probe_*.txt. The collector swallows read errors (Get-Safe), so the log may hold
 # only the warnings this list expects; anything else fails. Add a pattern here only for a
 # warning the mock data sets out to cause.
-# Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
+# Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun), $ids (MockIds.ps1) and $sc (the scenario).
 
 $expectedWarnings = @(
     # The SQL plug-in backup is refused by Get-VBRRestorePoint (Backups.ps1).
@@ -42,3 +42,47 @@ Assert-True (@($run.Calls) -contains 'CStorage::FindShadowStorageByOriginalStora
 # Probe file: written, and no section failed against the mock.
 Assert-True ($run.Probe.Length -gt 1000) 'probe file written'
 Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe section failed'
+
+# The probe file's section list, pinned (#77): every name the collector passed to
+# Invoke-ProbeSection in the default run. Adding or removing a section fails here until this list
+# is updated, which is a step of both checklists in docs/probe-sections.md.
+$expectedProbeSections = @(
+    'NAS samples'
+    'Retention: job options (#5)'
+    'Retention: typed jobs (#5)'
+    'Move settings: jobs (#32)'
+    'Retention: orphaned and imported backups (#5)'
+    'Encryption (#6)'
+    'Chain format (#7)'
+    'Scale-out tier settings (#8)'
+    'Tier immutability and extent types (#8)'
+    'Backup copy jobs (#9)'
+    'Plug-in backups (#10)'
+    'Vault move and copy facts (#11)'
+    'Backup nesting (#4)'
+    'Encryption methods (#22)'
+    'Chain format methods (#22)'
+    'Retention methods (#22)'
+    'Backup copy links (#22)'
+    'Child backup parent links (#22)'
+    'Application Backup Repository (ABR)'
+    'External repositories and unresolved repository Ids'
+    'Hidden jobs (OwnJobId not in Jobs)'
+    'Repository space and used space'
+    'Backup server OS (#24)'
+)
+if ($sc.Name -eq 'default') {
+    $ranSections = @($run.Log | ForEach-Object { if ($_ -match "\[INFO\] Probe section '(.+)' took [\d.,]+s\.$") { $Matches[1] } })
+    $addedSections = @($ranSections | Where-Object { $expectedProbeSections -cnotcontains $_ } | Sort-Object -Unique)
+    $missingSections = @($expectedProbeSections | Where-Object { $ranSections -cnotcontains $_ })
+    $repeatedSections = @($ranSections | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+    $sectionMsg = 'probe section list matches the pinned list in tests/mock/asserts/Log.ps1'
+    if ($addedSections.Count -or $missingSections.Count -or $repeatedSections.Count) {
+        $parts = @()
+        if ($addedSections.Count) { $parts += "added: '" + ($addedSections -join "', '") + "'" }
+        if ($missingSections.Count) { $parts += "missing: '" + ($missingSections -join "', '") + "'" }
+        if ($repeatedSections.Count) { $parts += "run more than once: '" + ($repeatedSections -join "', '") + "'" }
+        $sectionMsg = "probe sections differ from the pinned list in tests/mock/asserts/Log.ps1 ({0}). Follow the 'Adding a section or sample' or 'Removing a section' checklist in docs/probe-sections.md, which ends with updating this list." -f ($parts -join '; ')
+    }
+    Assert-True ($addedSections.Count -eq 0 -and $missingSections.Count -eq 0 -and $repeatedSections.Count -eq 0) $sectionMsg
+}
