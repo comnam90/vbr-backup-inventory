@@ -3615,7 +3615,8 @@ Invoke-ProbeSection 'Application Backup Repository (ABR)' {
     # repository of Type AbrVirtual that only CBackupRepository.Get finds; its restore points are
     # the snapshots and read size 0 (13.2.0.193). Its own repository Id, from
     # Get-VBRApplicationBackupRepository, differs from the AbrVirtual one: the snapshots' RepositoryId
-    # is the ABR's. Dumped here to see whether ABR data needs sizing and how to link the two.
+    # is the ABR's. Dumped here to see whether ABR data needs sizing and how to link the two: an
+    # investigation, open in #75.
     $abrRepos = @(Get-Safe { Get-VBRApplicationBackupRepository -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
     [void]$probe.AppendLine("==== ABR: Get-VBRApplicationBackupRepository returned $($abrRepos.Count)")
     foreach ($ar in ($abrRepos | Select-Object -First 3)) { [void]$probe.AppendLine((Get-Safe { $ar | Format-ProbeDump })) }
@@ -3667,17 +3668,34 @@ Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
 }
 
 Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
-    # A backup's own job that CBackupJob.GetAll leaves out of Jobs_*.csv: a copy's per-VM worker
-    # (13.1.2.57), a per-machine agent job (13.1.2.57), or a type not seen yet. Each one CBackupJob.Get
-    # returns is dumped with the OwnParentJobId it gave, so a new kind of hidden job can be read from
-    # the zip. The first 10, by Id.
+    # A diagnostic: a backup's own job that CBackupJob.GetAll leaves out of Jobs_*.csv, such as a
+    # copy's per-VM worker (13.1.2.57), a per-machine agent job (13.1.2.57), or a type not seen yet.
+    # Every one is counted, and the jobs CBackupJob.Get returns are counted by JobType; the first of
+    # each JobType, by Id, is dumped with the OwnParentJobId it gave, so a new kind of hidden job can
+    # be read from the zip without many dumps of one kind. Ids Get finds nothing for are counted, and
+    # the first is named.
     $hiddenIds = @($ownParentJobIdCache.Keys | Sort-Object)
     [void]$probe.AppendLine("==== Hidden jobs (OwnJobId not in Jobs): $($hiddenIds.Count)")
-    foreach ($hid in ($hiddenIds | Select-Object -First 10)) {
+    $hiddenByType = [ordered]@{}
+    $hiddenMissing = [System.Collections.Generic.List[string]]::new()
+    foreach ($hid in $hiddenIds) {
         $hjob = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$hid) }
-        if ($null -eq $hjob) { [void]$probe.AppendLine("-- job ${hid}: CBackupJob.Get returned nothing"); continue }
-        $hparent = $ownParentJobIdCache[$hid]
-        [void]$probe.AppendLine("-- job $hid -> OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }) ($(Get-Safe { $hjob.GetType().FullName }))")
+        if ($null -eq $hjob) { $hiddenMissing.Add([string]$hid); continue }
+        $htype = Get-Safe { [string]$hjob.JobType }
+        if (-not $htype) { $htype = '(unreadable)' }
+        if (-not $hiddenByType.Contains($htype)) { $hiddenByType[$htype] = @{ Id = $hid; Job = $hjob; N = 0 } }
+        $hiddenByType[$htype].N++
+    }
+    if ($hiddenMissing.Count -gt 0) {
+        [void]$probe.AppendLine("-- CBackupJob.Get returned nothing for $($hiddenMissing.Count) hidden jobs")
+        [void]$probe.AppendLine("-- job $($hiddenMissing[0]): CBackupJob.Get returned nothing")
+    }
+    foreach ($htype in $hiddenByType.Keys) {
+        $first = $hiddenByType[$htype]
+        [void]$probe.AppendLine("-- JobType ${htype}: $($first.N) hidden jobs")
+        $hparent = $ownParentJobIdCache[$first.Id]
+        $hjob = $first.Job
+        [void]$probe.AppendLine("-- job $($first.Id) -> OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }) ($(Get-Safe { $hjob.GetType().FullName }))")
         [void]$probe.AppendLine((Get-Safe { $hjob | Format-ProbeDump }))
     }
 }
