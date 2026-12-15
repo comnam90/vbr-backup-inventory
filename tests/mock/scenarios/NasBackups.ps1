@@ -2,7 +2,7 @@
 # them through Get-VBRUnstructuredBackup, Get-VBRUnstructuredBackupRestorePoint and the SDK classes
 # vHC uses (CNasBackup, CNasBackupPoint). Shaped as on 13.1.2.57 and 13.2.0.193: one CNasBackup per
 # share, whose short-term DataSize and MetaSize read the same from every point; no part carries a
-# RepositoryId; GetNasBackupLongTerm() throws "not found" where FindNasBackupLongTerm() returns
+# RepositoryId (the extents name the repositories, in ExtentId); GetNasBackupLongTerm() throws "not found" where FindNasBackupLongTerm() returns
 # null. Ids, names and sizes are synthetic.
 #   - NAS-Backup-01, from Job-NAS-01: two shares. share-a has 3 points; share-b's point throws in
 #     GetByNasPointId, as vHC saw for a share whose repository is gone.
@@ -24,7 +24,10 @@ $global:MockVbr.UnstructuredBackups.Add((New-MockObject ([ordered]@{
 # GetSizeByRepository returns per repository Id (0 for any other).
 function New-MockNasBackup {
     param([string]$Id, [long]$DataSize, [long]$MetaSize, [string[]]$ExtentRepoIds, [hashtable]$SizeByRepo)
-    $exts = @($ExtentRepoIds | ForEach-Object { New-MockObject ([ordered]@{ RepositoryId = [guid]$_ }) })
+    # One extent per repository, as on 13.2.0.193: the repository Id is ExtentId, and the first
+    # extent holds the data (a metadata cache extent reads DataSize 0).
+    $first = $true
+    $exts = @($ExtentRepoIds | ForEach-Object { New-MockObject ([ordered]@{ ExtentId = [guid]$_; DataSize = $(if ($first) { $DataSize } else { [long]0 }) }); $first = $false })
     $st = New-MockObject ([ordered]@{ Info = [pscustomobject]@{ DataSize = $DataSize; MetaSize = $MetaSize } })
     Add-MockMethod $st 'GetNasBackupTermExtentInfo' { $exts }.GetNewClosure()
     $cb = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject]@{ BackupId = [guid]$Id } })
