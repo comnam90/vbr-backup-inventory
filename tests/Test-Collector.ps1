@@ -115,6 +115,9 @@ $scenarios = @(
     # An Application Backup Repository (13.2.0.193): rows like any backup, probe dump of the
     # ABR cmdlets. Adds a backup, so the default counts don't apply.
     @{ Name = 'AbrRepository'; Asserts = @('AbrRepository') }
+    # NAS backups (#46): probe dump of the unstructured backup cmdlets and the CNasBackup and
+    # CNasBackupPoint classes, with one share that throws. Probe only, no CSV rows yet.
+    @{ Name = 'NasBackups'; Asserts = @('NasBackups') }
     @{ Name = 'Sweep'; Asserts = @('RestorePointsSweep') }
     @{ Name = 'Sweep-NameFilter'; Asserts = @('RestorePointsSweepNameFilter') }
     @{ Name = 'TapeBackup-Unreadable'; Asserts = @('TapeBackupUnreadable') }

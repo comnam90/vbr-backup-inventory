@@ -174,6 +174,26 @@ function Get-VBRUnstructuredBackup {
     Get-MockList 'UnstructuredBackups'
 }
 
+# NAS restore points (#46). Synthetic, shaped from what vHC reads (ServerName, Id, CreationTime);
+# no lab has confirmed the shape yet. -Backup returns the points whose mock-only BackupId is that
+# backup's Id; with no parameter, every point.
+function Get-VBRUnstructuredBackupRestorePoint {
+    [CmdletBinding(DefaultParameterSetName = 'All')]
+    param(
+        [Parameter(ParameterSetName = 'Id', Mandatory = $true)][guid[]]$Id,
+        [Parameter(ParameterSetName = 'NasBackup', Mandatory = $true)][object[]]$Backup,
+        [Parameter(ParameterSetName = 'NasBackup')][object[]]$Server
+    )
+    Add-MockCall 'Get-VBRUnstructuredBackupRestorePoint'
+    $all = @(Get-MockList 'UnstructuredPoints')
+    if ($PSCmdlet.ParameterSetName -eq 'Id') { return $all | Where-Object { $Id -contains $_.Id } }
+    if ($PSCmdlet.ParameterSetName -eq 'NasBackup') {
+        $bids = @($Backup | ForEach-Object { [string]$_.Id })
+        return $all | Where-Object { $bids -contains [string]$_.BackupId }
+    }
+    $all
+}
+
 function Get-VBREncryptedBackup {
     [CmdletBinding()] param()
     Add-MockCall 'Get-VBREncryptedBackup'

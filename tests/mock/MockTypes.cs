@@ -46,6 +46,13 @@ namespace MockVbr
         public static Dictionary<string, object> ExternalRepoById = new Dictionary<string, object>();
         // CExternalRepository.GetAll() throws (scenario).
         public static bool ExternalReposGetAllThrows = false;
+        // Lowercase NAS point Id -> CNasBackup, for CNasBackup.GetByNasPointId(Guid) (#46).
+        public static Dictionary<string, object> NasBackupByPointId = new Dictionary<string, object>();
+        // Lowercase NAS point Ids for which CNasBackup.GetByNasPointId(Guid) throws, as vHC saw
+        // for a share whose repository is gone ("Unable to find repository id").
+        public static HashSet<string> NasBackupThrows = new HashSet<string>();
+        // Lowercase NAS point Id -> CNasBackupPoint, for CNasBackupPoint.Get(Guid) (#46).
+        public static Dictionary<string, object> NasPointById = new Dictionary<string, object>();
         // Static calls made, "Type::Method", for assertions.
         public static List<string> Calls = new List<string>();
 
@@ -93,6 +100,29 @@ namespace Veeam.Backup.Core
             long size;
             if (MockVbr.Store.BackupsSizeById.TryGetValue(id.ToString().ToLowerInvariant(), out size)) { return size; }
             throw new InvalidOperationException("mock: no backups size for " + id.ToString());
+        }
+    }
+
+    // NAS backups (#46), read as vHC reads them. Synthetic: no lab has confirmed the shape yet.
+    public class CNasBackup
+    {
+        public static object GetByNasPointId(Guid pointId)
+        {
+            MockVbr.Store.Calls.Add("CNasBackup::GetByNasPointId");
+            string key = pointId.ToString().ToLowerInvariant();
+            if (MockVbr.Store.NasBackupThrows.Contains(key)) { throw new InvalidOperationException("mock: Unable to find repository id for point " + key); }
+            object backup;
+            return MockVbr.Store.NasBackupByPointId.TryGetValue(key, out backup) ? backup : null;
+        }
+    }
+
+    public class CNasBackupPoint
+    {
+        public static object Get(Guid pointId)
+        {
+            MockVbr.Store.Calls.Add("CNasBackupPoint::Get");
+            object point;
+            return MockVbr.Store.NasPointById.TryGetValue(pointId.ToString().ToLowerInvariant(), out point) ? point : null;
         }
     }
 

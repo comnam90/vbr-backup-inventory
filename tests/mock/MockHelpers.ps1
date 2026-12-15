@@ -34,6 +34,7 @@ $global:MockVbr = @{
     ObjectStorageBackups = (New-Object System.Collections.Generic.List[object])
     ObjectStoragePoints  = (New-Object System.Collections.Generic.List[object])
     UnstructuredBackups  = (New-Object System.Collections.Generic.List[object])
+    UnstructuredPoints   = (New-Object System.Collections.Generic.List[object])   # what Get-VBRUnstructuredBackupRestorePoint lists
     EncryptedBackups     = (New-Object System.Collections.Generic.List[object])
     EncryptedBackupsThrow = $false       # Get-VBREncryptedBackup throws (scenario)
     ExternalRepositories = (New-Object System.Collections.Generic.List[object])   # what Get-VBRExternalRepository lists
