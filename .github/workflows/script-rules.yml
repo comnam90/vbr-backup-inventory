@@ -21,6 +21,15 @@ jobs:
         shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v7
+      # The runner's clock is UTC, where a time read through the wrong clock still comes out
+      # right. Chatham Islands (+12:45, +13:45 in summer) shows such a bug, and its 45 minutes
+      # show a bug that assumes whole hours.
+      - name: Clock off UTC
+        run: |
+          tzutil /s "Chatham Islands Standard Time"
+          [TimeZoneInfo]::ClearCachedData()
+          if ([TimeZoneInfo]::Local.BaseUtcOffset -eq [TimeSpan]::Zero) { throw "The clock is still UTC: $([TimeZoneInfo]::Local.Id)" }
+          "Clock: $([TimeZoneInfo]::Local.Id)"
       - name: Check hard rules
         run: ./tests/Test-ScriptRules.ps1
       - name: Collector against a mock VBR

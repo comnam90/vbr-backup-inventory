@@ -4,7 +4,8 @@
 
 .DESCRIPTION
     Reads the files one run of Get-VBRBackupInventory.ps1 writes and prints a short,
-    masked summary:
+    masked summary. When the run's collector isn't the working copy's, a NOTE line says so
+    first, before anything is read from it:
       - the files found and each CSV's row count
       - the collector's fingerprint from the log, and which local version of
         scripts/Get-VBRBackupInventory.ps1 it matches: the working copy or a commit
@@ -29,7 +30,11 @@
     masked like the summary: the way to read one section after the index named it.
 
 .PARAMETER Path
-    A run's .zip file, or the folder holding its Probe_*/Log_*/*.csv files.
+    A run's .zip file, or the folder holding its Probe_*/Log_*/*.csv files. Without it, the
+    newest .zip in -LabRuns.
+
+.PARAMETER LabRuns
+    Where to find the newest zip when -Path is left out. Defaults to the repo's lab-runs folder.
 
 .PARAMETER Destination
     Where a zip is expanded. Defaults to the system temp folder.
@@ -43,6 +48,11 @@
     With -Section: the most lines to print. Default 300.
 
 .EXAMPLE
+    pwsh -NoProfile -File tools/Read-ProbeRun.ps1
+
+    Reads the newest zip in lab-runs.
+
+.EXAMPLE
     pwsh -NoProfile -File tools/Read-ProbeRun.ps1 -Path lab-runs/VbrBackupInventory_lab.zip
 
 .EXAMPLE
@@ -50,14 +60,19 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][string]$Path,
+    [string]$Path,
+    [string]$LabRuns = (Join-Path (Split-Path -Parent $PSScriptRoot) 'lab-runs'),
     [string]$Destination = [System.IO.Path]::GetTempPath(),
     [string]$Section,
     [int]$MaxLines = 300
 )
 
 $ErrorActionPreference = 'Stop'
-$item = Get-Item -LiteralPath $Path
+if ($Path) { $item = Get-Item -LiteralPath $Path }
+else {
+    $item = Get-ChildItem -LiteralPath $LabRuns -Filter '*.zip' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $item) { Write-Error "No -Path given and no .zip in $LabRuns." }
+}
 
 if ($item.PSIsContainer) {
     $runDir = $item.FullName
@@ -153,7 +168,10 @@ function Hide-Names {
     return $t
 }
 
+if (-not $item.PSIsContainer) { Write-Output ('Run: {0}, written {1}' -f $item.Name, $item.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) }
 Write-Output ('Run folder: ' + $runDir)
+$collectorMatch = Get-CollectorMatch
+if ($collectorMatch -notmatch 'matches the working copy') { Write-Output "NOTE: this run is not from the working copy's collector. $collectorMatch" }
 Write-Output ''
 
 if ($Section) {
@@ -190,7 +208,7 @@ if ($probeFile) {
     $probe = @(Get-Content -LiteralPath $probeFile.FullName)
     Write-Output ''
     Write-Output '== Collector'
-    Write-Output (Get-CollectorMatch)
+    Write-Output $collectorMatch
     Write-Output ''
     Write-Output '== Server'
     $build = $probe | Where-Object { $_ -match '^VBR build:' } | Select-Object -First 1

@@ -280,6 +280,26 @@ Assert-True ((Get-Content $readNone -Raw) -match 'No probe section header matche
 $readFp = Join-Path $work 'read-fingerprint.console.txt'
 [void](Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut) $readFp)
 Assert-True ((Get-Content $readFp -Raw) -match 'Fingerprint [0-9a-f]{12} \(script file\): matches the working copy') 'Read-ProbeRun matches the run to the working copy'
+# With no -Path, Read-ProbeRun reads the newest zip in -LabRuns (retro on #55), and says when the run
+# isn't from the working copy's collector before anything else.
+$fakeLab = Join-Path $work 'fake-lab-runs-read'
+New-Item -ItemType Directory -Path $fakeLab -Force | Out-Null
+$olderZip = Join-Path $fakeLab 'synth-run-v1.zip'; $newerZip = Join-Path $fakeLab 'synth-run-v2.zip'
+Compress-Archive -Path (Join-Path $defaultOut '*') -DestinationPath $olderZip
+$otherRun = Join-Path $work 'other-collector-run'
+Copy-Item -LiteralPath $defaultOut -Destination $otherRun -Recurse
+$otherLog = @(Get-ChildItem -LiteralPath $otherRun -Filter 'Log_*.txt')[0].FullName
+(Get-Content -LiteralPath $otherLog) -replace 'Collector fingerprint: [0-9a-f]{12}', 'Collector fingerprint: 000000000000' | Set-Content -LiteralPath $otherLog
+Compress-Archive -Path (Join-Path $otherRun '*') -DestinationPath $newerZip
+(Get-Item -LiteralPath $olderZip).LastWriteTime = (Get-Date).AddHours(-2)
+$readNewest = Join-Path $work 'read-newest.console.txt'
+Assert-Equal 0 (Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-LabRuns', $fakeLab, '-Destination', $work) $readNewest) 'Read-ProbeRun with no -Path exits 0'
+$rn = @(Get-Content $readNewest)
+Assert-True (($rn -join "`n") -match 'Run: synth-run-v2\.zip, written \d{4}-\d{2}-\d{2} \d{2}:\d{2}') 'Read-ProbeRun with no -Path reads the newest zip and says when it was written'
+Assert-True (@($rn | Select-Object -First 3) -match '^NOTE: this run is not from the working copy''s collector').Count -eq 1 'a run from another collector is flagged at the top'
+$readSame = Join-Path $work 'read-same.console.txt'
+[void](Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $olderZip, '-Destination', $work) $readSame)
+Assert-True ((Get-Content $readSame -Raw) -notmatch 'NOTE: this run is not from') 'a run from the working copy carries no such note'
 # Pasted in as a function, the collector hashes its Definition: once LF and trimmed, that is the file.
 $collectorText = [System.IO.File]::ReadAllText((Join-Path $root 'scripts/Get-VBRBackupInventory.ps1'))
 $pasted = [scriptblock]::Create("function Get-PastedCollector {`n$collectorText`n}")

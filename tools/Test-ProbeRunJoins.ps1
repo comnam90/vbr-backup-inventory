@@ -25,6 +25,11 @@
     repository went unfound). While the probe's NAS section exists, each share's size is
     compared with the probe's GetSizeByRepository on its repository.
 
+    NAS restore points (#55): each NAS backup has as many RestorePoints rows as the probe counts
+    points; each point the probe reads one by one has the row's SourceSizeBytes and times;
+    IsImmutable agrees with ImmutableTillUtc; each point has its backup's repository. Points with
+    no VBR details are counted apart.
+
     It only reports: it exits 0 whatever it finds, and 1 only when the run can't be read. A
     test reads its counts, not its exit code.
 
@@ -182,6 +187,65 @@ else {
     Write-Output ('{0,-46} {1} of {2} miss' -f 'NasStorage Bytes = probe GetSizeByRepository', $sizeMiss, $sizeCompared)
     Write-Output ('{0,-46} {1} of {2} miss' -f 'NasStorage ExtentDataSize = probe extent', $extMiss, $extCompared)
     Write-Output ('{0,-46} {1} of {2}' -f 'Probe bytes with no NasStorage row', $noRow.Count, $held.Count)
+}
+
+# ---- NAS restore points (#55) against the probe and their backups' rows. Rows of a NAS parent:
+#   points per backup   the probe's '== NAS backup ... | points=N' count, per backup with a Backups row
+#   details             each point the probe reads one by one ('newest|oldest point <Id> <local>: ...
+#                       CNasBackupPoint ProtectedSize=N [Info.CreationTimeUtc=<utc> Kind=<kind>]')
+#                       has its SourceSizeBytes, CreationTimeLocal and, unless Kind is Local,
+#                       CreationTimeUtc; rows without VBR details (no SourceSizeBytes) are counted apart
+#   IsImmutable         True needs ImmutableTillUtc after the newest NAS point (the run is no earlier);
+#                       False needs it empty or past now (so it was past at run time too)
+#   repository          each point's RepositoryName is its backup's Backups row's
+$nasParentIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($np in $nasParents) { [void]$nasParentIds.Add([string]$np.BackupId) }
+$nasRp = @($rp | Where-Object { $nasParentIds.Contains([string]$_.BackupId) })
+if ($nasParents.Count -eq 0) { }
+elseif ($nasRp.Count -eq 0) { Write-Output ('{0,-46} no rows (a run from before #55?)' -f 'NAS restore points') }
+else {
+    if ($probeNasIds.Count -eq 0) { Write-Output ('{0,-46} skipped (no NAS probe section)' -f 'NAS points per backup = probe count') }
+    else {
+        $countMiss = 0; $countCompared = 0
+        foreach ($m in [regex]::Matches($probeText, '(?m)^== NAS backup Id=([0-9a-fA-F-]{36}) .*\| points=(\d+) ')) {
+            $id = $m.Groups[1].Value
+            if (-not $bkIds.Contains($id)) { continue }   # left out by -BackupName
+            $countCompared++
+            if (@($nasRp | Where-Object { $_.BackupId -eq $id }).Count -ne [int]$m.Groups[2].Value) { $countMiss++ }
+        }
+        $script:gaps += $countMiss
+        Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS points per backup = probe count', $countMiss, $countCompared)
+    }
+    $withDetails = @($nasRp | Where-Object { $_.SourceSizeBytes })
+    $sampled = [regex]::Matches($probeText, '(?m)^\s+(?:newest|oldest) point ([0-9a-fA-F-]{36}) (\S+): .*CNasBackupPoint ProtectedSize=(\d*)(?: Info\.CreationTimeUtc=(\S*) Kind=(\S*))?')
+    $detailCompared = 0; $detailMiss = 0
+    foreach ($m in $sampled) {
+        $row = @($withDetails | Where-Object { $_.RestorePointId -eq $m.Groups[1].Value })[0]
+        if (-not $row) { continue }
+        $detailCompared++
+        $ok = $row.SourceSizeBytes -eq $m.Groups[3].Value -and $row.CreationTimeLocal -eq $m.Groups[2].Value
+        if ($ok -and $m.Groups[4].Success -and $m.Groups[4].Value -and $m.Groups[5].Value -ne 'Local') { $ok = $row.CreationTimeUtc -eq ($m.Groups[4].Value + 'Z') }
+        if (-not $ok) { $detailMiss++ }
+    }
+    $script:gaps += $detailMiss
+    Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS point details = probe sampled point', $detailMiss, $detailCompared)
+    Write-Output ('{0,-46} {1} of {2}' -f 'NAS points without VBR details', ($nasRp.Count - $withDetails.Count), $nasRp.Count)
+
+    $utc = { param($v) [datetime]::Parse($v, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal,AssumeUniversal') }
+    $newest = @($nasRp | Where-Object { $_.CreationTimeUtc } | ForEach-Object { & $utc $_.CreationTimeUtc } | Sort-Object -Descending)[0]
+    $now = [datetime]::UtcNow
+    $immRows = @($nasRp | Where-Object { $_.IsImmutable })
+    $immMiss = @($immRows | Where-Object {
+        $till = if ($_.ImmutableTillUtc) { & $utc $_.ImmutableTillUtc } else { $null }
+        if ($_.IsImmutable -eq 'True') { -not $till -or -not $newest -or $till -le $newest } else { $till -and $till -gt $now } }).Count
+    $script:gaps += $immMiss
+    Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS point IsImmutable = ImmutableTillUtc', $immMiss, $immRows.Count)
+
+    $repoByBackup = @{}
+    foreach ($np in $nasParents) { $repoByBackup[([string]$np.BackupId).ToLowerInvariant()] = [string]$np.RepositoryName }
+    $repoMiss = @($nasRp | Where-Object { [string]$_.RepositoryName -ne $repoByBackup[([string]$_.BackupId).ToLowerInvariant()] }).Count
+    $script:gaps += $repoMiss
+    Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS point repository = its backup''s', $repoMiss, $nasRp.Count)
 }
 
 Write-Output ''
