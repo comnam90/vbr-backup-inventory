@@ -8,6 +8,8 @@
       - is pure ASCII
       - assigns no array through a bare if or switch (one with a branch that outputs @(...)),
         which unrolls a one-item array to the lone item; see the rule for why
+      - reads no $PSScriptRoot in its own parameter defaults, where Windows PowerShell 5.1
+        leaves it empty under -File
 
     The collector (Get-VBRBackupInventory.ps1) only:
       - calls VBR cmdlets with the Get- verb, plus Connect-VBRServer
@@ -31,8 +33,10 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent $PSScriptRoot)
+    # Default: the repository root, set below ($PSScriptRoot is empty here on 5.1 under -File).
+    [string]$Root
 )
+if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 
 $violations = New-Object System.Collections.Generic.List[string]
 $scriptsDir = Join-Path $Root 'scripts'
@@ -148,6 +152,17 @@ foreach ($file in $files) {
     }, $true)
     foreach ($u in $unrolls) {
         $violations.Add("${rel}:$($u.Extent.StartLineNumber): array assigned through a bare if/switch, which unrolls one item (a lone [pscustomobject] has no .Count on 5.1); wrap it: `$x = @(if ...)")
+    }
+
+    # No $PSScriptRoot in the script's own parameter defaults: Windows PowerShell 5.1 leaves it
+    # empty there when the script runs with -File (retro on #55: Read-ProbeRun failed every call
+    # in CI). Read it in the body, where it is set.
+    if ($ast.ParamBlock) {
+        foreach ($prm in $ast.ParamBlock.Parameters) {
+            if ($prm.DefaultValue -and $prm.DefaultValue.Find({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq 'PSScriptRoot' }, $true)) {
+                $violations.Add("${rel}:$($prm.Extent.StartLineNumber): `$PSScriptRoot in a parameter default, which is empty on Windows PowerShell 5.1 under -File; set the default in the body")
+            }
+        }
     }
 
     if ($file.Name -ne $collectorName) { continue }

@@ -363,6 +363,18 @@ Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1'
 $rulesText = Get-Content $rulesOut -Raw
 $flagged = @([regex]::Matches($rulesText, 'tools/Unroll\.ps1:(\d+): array assigned through') | ForEach-Object { [int]$_.Groups[1].Value })
 Assert-Equal @(1, 2, 3) $flagged 'it flags $(if ...), a bare if and a switch whose branch outputs @()'
+# $PSScriptRoot in a script's parameter default reads empty on Windows PowerShell 5.1 under -File
+# (retro on #55: Read-ProbeRun failed every call there); the body is where to read it.
+$rootRules = Join-Path $work 'fake-rules-root-psscriptroot'
+New-Item -ItemType Directory -Path (Join-Path $rootRules 'scripts'), (Join-Path $rootRules 'tools') -Force | Out-Null
+Set-Content -Path (Join-Path $rootRules 'tools/Default.ps1') -Value @(
+    'param([string]$Dir = (Join-Path $PSScriptRoot ''x''), [string]$Other)'
+    'if (-not $Other) { $Other = $PSScriptRoot }'
+    'function F { param([string]$P = $PSScriptRoot) $P }')
+$rootOut = Join-Path $work 'rules-psscriptroot.console.txt'
+Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1') @('-Root', $rootRules) $rootOut) 'the rules check exits 1 on $PSScriptRoot in a script parameter default'
+$rootFlagged = @([regex]::Matches((Get-Content $rootOut -Raw), 'tools/Default\.ps1:(\d+): \$PSScriptRoot in a parameter default') | ForEach-Object { [int]$_.Groups[1].Value })
+Assert-Equal @(1) $rootFlagged 'it flags the script parameter default only, not the body or a function''s parameter'
 #endregion
 
 $failed = Complete-Asserts

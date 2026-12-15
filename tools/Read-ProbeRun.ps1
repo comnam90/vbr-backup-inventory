@@ -61,7 +61,7 @@
 [CmdletBinding()]
 param(
     [string]$Path,
-    [string]$LabRuns = (Join-Path (Split-Path -Parent $PSScriptRoot) 'lab-runs'),
+    [string]$LabRuns,
     [string]$Destination = [System.IO.Path]::GetTempPath(),
     [string]$Section,
     [int]$MaxLines = 300
@@ -70,6 +70,8 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($Path) { $item = Get-Item -LiteralPath $Path }
 else {
+    # Set here, not as the parameter's default: Windows PowerShell 5.1 leaves $PSScriptRoot empty there.
+    if (-not $LabRuns) { $LabRuns = Join-Path (Split-Path -Parent $PSScriptRoot) 'lab-runs' }
     $item = Get-ChildItem -LiteralPath $LabRuns -Filter '*.zip' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $item) { Write-Error "No -Path given and no .zip in $LabRuns." }
 }
