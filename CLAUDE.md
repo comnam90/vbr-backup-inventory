@@ -7,7 +7,7 @@ Standalone PowerShell scripts that inventory every backup and restore point on a
 
 ## Hard Rules
 
-- **Check every change** with `pwsh -NoProfile -File tests/Test-ScriptRules.ps1` and `tests/Test-Collector.ps1` (the collector against a mock VBR; `-Scenario <name>` runs one scenario for a quick loop). The rules check enforces pure ASCII, a clean parse, Get-only VBR cmdlets and a self-contained collector. CI runs both on PRs under Windows PowerShell 5.1 and PowerShell 7.
+- **Check every change** with `pwsh -NoProfile -File tests/Test-ScriptRules.ps1` and `tests/Test-Collector.ps1` (the collector against a mock VBR; `-Scenario <name>` runs one scenario for a quick loop; `-KeepOutput` keeps its output and prints the folder). The rules check enforces pure ASCII, a clean parse, Get-only VBR cmdlets and a self-contained collector. CI runs both on PRs under Windows PowerShell 5.1 and PowerShell 7.
 - **The collector describes the VBR server from the VBR session,** because it may run on another machine. Customers copy that one file over, or paste it in as a function, so shared state lives in a hashtable changed in place.
 - **Customer and lab data stay out of everything published,** since the repo is public: files, commit messages, PR and issue text. That means collector output, customer, server, job and repository names, and figures from a real environment; describe a lab by its VBR build. Test fixtures come from a lab or are synthetic. The hooks in `.githooks` check commits (enable once per clone: `git config core.hooksPath .githooks`), and a Claude Code hook checks `gh issue` and `gh pr` text, body files included, before it is posted. Pass bodies as literal file paths. Text posted any other way (a browser, an API call) goes through `pwsh -NoProfile -File tools/Test-NoLabNames.ps1` first.
 - **Columns are a contract:** add new CSV columns and keep existing ones, because the offline scripts read old CSVs too. A new output file also follows [docs/adding-an-output-file.md](docs/adding-an-output-file.md).
@@ -32,7 +32,7 @@ Use Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore
 
 ## Agent skills
 
-- **Issue tracker:** GitHub Issues, through `gh`. See `docs/agents/issue-tracker.md`.
+- **Issue tracker:** GitHub Issues. Read and write issues with the `gh` commands in `docs/agents/issue-tracker.md`, which also says how a ticket that prepares mock data is written.
 - **Triage labels:** the defaults (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 - **Build flow:** a multi-session build is a spec issue (`/to-spec`), split by `/to-tickets` into sub-issues, built with `/implement` or `/implement-spec`. Specs and plans live in issues, not files.
 - **Domain docs:** single-context, `GLOSSARY.md` and `docs/adr/` at the root, created when first needed. See `docs/agents/domain.md`.
