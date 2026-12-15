@@ -280,6 +280,26 @@ Assert-True ((Get-Content $readNone -Raw) -match 'No probe section header matche
 $readFp = Join-Path $work 'read-fingerprint.console.txt'
 [void](Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut) $readFp)
 Assert-True ((Get-Content $readFp -Raw) -match 'Fingerprint [0-9a-f]{12} \(script file\): matches the working copy') 'Read-ProbeRun matches the run to the working copy'
+# With no -Path, Read-ProbeRun reads the newest zip in -LabRuns (retro on #55), and says when the run
+# isn't from the working copy's collector before anything else.
+$fakeLab = Join-Path $work 'fake-lab-runs-read'
+New-Item -ItemType Directory -Path $fakeLab -Force | Out-Null
+$olderZip = Join-Path $fakeLab 'synth-run-v1.zip'; $newerZip = Join-Path $fakeLab 'synth-run-v2.zip'
+Compress-Archive -Path (Join-Path $defaultOut '*') -DestinationPath $olderZip
+$otherRun = Join-Path $work 'other-collector-run'
+Copy-Item -LiteralPath $defaultOut -Destination $otherRun -Recurse
+$otherLog = @(Get-ChildItem -LiteralPath $otherRun -Filter 'Log_*.txt')[0].FullName
+(Get-Content -LiteralPath $otherLog) -replace 'Collector fingerprint: [0-9a-f]{12}', 'Collector fingerprint: 000000000000' | Set-Content -LiteralPath $otherLog
+Compress-Archive -Path (Join-Path $otherRun '*') -DestinationPath $newerZip
+(Get-Item -LiteralPath $olderZip).LastWriteTime = (Get-Date).AddHours(-2)
+$readNewest = Join-Path $work 'read-newest.console.txt'
+Assert-Equal 0 (Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-LabRuns', $fakeLab, '-Destination', $work) $readNewest) 'Read-ProbeRun with no -Path exits 0'
+$rn = @(Get-Content $readNewest)
+Assert-True (($rn -join "`n") -match 'Run: synth-run-v2\.zip, written \d{4}-\d{2}-\d{2} \d{2}:\d{2}') 'Read-ProbeRun with no -Path reads the newest zip and says when it was written'
+Assert-True (@($rn | Select-Object -First 3) -match '^NOTE: this run is not from the working copy''s collector').Count -eq 1 'a run from another collector is flagged at the top'
+$readSame = Join-Path $work 'read-same.console.txt'
+[void](Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $olderZip, '-Destination', $work) $readSame)
+Assert-True ((Get-Content $readSame -Raw) -notmatch 'NOTE: this run is not from') 'a run from the working copy carries no such note'
 # Pasted in as a function, the collector hashes its Definition: once LF and trimmed, that is the file.
 $collectorText = [System.IO.File]::ReadAllText((Join-Path $root 'scripts/Get-VBRBackupInventory.ps1'))
 $pasted = [scriptblock]::Create("function Get-PastedCollector {`n$collectorText`n}")
@@ -343,6 +363,18 @@ Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1'
 $rulesText = Get-Content $rulesOut -Raw
 $flagged = @([regex]::Matches($rulesText, 'tools/Unroll\.ps1:(\d+): array assigned through') | ForEach-Object { [int]$_.Groups[1].Value })
 Assert-Equal @(1, 2, 3) $flagged 'it flags $(if ...), a bare if and a switch whose branch outputs @()'
+# $PSScriptRoot in a script's parameter default reads empty on Windows PowerShell 5.1 under -File
+# (retro on #55: Read-ProbeRun failed every call there); the body is where to read it.
+$rootRules = Join-Path $work 'fake-rules-root-psscriptroot'
+New-Item -ItemType Directory -Path (Join-Path $rootRules 'scripts'), (Join-Path $rootRules 'tools') -Force | Out-Null
+Set-Content -Path (Join-Path $rootRules 'tools/Default.ps1') -Value @(
+    'param([string]$Dir = (Join-Path $PSScriptRoot ''x''), [string]$Other)'
+    'if (-not $Other) { $Other = $PSScriptRoot }'
+    'function F { param([string]$P = $PSScriptRoot) $P }')
+$rootOut = Join-Path $work 'rules-psscriptroot.console.txt'
+Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1') @('-Root', $rootRules) $rootOut) 'the rules check exits 1 on $PSScriptRoot in a script parameter default'
+$rootFlagged = @([regex]::Matches((Get-Content $rootOut -Raw), 'tools/Default\.ps1:(\d+): \$PSScriptRoot in a parameter default') | ForEach-Object { [int]$_.Groups[1].Value })
+Assert-Equal @(1) $rootFlagged 'it flags the script parameter default only, not the body or a function''s parameter'
 #endregion
 
 $failed = Complete-Asserts

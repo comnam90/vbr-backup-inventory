@@ -101,3 +101,30 @@ if ($run.Files.NasStorage) {
     [void](Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $out, '-After', $nsOrder, '-IncludeVolatile') $cmpRole)
     Assert-True ((Get-Content $cmpRole -Raw) -match 'NasStorage: 7 -> 7 rows; 1 changed') 'a changed NasStorage role is one changed row'
 } else { Assert-True $false 'NasStorage written, for the Compare-ProbeRun key check' }
+
+# NAS restore points against the probe (retro on #55): per NAS backup, as many RestorePoints rows
+# as the probe counts points; each point the probe reads one by one has the row's source size and
+# times; IsImmutable agrees with ImmutableTillUtc; each point's repository is its backup's. Then
+# one row is removed, one size changed, one still-locked point marked not immutable and one
+# point's repository changed: each check reports its one.
+Assert-True ($jt -match 'NAS points per backup = probe count\s+0 of 7 miss') 'every NAS backup has as many point rows as the probe counts'
+Assert-True ($jt -match 'NAS point details = probe sampled point\s+0 of \d+ miss') 'every sampled NAS point matches the probe'
+Assert-True ($jt -match 'NAS points without VBR details\s+2 of 12') 'NAS points with no details are counted: share-b and the point the bulk read missed'
+Assert-True ($jt -match 'NAS point IsImmutable = ImmutableTillUtc\s+0 of 10 miss') 'every NAS point''s IsImmutable agrees with its lock date'
+Assert-True ($jt -match 'NAS point repository = its backup''s\s+0 of 12 miss') 'every NAS point has its backup''s repository'
+$rpMut = Join-Path $work 'nas-points-mutated'
+Copy-Item -LiteralPath $out -Destination $rpMut -Recurse
+$rpCsv = @(Get-ChildItem -LiteralPath $rpMut -Filter 'RestorePoints_*.csv')[0].FullName
+$rpRows = @(Import-Csv -LiteralPath $rpCsv)
+@($rpRows | Where-Object { $_.RestorePointId -eq 'e4600000-0000-0000-0000-000000000022' })[0].SourceSizeBytes = '1'
+@($rpRows | Where-Object { $_.RestorePointId -eq 'e4600000-0000-0000-0000-000000000035' })[0].IsImmutable = 'False'
+@($rpRows | Where-Object { $_.RestorePointId -eq 'e4600000-0000-0000-0000-000000000063' })[0].RepositoryName = 'Repo-Local-01'
+$rpRows = @($rpRows | Where-Object { $_.RestorePointId -ne 'e4600000-0000-0000-0000-000000000023' })
+$rpRows | Export-Csv -LiteralPath $rpCsv -NoTypeInformation -Encoding UTF8
+$rpMutOut = Join-Path $work 'nas-points-mutated.console.txt'
+[void](Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $rpMut) $rpMutOut)
+$pm = Get-Content $rpMutOut -Raw
+Assert-True ($pm -match 'NAS points per backup = probe count\s+1 of 7 miss') 'a NAS backup missing a point row is reported'
+Assert-True ($pm -match 'NAS point details = probe sampled point\s+1 of \d+ miss') 'a NAS point size that no longer matches the probe is reported'
+Assert-True ($pm -match 'NAS point IsImmutable = ImmutableTillUtc\s+1 of 9 miss') 'a locked NAS point read not immutable is reported'
+Assert-True ($pm -match 'NAS point repository = its backup''s\s+1 of 11 miss') 'a NAS point with another repository than its backup''s is reported'
