@@ -3720,14 +3720,17 @@ Write-Log ("Probe dump written in {0:N1}s." -f ((Get-Date) - $probeStarted).Tota
 
 $summary = $rows | Group-Object RepositoryName | ForEach-Object {
     # BackupSizeBytes is the whole file's size, repeated on every point in that file: add each
-    # StorageId once. A point with no StorageId counts on its own, so no size is dropped.
+    # file once, keyed as the offline scripts key it (StorageId, else BackupId + StorageFile,
+    # else the point itself, so no size is dropped). Per repository: a file whose points sit
+    # under two repositories counts in each.
     $fileBytes = @{}
-    $noIdBytes = [int64]0
-    foreach ($r in $_.Group) {
-        if ($r.StorageId) { $fileBytes[$r.StorageId] = $r.BackupSizeBytes }
-        else { $noIdBytes += [int64]$r.BackupSizeBytes }
+    foreach ($point in $_.Group) {
+        $fileKey = if ($point.StorageId) { $point.StorageId }
+                   elseif ($point.StorageFile) { '{0}|{1}' -f $point.BackupId, $point.StorageFile }
+                   else { $point.RestorePointId }
+        if ($null -ne $point.BackupSizeBytes -or -not $fileBytes.ContainsKey($fileKey)) { $fileBytes[$fileKey] = $point.BackupSizeBytes }
     }
-    $sizeBytes = $noIdBytes + [int64](($fileBytes.Values | Measure-Object -Sum).Sum)
+    $sizeBytes = [int64](($fileBytes.Values | Measure-Object -Sum).Sum)
     [pscustomobject]@{
         Repository   = $_.Name
         Points       = $_.Count

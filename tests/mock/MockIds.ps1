@@ -199,6 +199,7 @@ $ids = @{
     PointSharedB      = 'd1000000-0000-0000-0000-000000000902'  # vm-db-01 in the same file
     PointNoIdA        = 'd1000000-0000-0000-0000-000000000903'  # its file's Id can't be read
     PointNoIdB        = 'd1000000-0000-0000-0000-000000000904'  # another such point, another file
+    PointNoIdA2       = 'd1000000-0000-0000-0000-000000000905'  # a second point in PointNoIdA's file
     StorageShared     = 'e1000000-0000-0000-0000-000000000901'  # the file both shared points live in
     StorageNoIdA      = 'e1000000-0000-0000-0000-000000000903'  # reading its Id throws
     StorageNoIdB      = 'e1000000-0000-0000-0000-000000000904'  # reading its Id throws

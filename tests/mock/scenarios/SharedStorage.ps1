@@ -1,6 +1,8 @@
 # Restore points that share a backup file (#19): a job without per-machine files on the
 # copy repository keeps two VMs' points in one 10 GiB file, so each point reports that file's size.
-# Two more points have files whose Id can't be read (an empty StorageId), of 4 and 3 GiB.
+# Two more files have an Id that can't be read (an empty StorageId), of 4 and 3 GiB; the 4 GiB
+# one holds two points, told apart from the other by BackupId + StorageFile. Synthetic: no lab
+# has shown an unreadable CStorage.Id; it covers the summary's fallback key.
 $GB = [int64]1073741824
 $null = New-MockBackup -Listed -Id $ids.BackupShared -Name 'Job-VM-Shared' -JobType 'Backup' -JobId $ids.JobDeleted `
     -RepositoryId $ids.RepoCopy -BackupPolicyTag $ids.JobDeleted
@@ -21,3 +23,5 @@ foreach ($f in @(@{ Point = $ids.PointNoIdA; Storage = $ids.StorageNoIdA; Size =
     $null = New-MockPoint -Id $f.Point -BackupId $ids.BackupShared -StorageId $f.Storage -Name 'vm-app-01' -ObjectId $ids.WlApp `
         -CreationUtc "2026-11-$($f.Day)T22:00:00Z" -ApproxSize (100 * $GB)
 }
+$null = New-MockPoint -Id $ids.PointNoIdA2 -BackupId $ids.BackupShared -StorageId $ids.StorageNoIdA -Name 'vm-db-01' -ObjectId $ids.WlDb `
+    -CreationUtc '2026-11-08T22:00:00Z' -ApproxSize (200 * $GB)
