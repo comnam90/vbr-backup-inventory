@@ -126,7 +126,7 @@ $scenarios = @(
     # on a copy carrying the section's frozen lines (tests/mock/data/NasProbeSection.txt).
     # DocRecipes runs docs/reading-the-export.md's recipes. OfflineNas runs Measure and Compare on
     # this output (#56).
-    @{ Name = 'NasBackups'; Asserts = @('BackupsNas', 'NasStorage', 'RestorePointsNas', 'NasRunTools', 'DocRecipes', 'OfflineNas') }
+    @{ Name = 'NasBackups'; Asserts = @('BackupsNas', 'NasStorage', 'RestorePointsNas', 'NasProbeSample', 'NasRunTools', 'DocRecipes', 'OfflineNas') }
     # -BackupName applies to NAS backups, and their share rows (#53) and points (#55) follow them.
     @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter', 'RestorePointsNasNameFilter') }
     # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
