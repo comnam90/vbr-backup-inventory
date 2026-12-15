@@ -56,3 +56,48 @@ if ($run.Files.NasStorage) {
     Assert-True ($nj -match 'NasStorage\.ShareBackupId -> Backups\s+1 of 7 miss') 'a NasStorage share that no Backups row has is reported'
     Assert-True ($nj -match 'NasStorage\.RepositoryId -> Repositories\s+1 of 7 miss') 'a NasStorage repository that no Repositories row has is reported'
 } else { Assert-True $false 'NasStorage written, for the mutated join check' }
+
+# NasStorage against the probe (retro on #54): each row's Bytes is the probe's GetSizeByRepository
+# for that share and repository, each ExtentDataSizeBytes the probe's extent DataSize, and every
+# share and repository the probe shows holding bytes has a row. Then one row's Bytes is changed
+# and another row (the archive backup's cache, 60000000 bytes) removed: both are reported.
+Assert-True ($jt -match 'NasStorage Bytes = probe GetSizeByRepository\s+0 of 7 miss') 'every NasStorage row matches the probe size'
+Assert-True ($jt -match 'NasStorage ExtentDataSize = probe extent\s+0 of 6 miss') 'every NasStorage extent size matches the probe extent'
+Assert-True ($jt -match 'Probe bytes with no NasStorage row\s+0 of \d+') 'every share and repository holding bytes in the probe has a row'
+if ($run.Files.NasStorage) {
+    $nsProbeMut = Join-Path $work 'nas-storage-probe-mutated'
+    Copy-Item -LiteralPath $out -Destination $nsProbeMut -Recurse
+    $nsProbeCsv = @(Get-ChildItem -LiteralPath $nsProbeMut -Filter 'NasStorage_*.csv')[0].FullName
+    $nsProbeRows = @(Import-Csv -LiteralPath $nsProbeCsv)
+    $sizeRow = @($nsProbeRows | Where-Object { $_.Role -eq 'Target;Cache;Extent' })[0]
+    $sizeRow.Bytes = [string]([long]$sizeRow.Bytes + 1)
+    $nsProbeRows = @($nsProbeRows | Where-Object { $_.Role -ne 'Cache;Extent' })
+    $nsProbeRows | Export-Csv -LiteralPath $nsProbeCsv -NoTypeInformation -Encoding UTF8
+    $nsProbeOut = Join-Path $work 'nas-storage-probe-mutated.console.txt'
+    [void](Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $nsProbeMut) $nsProbeOut)
+    $np = Get-Content $nsProbeOut -Raw
+    Assert-True ($np -match 'NasStorage Bytes = probe GetSizeByRepository\s+1 of 6 miss') 'a NasStorage size that no longer matches the probe is reported'
+    Assert-True ($np -match 'Probe bytes with no NasStorage row\s+1 of \d+') 'a share and repository holding bytes with no row is reported'
+} else { Assert-True $false 'NasStorage written, for the probe comparison' }
+
+# Compare-ProbeRun keys NasStorage rows on ShareBackupId + RepositoryId (retro on #54): BackupId
+# repeats on every share and repository, so rows keyed on it paired up in file order. The same rows
+# in reverse order are no difference; one row's Role changed is one.
+if ($run.Files.NasStorage) {
+    $nsOrder = Join-Path $work 'nas-storage-reordered'
+    Copy-Item -LiteralPath $out -Destination $nsOrder -Recurse
+    $nsOrderCsv = @(Get-ChildItem -LiteralPath $nsOrder -Filter 'NasStorage_*.csv')[0].FullName
+    $nsOrderRows = @(Import-Csv -LiteralPath $nsOrderCsv)
+    [array]::Reverse($nsOrderRows)
+    $nsOrderRows | Export-Csv -LiteralPath $nsOrderCsv -NoTypeInformation -Encoding UTF8
+    $cmpOrder = Join-Path $work 'nas-storage-reordered.console.txt'
+    [void](Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $out, '-After', $nsOrder, '-IncludeVolatile') $cmpOrder)
+    $co = Get-Content $cmpOrder -Raw
+    Assert-True ($co -match 'NasStorage: 7 -> 7 rows; 0 changed, 0 added, 0 removed \(key ShareBackupId\+RepositoryId\)') 'Compare-ProbeRun pairs reordered NasStorage rows on share and repository'
+    Assert-True ($co -match 'Compare-ProbeRun: 0 row difference') 'reordered NasStorage rows are no difference'
+    $nsOrderRows[0].Role = 'Target'
+    $nsOrderRows | Export-Csv -LiteralPath $nsOrderCsv -NoTypeInformation -Encoding UTF8
+    $cmpRole = Join-Path $work 'nas-storage-role.console.txt'
+    [void](Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $out, '-After', $nsOrder, '-IncludeVolatile') $cmpRole)
+    Assert-True ((Get-Content $cmpRole -Raw) -match 'NasStorage: 7 -> 7 rows; 1 changed') 'a changed NasStorage role is one changed row'
+} else { Assert-True $false 'NasStorage written, for the Compare-ProbeRun key check' }

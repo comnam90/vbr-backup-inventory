@@ -10,6 +10,9 @@
       - Jobs TargetRepositoryId finds a Repositories row
       - NasStorage BackupId and ShareBackupId each find a Backups row, and its RepositoryId a
         Repositories row (#54; "no rows" on a run from before NasStorage, or with no NAS backups)
+      - while the probe's NAS section exists: each NasStorage row's Bytes and ExtentDataSizeBytes
+        equal the probe's GetSizeByRepository and extent DataSize, and every share and repository
+        the probe shows holding bytes has a NasStorage row
       - every Jobs row has backups, through Backups JobId, OwnJobId, OwnParentJobId,
         LinkedJobId or PolicyId
     It prints a count for each and, for jobs with no backups, their job types (VBR's own
@@ -94,6 +97,28 @@ $probeFile = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'Probe_*.txt' | Se
 $probeText = if ($probeFile) { [IO.File]::ReadAllText($probeFile.FullName) } else { '' }
 $probeNasIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($m in [regex]::Matches($probeText, '(?m)^== NAS backup Id=([0-9a-fA-F-]{36})')) { [void]$probeNasIds.Add($m.Groups[1].Value) }
+# The probe's NAS section, per share: its CNasBackup Id (the share's BackupId) leads a 'newest
+# point' line; the GetSizeByRepository line after it has <repository Id> (<name>)=<bytes>, and the
+# extents line <repository Id> (<name>) DataSize=<bytes>. Keys are '<share Id>|<repository Id>'.
+# An extent's DataSize is summed per repository, as NasStorage's ExtentDataSizeBytes is.
+$probeSize = @{}; $probeExtent = @{}
+$cur = $null
+foreach ($line in ($probeText -split "`r?`n")) {
+    if ($line -match '^\s+newest point \S+ \S+: CNasBackup Id=([0-9a-fA-F-]{36})') { $cur = $Matches[1].ToLowerInvariant(); continue }
+    if ($cur -and $line -match '^\s+GetSizeByRepository: (.*)$') {
+        foreach ($m in [regex]::Matches($Matches[1], '([0-9a-fA-F-]{36}) \([^)]*\)=(\d+)')) { $probeSize["$cur|$($m.Groups[1].Value.ToLowerInvariant())"] = $m.Groups[2].Value }
+        continue
+    }
+    if ($cur -and $line -match '^\s+extents: (.*)$') {
+        $seen = @{}
+        foreach ($m in [regex]::Matches($Matches[1], '([0-9a-fA-F-]{36}) \([^)]*\) DataSize=(\d+)')) {
+            $k = "$cur|$($m.Groups[1].Value.ToLowerInvariant())"
+            $probeExtent[$k] = $(if ($seen.ContainsKey($k)) { [decimal]$probeExtent[$k] + [decimal]$m.Groups[2].Value } else { [decimal]$m.Groups[2].Value })
+            $seen[$k] = $true
+        }
+        $cur = $null
+    }
+}
 $nasParents = @($b | Where-Object { -not $_.ParentBackupId -and ($_.JobType -like 'Nas*' -or $probeNasIds.Contains([string]$_.BackupId)) })
 $nasNote = $null
 if ($nasParents.Count -eq 0) { Write-Output ('{0,-46} none' -f 'NAS backups') }
@@ -114,17 +139,7 @@ else {
     Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS parent size = sum of its shares', $sumMiss, $nasParents.Count)
     Write-Output ('{0,-46} {1} of {2}' -f 'NAS backups with shares but no repository', $noRepo, $nasParents.Count)
 
-    # Each share's size against the probe: the share's CNasBackup Id (its BackupId) leads a
-    # 'newest point' line; the next GetSizeByRepository line has <repository Id> (<name>)=<bytes>.
-    $probeSize = @{}
-    $cur = $null
-    foreach ($line in ($probeText -split "`r?`n")) {
-        if ($line -match '^\s+newest point \S+ \S+: CNasBackup Id=([0-9a-fA-F-]{36})') { $cur = $Matches[1].ToLowerInvariant(); continue }
-        if ($cur -and $line -match '^\s+GetSizeByRepository: (.*)$') {
-            foreach ($m in [regex]::Matches($Matches[1], '([0-9a-fA-F-]{36}) \([^)]*\)=(\d+)')) { $probeSize["$cur|$($m.Groups[1].Value.ToLowerInvariant())"] = $m.Groups[2].Value }
-            $cur = $null
-        }
-    }
+    # Each share's size against the probe (read above).
     if ($probeSize.Count -eq 0) { Write-Output ('{0,-46} skipped (no NAS probe section)' -f 'NAS share size = probe GetSizeByRepository') }
     else {
         $repoIdByName = @{}
@@ -143,5 +158,31 @@ else {
         Write-Output ('{0,-46} {1} of {2} miss' -f 'NAS share size = probe GetSizeByRepository', $miss, $compared)
     }
 }
+
+# ---- NasStorage against the probe (#54): each row's Bytes is the probe's GetSizeByRepository for
+# that share and repository, each ExtentDataSizeBytes the probe's extent DataSize, and every share
+# and repository the probe shows holding bytes (for a share this run has a Backups row for) has a
+# NasStorage row. Only while the probe's NAS section exists.
+if ($ns.Count -eq 0) { Write-Output ('{0,-46} no rows' -f 'NasStorage = probe') }
+elseif ($probeSize.Count -eq 0) { Write-Output ('{0,-46} skipped (no NAS probe section)' -f 'NasStorage = probe') }
+else {
+    $nsKeys = @{}; $sizeCompared = 0; $sizeMiss = 0; $extCompared = 0; $extMiss = 0
+    foreach ($r in $ns) {
+        $k = '{0}|{1}' -f ([string]$r.ShareBackupId).ToLowerInvariant(), ([string]$r.RepositoryId).ToLowerInvariant()
+        $nsKeys[$k] = $true
+        if ($probeSize.ContainsKey($k)) { $sizeCompared++; if ($probeSize[$k] -ne [string]$r.Bytes) { $sizeMiss++ } }
+        if ($probeExtent.ContainsKey($k) -or $r.ExtentDataSizeBytes) {
+            $extCompared++
+            if (-not $probeExtent.ContainsKey($k) -or [string]$probeExtent[$k] -ne [string]$r.ExtentDataSizeBytes) { $extMiss++ }
+        }
+    }
+    $held = @($probeSize.Keys | Where-Object { [decimal]$probeSize[$_] -gt 0 -and $bkIds.Contains($_.Split('|')[0]) })
+    $noRow = @($held | Where-Object { -not $nsKeys.ContainsKey($_) })
+    $script:gaps += $sizeMiss + $extMiss + $noRow.Count
+    Write-Output ('{0,-46} {1} of {2} miss' -f 'NasStorage Bytes = probe GetSizeByRepository', $sizeMiss, $sizeCompared)
+    Write-Output ('{0,-46} {1} of {2} miss' -f 'NasStorage ExtentDataSize = probe extent', $extMiss, $extCompared)
+    Write-Output ('{0,-46} {1} of {2}' -f 'Probe bytes with no NasStorage row', $noRow.Count, $held.Count)
+}
+
 Write-Output ''
 Write-Output "Test-ProbeRunJoins: $gaps row(s) that don't join or don't add up; $($noBackups.Count) job(s) with no backups (read their types above)."
