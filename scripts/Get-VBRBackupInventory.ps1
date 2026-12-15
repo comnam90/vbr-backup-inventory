@@ -188,7 +188,17 @@ function Invoke-ProbeSection {
 }
 
 #region Connect
+# The collector's fingerprint (#53): the first 12 hex digits of the SHA-256 of its own text, line
+# endings as LF, so tools/Read-ProbeRun.ps1 can tell which version wrote a run. Run as a file, the
+# text is the file's; pasted in as a function, the function's body, which matches no file.
+$collectorCommand = $MyInvocation.MyCommand
+$collectorText = Get-Safe { if ($collectorCommand.ScriptContents) { [string]$collectorCommand.ScriptContents } else { [string]$collectorCommand.Definition } }
+$collectorHash = Get-Safe {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes(($collectorText -replace "`r`n", "`n"))
+    (Get-FileHash -InputStream (New-Object System.IO.MemoryStream (, $bytes)) -Algorithm SHA256).Hash.Substring(0, 12).ToLowerInvariant()
+}
 Write-Log "Starting backup inventory against '$Server'. Output: $OutputFolder"
+Write-Log "Collector fingerprint: $(if ($collectorHash) { $collectorHash } else { 'unreadable' }) ($(if ($collectorCommand.ScriptContents) { 'script file' } else { 'pasted as a function' }))"
 try {
     if (-not (Get-Module -Name Veeam.Backup.PowerShell)) {
         Import-Module Veeam.Backup.PowerShell -DisableNameChecking -WarningAction SilentlyContinue
@@ -3065,6 +3075,7 @@ Invoke-ProbeSection 'Vault move and copy facts (#11)' {
     if ($localHost) {
         [void]$probe.AppendLine('==== Vault probe: Get-VBRServer -Type Local')
         [void]$probe.AppendLine(($localHost | Format-ProbeDump))
+        [void]$probe.AppendLine("-- .Info ($(Get-Safe { $localHost.Info.GetType().FullName }))")
         [void]$probe.AppendLine((Get-Safe { $localHost.Info | Format-ProbeDump }))
     }
 
@@ -3546,7 +3557,10 @@ Invoke-ProbeSection 'NAS backups (#46)' {
                 foreach ($ext in ($exts | Select-Object -First 5)) {
                     [void]$probe.AppendLine("-- extent ($(Get-Safe { $ext.GetType().FullName }))")
                     [void]$probe.AppendLine((Get-Safe { $ext | Format-ProbeDump }))
-                    if ($null -ne (Get-Safe { $ext.Info })) { [void]$probe.AppendLine((Get-Safe { $ext.Info | Format-ProbeDump })) }
+                    if ($null -ne (Get-Safe { $ext.Info })) {
+                        [void]$probe.AppendLine("-- extent.Info ($(Get-Safe { $ext.Info.GetType().FullName }))")
+                        [void]$probe.AppendLine((Get-Safe { $ext.Info | Format-ProbeDump }))
+                    }
                 }
             }
             foreach ($obj in @(@('CNasBackup', $cb), @('ShortTerm', $st), @('LongTerm', $lt))) {

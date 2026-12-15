@@ -1,6 +1,6 @@
 # Coding Standards
 
-Rules for reviewing a diff to `scripts/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, Get-only VBR cmdlets, no write-named methods, probe dumps only through `Format-ProbeDump`, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
+Rules for reviewing a diff to `scripts/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, Get-only VBR cmdlets, no write-named methods, probe dumps only through `Format-ProbeDump`, each after its own heading, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
 
 ## Collector (`Get-VBRBackupInventory.ps1`)
 
@@ -19,6 +19,8 @@ The offline scripts read old CSVs as well as new ones.
 ## Matching and sizing
 
 Any change to matching or sizing logic is consistent with [docs/vbr-sdk-notes.md](docs/vbr-sdk-notes.md). A new fact is added there with its VBR build, or marked (TBC) or (inferred).
+
+- **An SDK fact names the full path it was read from.** `CNasBackupTermExtentInfo.Info.DataSize`, not "the extent's `DataSize`": the same name can sit on an object and on its `Info` and read differently (#53: empty on the extent, set on its `Info`). The collector, the mock and the notes use that path, the one the probe dump's heading shows.
 
 - **A filter names the lab build where its excluded case was seen.** A condition that leaves objects out (a property check, a type list) cites the run that showed such an object. Without one it is marked (inferred) and uses the weakest check that does the job, such as "the Id names a listed job" rather than a flag no lab has shown. A guard that only a reviewer reasoned about can drop real rows (`IsChildWorkerJob` dropped an agent policy's join on 13.1.2.57).
 

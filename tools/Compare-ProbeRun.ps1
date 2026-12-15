@@ -8,7 +8,8 @@
     JobId, Id, StorageId), so a reordered file reads as unchanged.
 
     Columns that move between runs on their own (times, ages, sizes and space) are left out
-    unless -IncludeVolatile is given. A column only one run has is reported once, as added or
+    unless -IncludeVolatile is given; -IncludeSizes brings back only the size and space
+    columns, for a quick rerun where sizes should hold and times always move. A column only one run has is reported once, as added or
     removed, and left out of the row diff.
 
     Name-like values (server, job, backup, workload, repository, host, path), GUIDs and
@@ -25,6 +26,9 @@
 .PARAMETER IncludeVolatile
     Also compare time, age, size and space columns.
 
+.PARAMETER IncludeSizes
+    Also compare size and space columns (BackupSizeBytes, UsedBytes, ...), but not times.
+
 .PARAMETER MaxRows
     The most changed rows printed per CSV. Default 10.
 
@@ -36,6 +40,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Before,
     [Parameter(Mandatory = $true)][string]$After,
     [switch]$IncludeVolatile,
+    [switch]$IncludeSizes,
     [int]$MaxRows = 10
 )
 $ErrorActionPreference = 'Stop'
@@ -59,7 +64,8 @@ function Get-Csvs([string]$Dir) {
 
 $nameColumn = '(Name|Names|Server|Host|Path|Folder|Fqdn|Dns)$'
 $typeColumn = '(TypeName|Type|Kind)$'
-$volatileColumn = '(Time|Date|Utc|Last|Next|Age|Bytes|Size|Space|Free|Used|Capacity|Gb|GB)'
+$timeColumn = '(Time|Date|Utc|Last|Next|Age)'
+$sizeColumn = '(Bytes|Size|Space|Free|Used|Capacity|Gb|GB)'
 # Most specific first: an object storage point has both Id and BackupId, and Id is the row's own.
 $keyColumns = @('RestorePointId', 'StorageId', 'Id', 'BackupId', 'JobId')
 
@@ -81,7 +87,7 @@ foreach ($kind in @(@($a.Keys) + @($b.Keys) | Select-Object -Unique)) {
     $colsA = if ($ra.Count) { @($ra[0].PSObject.Properties.Name) } else { @() }
     $colsB = if ($rb.Count) { @($rb[0].PSObject.Properties.Name) } else { @() }
     $common = @($colsB | Where-Object { $colsA -contains $_ })
-    $cols = @($common | Where-Object { $IncludeVolatile -or $_ -notmatch $volatileColumn })
+    $cols = @($common | Where-Object { $IncludeVolatile -or ($_ -notmatch $timeColumn -and ($IncludeSizes -or $_ -notmatch $sizeColumn)) })
     $key = $keyColumns | Where-Object { $common -contains $_ } | Select-Object -First 1
 
     # Rows by key; rows sharing a key (or with no key column) are keyed by their whole content.
@@ -117,4 +123,5 @@ foreach ($kind in @(@($a.Keys) + @($b.Keys) | Select-Object -Unique)) {
     }
 }
 Write-Output ''
-Write-Output "Compare-ProbeRun: $total row difference(s)$(if (-not $IncludeVolatile) { ', time/size/space columns left out' })."
+$leftOut = if ($IncludeVolatile) { '' } elseif ($IncludeSizes) { ', time columns left out' } else { ', time/size/space columns left out' }
+Write-Output "Compare-ProbeRun: $total row difference(s)$leftOut."

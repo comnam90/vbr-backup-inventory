@@ -19,6 +19,9 @@ Assert-True ($p -match 'CNasBackup\.GetNasBackupLongTerm\(\) = <threw> .*is not 
 Assert-True ($p -match 'CNasBackup\.FindNasBackupLongTerm\(\) = <null>') 'FindNasBackupLongTerm returns null'
 Assert-True ($p -match '-- ShortTerm\.Info ') 'probe dumps the short-term Info'
 Assert-True ($p -match '-- ShortTerm\.GetNasBackupTermExtentInfo\(\): 1 items') 'probe dumps the extents of a sampled short-term part'
+# The extent's Info gets its own heading (#53): dumped straight after the extent, its DataSize read
+# as the extent's own, which reads empty.
+Assert-True ($p -match '(?m)^-- extent \(.*\)\r?\n(?:.*\r?\n)+?-- extent\.Info \(') 'the extent Info dump has its own heading'
 Assert-True ($p -match '   point members: .*ServerName') 'probe lists the point members'
 Assert-True ($p -match '   total, newest point per share: ShortTerm=5120000000 LongTerm= bytes \| over 1 distinct CNasBackup: ShortTerm=5120000000 LongTerm= bytes') 'NAS-Backup-01 total: share-b threw, so only share-a counts'
 # The archive case: a short-term part on the archive repository, with two extents.
