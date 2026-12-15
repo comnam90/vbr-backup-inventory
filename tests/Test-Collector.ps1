@@ -68,7 +68,7 @@ function Invoke-ChildScript {
 # tests/mock/data/*.ps1; another scenario adds tests/mock/scenarios/<name>.ps1 on top and
 # lists the assertion files that apply to it.
 $scenarios = @(
-    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'Log') }
+    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'Log') }
     # VBR 12.3 SOBR properties (tests/mock/scenarios/vbr12.ps1).
     @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'Log') }
     # An unreadable per-file encryption flag (#38, tests/mock/scenarios/Encryption-Unreadable.ps1).
@@ -118,8 +118,9 @@ $scenarios = @(
     # NAS backups (#46): probe dump of the unstructured backup cmdlets and the CNasBackup and
     # CNasBackupPoint classes, with one share that throws. The data covers the spec #51 cases
     # (orphaned copies with and without a repository, a long-term repository with bytes).
-    # Backups_*.csv rows for them (#53): a parent per backup, a child per share.
-    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasRunTools') }
+    # Backups_*.csv rows for them (#53): a parent per backup, a child per share. NasStorage_*.csv
+    # (#54): each share's bytes per repository.
+    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas', 'NasStorage', 'NasRunTools') }
     # -BackupName applies to NAS backups, and their share rows follow them (#53).
     @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter') }
     # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
@@ -244,6 +245,13 @@ $joins = Join-Path $work 'joins.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $defaultOut) $joins
 Assert-Equal 0 $exit 'Test-ProbeRunJoins exits 0'
 Assert-True ((Get-Content $joins -Raw) -match 'RestorePoints\.PointBackupId -> Backups\s+0 of \d+ miss') 'every mock point joins to a backup'
+foreach ($nsJoin in @('NasStorage\.BackupId -> Backups', 'NasStorage\.ShareBackupId -> Backups', 'NasStorage\.RepositoryId -> Repositories')) {
+    Assert-True ((Get-Content $joins -Raw) -match "$nsJoin\s+no rows") "a run with no NAS backups has no rows for $nsJoin"
+}
+# A run from before #54 has no NasStorage file at all: the joins tool still runs and says so.
+$joinsOld = Join-Path $work 'joins-old-format.console.txt'
+Assert-Equal 0 (Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $fixture) $joinsOld) 'Test-ProbeRunJoins exits 0 on a run with no NasStorage file'
+Assert-True ((Get-Content $joinsOld -Raw) -match 'NasStorage\.RepositoryId -> Repositories\s+no rows') 'a run with no NasStorage file reports no rows'
 $cmp = Join-Path $work 'compare-run.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $defaultOut, '-After', $defaultOut) $cmp
 Assert-Equal 0 $exit 'Compare-ProbeRun exits 0'

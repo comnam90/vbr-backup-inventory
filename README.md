@@ -73,6 +73,7 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 | `Jobs_*.csv` | Every job, whether it's enabled, its retention settings, and the settings that block a Move to object storage (encryption, backup method, synthetic and compact full). |
 | `Backups_*.csv` | One row per backup object, parents and children: job link, parent, whether its restore points could be read, and a summary of its storage files, including how many are encrypted. NAS backups have a row each, and one per share or bucket, with their size. Columns below. |
 | `StorageFiles_*.csv` | One row per storage file of each backup whose restore points weren't read (`PointsRead` isn't `Yes`), mainly application plug-in backups and plug-in backup copies: when it was written, full or not, GFS period, tier, encryption, immutability and size. Columns below. Header only when there are none. |
+| `NasStorage_*.csv` | One row per NAS share or bucket and each repository it uses: its target, the job's long-term repository, the metadata cache, and the bytes it holds on each. This is where NAS sizes per repository come from. Columns below. Header only when there are no NAS backups. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
 | `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
@@ -215,6 +216,20 @@ An empty cell means the value doesn't apply or couldn't be read. For how the fil
 | `BackupSizeBytes` | Size of the file on disk. | It couldn't be read. |
 | `DataSizeBytes` | Data read before compression and dedupe. | It couldn't be read. |
 | `ObjectId` | The workload the file holds. | VBR reports none (all zeros, as it does on application plug-in files and on many others), or it couldn't be read. |
+
+**`NasStorage_*.csv`** has one row per NAS share (or bucket) and repository. `Backups_*.csv` sizes a NAS backup on its own repository only; this file also has the bytes it keeps elsewhere, such as a long-term repository that holds data while the backup has no long-term part, or the metadata of a backup straight to Vault Archive on its cache repository. Each repository has one row per share whatever its roles, so summing `Bytes` never counts the same bytes twice. The job's target and long-term repositories always have a row, even at 0 bytes; the cache and any other repository only when they hold data. A share VBR couldn't look up (its `Backups` row is keyed on its share Id, with no size) has no rows.
+
+| Column | Meaning | Empty when |
+|---|---|---|
+| `VbrServer` | The VBR server's name, as in the file names. | Never. |
+| `BackupId` | The NAS backup: its parent row's `BackupId` in `Backups_*.csv`. | Never. |
+| `ShareBackupId` | The share's child row `BackupId` in `Backups_*.csv`. | Never. |
+| `ShareName` | The share or bucket. | It couldn't be read. |
+| `RepositoryName` | The repository's own name: for an Id that names a scale-out extent, the extent's, not its SOBR's. No lab has had a NAS backup on a scale-out repository yet. | No repository has that Id. |
+| `RepositoryId` | The repository; joins to `Repositories_*.csv` `Id`. | Never. |
+| `Role` | Every role the repository has for this share, in this order and joined with `;`: `Target` (the repository the backup's `Backups` row names), `LongTerm` (the job's long-term repository), `Cache` (the metadata cache), `Extent` (named by the backup's storage extents). Example: `Target;Cache;Extent`. | Never. |
+| `Bytes` | The share's bytes on this repository, as VBR reports them per repository. On the backup's repository this is the console's Backup Size. | It couldn't be read (the log says so). A cache or other repository whose size couldn't be read has no row. |
+| `ExtentDataSizeBytes` | The data size VBR records on the storage extent that names this repository. It is not the bytes stored there: an extent reads either 0 or the whole short-term data size, and with a long-term repository both extents read the same figure. Use `Bytes` for sizing. | No extent names the repository. |
 
 ## Comparing two repositories
 
