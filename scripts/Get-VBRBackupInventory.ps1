@@ -2187,10 +2187,10 @@ function Get-NasJobRepositoryId {
 }
 
 # The repository that holds a share's data: of the repositories its short-term part's term extents
-# name (ExtentId), the first where GetSizeByRepository reads above 0 (inferred as a rule). Not the
-# extent's DataSize: an orphaned copy's extent didn't read above 0 while GetSizeByRepository found
-# its full size on that repository, and a copy's extent read a few KB against over a GB stored
-# (13.2.0.193).
+# name (ExtentId), the first where GetSizeByRepository reads above 0. It found an orphaned copy's
+# repository and matched the console's Backup Size there (13.2.0.193); as a rule it is (inferred).
+# Not the extent's DataSize: read on the extent it came back empty, and on its Info a copy's read a
+# few KB against over a GB stored (13.2.0.193).
 # A metadata cache extent holds nothing of the share's data and reads 0.
 function Get-NasExtentRepositoryId {
     param($NasBackup)
@@ -3522,12 +3522,13 @@ Invoke-ProbeSection 'NAS backups (#46)' {
                 '{0} ({1})={2}' -f $rid, (& $nasRepoName $rid), $(if ($szError) { "threw: $szError" } else { [string]$sz })
             }
             [void]$probe.AppendLine("       GetSizeByRepository: $(@($sizes) -join '; ')")
-            # Each short-term extent, compact (#53): an orphaned copy's extent DataSize didn't read above
-            # 0 on 13.2.0.193 while its repository held the bytes; this shows what it reads.
+            # Each short-term extent, compact (#53). DataSize and ContainsData are read from the extent's
+            # Info first: on the extent itself DataSize read empty (13.2.0.193).
             $extTexts = foreach ($ext in @(Get-Safe { $st.GetNasBackupTermExtentInfo() } | Where-Object { $null -ne $_ })) {
                 $eid = Get-Safe { [string]$ext.ExtentId }
-                $cd = Get-Safe { $v = $ext.ContainsData; if ($null -eq $v) { $v = $ext.Info.ContainsData }; if ($null -ne $v) { [string]$v } }
-                '{0} ({1}) DataSize={2} ContainsData={3}' -f $eid, (& $nasRepoName $eid), (Get-Safe { [string]$ext.DataSize }), $cd
+                $cd = Get-Safe { $v = $ext.Info.ContainsData; if ($null -eq $v) { $v = $ext.ContainsData }; if ($null -ne $v) { [string]$v } }
+                $eds = Get-Safe { $v = $ext.Info.DataSize; if ($null -eq $v) { $v = $ext.DataSize }; if ($null -ne $v) { [string]$v } }
+                '{0} ({1}) DataSize={2} ContainsData={3}' -f $eid, (& $nasRepoName $eid), $eds, $cd
             }
             [void]$probe.AppendLine("       extents: $(if (@($extTexts).Count -gt 0) { @($extTexts) -join '; ' } else { 'none' })")
         }
