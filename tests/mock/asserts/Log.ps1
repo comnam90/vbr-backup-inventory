@@ -47,6 +47,7 @@ Assert-True ($run.Probe -notmatch "Probe section '[^']+' failed") 'no probe sect
 # Invoke-ProbeSection in the default run. Adding or removing a section fails here until this list
 # is updated, which is a step of both checklists in docs/probe-sections.md.
 $expectedProbeSections = @(
+    'Job samples'
     'NAS samples'
     'Retention: job options (#5)'
     'Retention: typed jobs (#5)'
