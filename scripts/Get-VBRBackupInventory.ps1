@@ -3682,7 +3682,8 @@ Invoke-ProbeSection 'Repository space and used space' {
 # The raw child backups behind the Backups rows (S3, #80): for each backup sample above
 # ([JobType|JobLinkState]), the first child of that sample's backup, from the same child calls as
 # the rows (Get-ChildBackupMap), with CBackup.BackupPlatform under its own heading, which tells
-# hypervisor plug-in, Kasten and public cloud backups apart (#48). A sample with no child says so.
+# hypervisor plug-in, Kasten and public cloud backups apart (#48). A sample with no child says so,
+# and one whose child calls throw names the errors.
 Invoke-ProbeSection 'Child backup samples' {
     $childSampleKeys = @($backupSamples.Keys | Sort-Object)
     $childSamples = [ordered]@{}
@@ -3693,7 +3694,16 @@ Invoke-ProbeSection 'Child backup samples' {
         $parentName = Get-Safe { [string]$backupSamples[$key].Name }
         $kids = $childSamples[$key]
         if ($kids.Count -eq 0) {
-            [void]$probe.AppendLine("==== Child backup sample [JobType|JobLinkState] = ${key}: no child backup  (parent '$parentName')")
+            # Get-ChildBackupMap swallows a throw, so ask again to tell "no child" from "unreadable".
+            $childErrors = @()
+            $sampleBackup = $backupSamples[$key]
+            try { $null = $sampleBackup.GetAllChildBackupsIncludingThis() } catch { $childErrors += "GetAllChildBackupsIncludingThis threw: $($_.Exception.Message)" }
+            try { $null = $sampleBackup.FindChildBackups() } catch { $childErrors += "FindChildBackups threw: $($_.Exception.Message)" }
+            if ($childErrors.Count -gt 0) {
+                [void]$probe.AppendLine("==== Child backup sample [JobType|JobLinkState] = ${key}: child backups could not be read  (parent '$parentName'): $($childErrors -join '; ')")
+            } else {
+                [void]$probe.AppendLine("==== Child backup sample [JobType|JobLinkState] = ${key}: no child backup  (parent '$parentName')")
+            }
             continue
         }
         $noun = if ($kids.Count -eq 1) { 'child backup' } else { 'child backups' }

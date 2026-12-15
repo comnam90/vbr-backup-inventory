@@ -17,7 +17,10 @@ Assert-Equal 12 @($headers | Sort-Object -Unique).Count 'no backup sample key ha
 $withChild = @([regex]::Matches($childText, '(?m)^==== Child backup sample \[JobType\|JobLinkState\] = \S+  \(parent ''[^'']+'', \d+ child backups?\)\r?$')).Count
 $noChild = @([regex]::Matches($childText, '(?m)^==== Child backup sample \[JobType\|JobLinkState\] = \S+: no child backup  \(parent ''[^'']+''\)\r?$')).Count
 Assert-Equal 4 $withChild 'four samples dump a child'
-Assert-Equal 8 $noChild 'the other eight say they have none'
+Assert-Equal 7 $noChild 'seven say they have none'
+# Broken-Files-01 (Backup|NoJob): both child calls throw, so its sample names the errors rather
+# than claiming no child.
+Assert-True ($childText -match '(?m)^==== Child backup sample \[JobType\|JobLinkState\] = Backup\|NoJob: child backups could not be read  \(parent ''Broken-Files-01''\): GetAllChildBackupsIncludingThis threw: .+; FindChildBackups threw: .+$') 'a sample whose child calls throw names the errors'
 
 # The AHV backup's sample: its first child dumped, then its BackupPlatform under its own heading.
 $ahvHeader = [regex]::Escape("==== Child backup sample [JobType|JobLinkState] = VmbApiPolicyTempJob|Linked  (parent 'Job-AHV-01', 2 child backups)")
@@ -35,5 +38,5 @@ Assert-True ($vm -match '(?m)^-- CBackup \(first child backup\)\r?$') 'the VM sa
 Assert-True ($vm -match '(?m)^-- CBackup\.BackupPlatform: none\r?$') 'a child with no BackupPlatform says none'
 
 # A sample with no child dumps nothing under it.
-$orphan = [regex]::Match($childText, '(?s)==== Child backup sample \[JobType\|JobLinkState\] = Backup\|NoJob: no child backup.*?(?=\r?\n==== |\z)').Value
+$orphan = [regex]::Match($childText, '(?s)==== Child backup sample \[JobType\|JobLinkState\] = Backup\|JobNotFound: no child backup.*?(?=\r?\n==== |\z)').Value
 Assert-True ($orphan -ne '' -and $orphan -notmatch '(?m)^-- ') 'a sample with no child has no dump'
