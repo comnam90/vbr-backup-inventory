@@ -3142,6 +3142,22 @@ Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
     }
 }
 
+Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
+    # A backup's own job that CBackupJob.GetAll leaves out of Jobs_*.csv: a copy's per-VM worker
+    # (13.1.2.57), a per-machine agent job (13.1.2.57), or a type not seen yet. Each one CBackupJob.Get
+    # returns is dumped with the OwnParentJobId it gave, so a new kind of hidden job can be read from
+    # the zip. The first 10, by Id.
+    $hiddenIds = @($ownParentJobIdCache.Keys | Sort-Object)
+    [void]$probe.AppendLine("==== Hidden jobs (OwnJobId not in Jobs): $($hiddenIds.Count)")
+    foreach ($hid in ($hiddenIds | Select-Object -First 10)) {
+        $hjob = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$hid) }
+        if ($null -eq $hjob) { [void]$probe.AppendLine("-- job ${hid}: CBackupJob.Get returned nothing"); continue }
+        $hparent = $ownParentJobIdCache[$hid]
+        [void]$probe.AppendLine("-- job $hid -> OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }) ($(Get-Safe { $hjob.GetType().FullName }))")
+        [void]$probe.AppendLine((Get-Safe { $hjob | Format-ProbeDump }))
+    }
+}
+
 Invoke-ProbeSection 'Repository space and used space' {
     # CapacityBytes and FreeBytes come from GetContainer().CachedTotalSpace/CachedFreeSpace. The
     # console's Used Space column has no known source yet: it is not capacity minus free (a dedupe

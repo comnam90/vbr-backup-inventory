@@ -1,0 +1,5 @@
+#!/bin/sh
+# Refuses a commit message that names anything from a lab or customer run in lab-runs/.
+# The repo is public. Enable once per clone: git config core.hooksPath .githooks
+command -v pwsh >/dev/null 2>&1 || { echo "commit-msg: pwsh not found, lab name check skipped" >&2; exit 0; }
+exec pwsh -NoProfile -File "$(git rev-parse --show-toplevel)/tools/Test-NoLabNames.ps1" -Path "$1"
