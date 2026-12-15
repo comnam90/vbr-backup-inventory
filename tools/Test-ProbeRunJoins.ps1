@@ -8,6 +8,8 @@
         ParentBackupId each find a Backups row
       - RestorePoints and Backups RepositoryName each find a Repositories row
       - Jobs TargetRepositoryId finds a Repositories row
+      - NasStorage BackupId and ShareBackupId each find a Backups row, and its RepositoryId a
+        Repositories row (#54; "no rows" on a run from before NasStorage, or with no NAS backups)
       - every Jobs row has backups, through Backups JobId, OwnJobId, OwnParentJobId,
         LinkedJobId or PolicyId
     It prints a count for each and, for jobs with no backups, their job types (VBR's own
@@ -52,6 +54,7 @@ function Set-Of($rows, [string[]]$Cols) {
 }
 
 $b = Csv 'Backups'; $rp = Csv 'RestorePoints'; $sf = Csv 'StorageFiles'; $j = Csv 'Jobs'; $repo = Csv 'Repositories'
+$ns = Csv 'NasStorage'
 $bkIds = Set-Of $b @('BackupId')
 $repoNames = Set-Of $repo @('Name')
 $repoIds = Set-Of $repo @('Id')
@@ -72,6 +75,9 @@ Report 'Backups.ParentBackupId -> Backups' $b 'ParentBackupId' $bkIds
 Report 'RestorePoints.RepositoryName -> Repositories' $rp 'RepositoryName' $repoNames
 Report 'Backups.RepositoryName -> Repositories' $b 'RepositoryName' $repoNames
 Report 'Jobs.TargetRepositoryId -> Repositories' $j 'TargetRepositoryId' $repoIds
+Report 'NasStorage.BackupId -> Backups' $ns 'BackupId' $bkIds
+Report 'NasStorage.ShareBackupId -> Backups' $ns 'ShareBackupId' $bkIds
+Report 'NasStorage.RepositoryId -> Repositories' $ns 'RepositoryId' $repoIds
 
 $joinCols = @('JobId', 'OwnJobId', 'OwnParentJobId', 'LinkedJobId', 'PolicyId')
 $present = @($joinCols | Where-Object { Has $b $_ })

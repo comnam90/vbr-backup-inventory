@@ -35,3 +35,24 @@ $joinsMut = Join-Path $work 'nas-joins-mutated.console.txt'
 $jm = Get-Content $joinsMut -Raw
 Assert-True ($jm -match 'NAS parent size = sum of its shares\s+1 of 7 miss') 'the parent that no longer adds up is reported'
 Assert-True ($jm -match 'NAS share size = probe GetSizeByRepository\s+1 of 5 miss') 'the share that no longer matches the probe is reported'
+
+# NasStorage joins (#54): every row's BackupId and ShareBackupId find a Backups row, and its
+# RepositoryId a Repositories row. A row pointed at a share and a repository that don't exist is
+# reported by both of those checks.
+Assert-True ($jt -match 'NasStorage\.BackupId -> Backups\s+0 of 7 miss') 'every NasStorage BackupId joins to a Backups row'
+Assert-True ($jt -match 'NasStorage\.ShareBackupId -> Backups\s+0 of 7 miss') 'every NasStorage ShareBackupId joins to a Backups row'
+Assert-True ($jt -match 'NasStorage\.RepositoryId -> Repositories\s+0 of 7 miss') 'every NasStorage RepositoryId joins to a Repositories row'
+if ($run.Files.NasStorage) {
+    $nsMutated = Join-Path $work 'nas-storage-mutated'
+    Copy-Item -LiteralPath $out -Destination $nsMutated -Recurse
+    $nsCsv = @(Get-ChildItem -LiteralPath $nsMutated -Filter 'NasStorage_*.csv')[0].FullName
+    $nsRows = @(Import-Csv -LiteralPath $nsCsv)
+    $nsRows[0].ShareBackupId = 'e4600000-0000-0000-0000-0000000fffff'
+    $nsRows[0].RepositoryId = 'e4600000-0000-0000-0000-0000000ffffe'
+    $nsRows | Export-Csv -LiteralPath $nsCsv -NoTypeInformation -Encoding UTF8
+    $nsJoins = Join-Path $work 'nas-storage-joins-mutated.console.txt'
+    [void](Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $nsMutated) $nsJoins)
+    $nj = Get-Content $nsJoins -Raw
+    Assert-True ($nj -match 'NasStorage\.ShareBackupId -> Backups\s+1 of 7 miss') 'a NasStorage share that no Backups row has is reported'
+    Assert-True ($nj -match 'NasStorage\.RepositoryId -> Repositories\s+1 of 7 miss') 'a NasStorage repository that no Repositories row has is reported'
+} else { Assert-True $false 'NasStorage written, for the mutated join check' }

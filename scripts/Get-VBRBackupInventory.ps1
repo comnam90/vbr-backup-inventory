@@ -27,6 +27,10 @@
       <OutputFolder>\StorageFiles_<server>_<timestamp>.csv    one row per storage file of
                                                               backups whose restore points
                                                               weren't read (plug-in backups)
+      <OutputFolder>\NasStorage_<server>_<timestamp>.csv      one row per NAS share and
+                                                              repository it uses, with its
+                                                              bytes there (header only when
+                                                              there are no NAS backups)
       <OutputFolder>\ObjectStorageRestorePoints_<server>_<timestamp>.csv
                                                               capacity/archive tier points
       <OutputFolder>\Probe_<server>_<timestamp>.txt           raw object dumps of a few
@@ -44,7 +48,8 @@
     backups still locked without their password (Get-VBREncryptedBackup) get a Backups row
     with PointsRead = Locked, their Id and name, and little else. NAS (file share and object
     storage) backups get a Backups row each and one per share or bucket, sized on the backup's
-    repository; their restore points aren't collected yet.
+    repository; their restore points aren't collected yet. NasStorage holds each share's bytes on
+    every repository it uses: its target, the job's long-term repository, the metadata cache.
 
     Restore points are read with one Get-VBRRestorePoint call when VBR allows it, else backup
     by backup; each point is labelled from its own backup. Backups held on tape (including
@@ -113,6 +118,7 @@ function Set-OutputNames {
     $outFiles.Repo  = Join-Path $OutputFolder "Repositories_${safe}_$stamp.csv"
     $outFiles.Backups = Join-Path $OutputFolder "Backups_${safe}_$stamp.csv"
     $outFiles.StorageFiles = Join-Path $OutputFolder "StorageFiles_${safe}_$stamp.csv"
+$outFiles.NasStorage = Join-Path $OutputFolder "NasStorage_${safe}_$stamp.csv"
     $outFiles.BackupServer = Join-Path $OutputFolder "BackupServer_${safe}_$stamp.csv"
     $outFiles.Probe = Join-Path $OutputFolder "Probe_${safe}_$stamp.txt"
     $outFiles.Log   = Join-Path $OutputFolder "Log_${safe}_$stamp.txt"
@@ -2217,6 +2223,75 @@ function Get-NasExtentRepositoryId {
     return $null
 }
 
+# NasStorage_*.csv (#54, spec #51): one row per share and repository, with every role the
+# repository has for that share, in this order and joined with ';':
+#   Target    the repository the backup's row names (job target, else the extent holding data)
+#   LongTerm  the NAS job's Get-VBRUnstructuredBackupJob LongTermBackupRepository: it held as much
+#             as the short-term repository while the backup had no long-term part (13.2.0.193)
+#   Cache     CNasBackup.FindCacheRepositoryId(): metadata, e.g. of a backup straight to Vault
+#             Archive (13.1.2.57, 13.2.0.193)
+#   Extent    named by a short-term term extent (CNasBackupTermExtentInfo.ExtentId)
+# One row per repository, not per role: the cache repository was the target for most backups on
+# 13.2.0.193, so a row per role would list the same bytes twice.
+#   Bytes                CNasBackup.GetSizeByRepository(RepositoryId); empty when it throws.
+#   ExtentDataSizeBytes  CNasBackupTermExtentInfo.Info.DataSize of the extent naming the
+#                        repository (on the extent itself it read empty, 13.2.0.193); empty when
+#                        no extent names it.
+# Target and LongTerm always get a row, even at 0 bytes, so a configured but empty long-term
+# repository shows; Cache and Extent only when Bytes is above 0 or unreadable (an unknown size
+# must not hide a repository). A share whose CNasBackup lookup threw gets no rows.
+$nasStorageHeader = @('VbrServer', 'BackupId', 'ShareBackupId', 'ShareName', 'RepositoryName', 'RepositoryId', 'Role', 'Bytes', 'ExtentDataSizeBytes')
+$nasStorageRows = [System.Collections.Generic.List[object]]::new()
+$nasRoleOrder = @('Target', 'LongTerm', 'Cache', 'Extent')
+function Add-NasStorageRows {
+    param($Share, [string]$BackupId, [string]$BackupLabel, [string]$TargetId, [string]$LongTermId)
+    $cb = $Share.NasBackup
+    # Lowercase repository Id -> { Roles; ExtentDataSize }, in the order first named.
+    $repos = [ordered]@{}
+    $addRole = {
+        param([string]$Id, [string]$Role)
+        if (-not $Id -or $Id -eq [string][guid]::Empty) { return }
+        $k = $Id.ToLowerInvariant()
+        if (-not $repos.Contains($k)) { $repos[$k] = @{ Roles = [System.Collections.Generic.List[string]]::new(); ExtentDataSize = $null } }
+        if (-not $repos[$k].Roles.Contains($Role)) { $repos[$k].Roles.Add($Role) }
+    }
+    & $addRole $TargetId 'Target'
+    & $addRole $LongTermId 'LongTerm'
+    & $addRole (Get-Safe { $v = $cb.FindCacheRepositoryId(); if ($null -ne $v) { [string]$v } else { $null } }) 'Cache'
+    $st = Get-Safe { $cb.GetNasBackupShortTerm() }
+    if ($null -ne $st) {
+        foreach ($ext in @(Get-Safe { $st.GetNasBackupTermExtentInfo() })) {
+            if ($null -eq $ext) { continue }
+            $eid = Get-Safe { $v = $ext.ExtentId; if ($null -ne $v) { ([string]$v).ToLowerInvariant() } else { $null } }
+            if (-not $eid -or $eid -eq [string][guid]::Empty) { continue }
+            & $addRole $eid 'Extent'
+            $eds = Get-Safe { ConvertTo-NullableInt64 $ext.Info.DataSize }
+            if ($null -ne $eds) { $repos[$eid].ExtentDataSize = $(if ($null -eq $repos[$eid].ExtentDataSize) { $eds } else { $repos[$eid].ExtentDataSize + $eds }) }
+        }
+    }
+    foreach ($rid in @($repos.Keys)) {
+        $roles = $repos[$rid].Roles
+        $bytes = $null
+        try { $bytes = ConvertTo-NullableInt64 $cb.GetSizeByRepository([guid]$rid) }
+        catch { Write-Log "NAS backup $BackupLabel`: share '$($Share.ShareName)' [$($Share.ShareId)]: size on repository [$rid] could not be read: $($_.Exception.Message)" 'WARNING' }
+        $fromJob = $roles.Contains('Target') -or $roles.Contains('LongTerm')
+        if (-not $fromJob -and $null -ne $bytes -and $bytes -le 0) { continue }
+        # Adds a Repositories row for a repository no cmdlet lists, so RepositoryId joins.
+        $info = Resolve-RepositoryById $rid
+        $nasStorageRows.Add([pscustomobject][ordered]@{
+            VbrServer           = $serverName
+            BackupId            = $BackupId
+            ShareBackupId       = $Share.ShareBackupId
+            ShareName           = $Share.ShareName
+            RepositoryName      = $(if ($info) { $info.Name } else { $null })
+            RepositoryId        = $rid
+            Role                = (@($nasRoleOrder | Where-Object { $roles.Contains($_) }) -join ';')
+            Bytes               = $bytes
+            ExtentDataSizeBytes = $repos[$rid].ExtentDataSize
+        })
+    }
+}
+
 $nasShareCount = 0
 foreach ($nb in $nasBackupList) {
     $nbId = Get-Safe { ([string]$nb.Id).ToLowerInvariant() }
@@ -2321,8 +2396,21 @@ foreach ($nb in $nasBackupList) {
         $backupRows.Add([pscustomobject]$shRow)
         $nasShareCount++
     }
+
+    # NasStorage rows for each share whose CNasBackup was found. The long-term repository is the
+    # linked NAS job's; an orphaned or unlinked backup has none to name.
+    $nbLongTermId = $null
+    if ($nbLink -eq 'Linked') {
+        $nbLongTermId = Get-Safe { $v = $jobObjectsById[$nbJobId]['Get-VBRUnstructuredBackupJob'].LongTermBackupRepository.Id; if ($null -ne $v) { [string]$v } else { $null } }
+    }
+    foreach ($sh in $shareList) {
+        if ($null -eq $sh.NasBackup) { continue }
+        Add-NasStorageRows -Share $sh -BackupId $nbId -BackupLabel "'$nbName' [$nbId]" -TargetId $nbRepoId -LongTermId $nbLongTermId
+    }
 }
-if ($nasBackupList.Count -gt 0) { Write-Log "Found $($nasBackupList.Count) NAS backups; $nasShareCount shares have rows." }
+if ($nasBackupList.Count -gt 0) { Write-Log "Found $($nasBackupList.Count) NAS backups; $nasShareCount shares have rows; $($nasStorageRows.Count) NasStorage rows." }
+# Written with its header even with no NAS backups, so every run has the file.
+Export-InventoryCsv $nasStorageRows $outFiles.NasStorage $nasStorageHeader
 
 # ---- #43 locked imported backups: imported encrypted backups still locked without their
 # password. Get-VBREncryptedBackup returns only these, and Get-VBRBackup never does (13.1.2.57,

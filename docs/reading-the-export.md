@@ -14,6 +14,8 @@ erDiagram
     Backups ||--o{ Backups : "BackupId = ParentBackupId"
     Backups ||--o{ RestorePoints : "BackupId = PointBackupId"
     Backups ||--o{ StorageFiles : "BackupId"
+    Backups ||--o{ NasStorage : "BackupId = ShareBackupId"
+    Repositories ||--o{ NasStorage : "Id = RepositoryId"
     RestorePoints ||--o{ ObjectStorageRestorePoints : "RestorePointId = MatchedRestorePointId"
 ```
 
@@ -23,6 +25,8 @@ erDiagram
 | `RestorePoints` | `Backups` | `BackupId` = `BackupId` | The point's top-level backup. Use this to roll points up to one backup chain. |
 | `Backups` | `Backups` | `ParentBackupId` = `BackupId` | Child to parent. Empty `ParentBackupId` means a top-level backup. |
 | `StorageFiles` | `Backups` | `BackupId` = `BackupId` | The backup that holds the file. Every file joins. |
+| `NasStorage` | `Backups` | `ShareBackupId` = `BackupId`, `BackupId` = `BackupId` | The share's child row and the NAS backup's parent row. |
+| `NasStorage` | `Repositories` | `RepositoryId` = `Id` | The repository that holds the bytes. Unlike `Backups`, this is the repository's own row, not its SOBR's. |
 | `Backups`, `RestorePoints` | `Jobs` | `JobId` = `JobId` | The top-level backup's job. Empty or unmatched when the backup has no live job (see `JobLinkState`). |
 | `Backups`, `RestorePoints` | `Repositories` | `RepositoryName` = `Name` | There's no repository ID on these rows. For a scale-out repository it's the SOBR's name, so the row to read is the `SOBR` row and its extents (`Sobr` = that name). |
 | `Jobs` | `Repositories` | `TargetRepositoryId` = `Id` | Also `CopySourceRepositoryIds`, a semicolon-separated list. |
@@ -100,7 +104,7 @@ Job-NAS-01                         JobType NasBackup     PointsRead Yes   Backup
 - **The repository** is the job's target. A copy whose job is gone reads the repository that holds its data, as far as VBR names one; with neither, `RepositoryName` and the sizes are empty.
 - **A share that couldn't be read** keeps its row, keyed on the share's Id rather than its backup's, with an empty size; the parent's size is then empty too, and the log names the share.
 - **A copy protects the same share as its source**, so the same share name appears under both backups, each with its own `BackupId`.
-- **The size is on the backup's repository only.** Data a NAS job keeps on its long-term (archive) repository, and the metadata a backup straight to Vault Archive keeps on its cache repository, aren't in it.
+- **The size is on the backup's repository only.** Data a NAS job keeps on its long-term (archive) repository, and the metadata a backup straight to Vault Archive keeps on its cache repository, aren't in it. `NasStorage_*.csv` has those: one row per share and repository, with the repository's roles for that share (`Target`, `LongTerm`, `Cache`, `Extent`) and its `Bytes` there.
 
 **Locked backup**: an imported encrypted backup still locked without its password. One thin row, `PointsRead` `Locked`, with only its name, ID and `RetentionSource` `None`. Its size isn't known and it has no files in `StorageFiles_*.csv`.
 
@@ -112,6 +116,7 @@ Restore points and storage files overlap, so pick one view and stay in it.
 |---|---|---|
 | Total size of each backup chain | `Backups_*.csv` | Rows with an empty `ParentBackupId`; sum `BackupSizeBytes`. |
 | Size per restore point, tier or GFS period | `RestorePoints_*.csv` plus `StorageFiles_*.csv` | Count each `StorageId` once: several points can share one file, and each repeats the file's size. `StorageFiles` covers the backups whose points aren't listed, so add it to get everything. |
+| NAS bytes per repository, long-term and metadata cache included | `NasStorage_*.csv` | One row per share and repository; sum `Bytes`. Each repository appears once per share, whatever its roles. |
 | Workload size for calculator inputs | `Measure-VBRSizingInput.ps1` | It already de-duplicates per file and works per job and repository. |
 
 ## Recipes
@@ -123,17 +128,23 @@ $repos   = Import-Csv (Get-ChildItem Repositories_*.csv).FullName
 $backups = Import-Csv (Get-ChildItem Backups_*.csv).FullName
 $points  = Import-Csv (Get-ChildItem RestorePoints_*.csv).FullName
 $files   = Import-Csv (Get-ChildItem StorageFiles_*.csv).FullName
+$nas     = @(Get-ChildItem NasStorage_*.csv | ForEach-Object { Import-Csv $_.FullName })   # none before #54
 ```
 
-**Size per repository**, one figure per backup chain:
+**Size per repository**, one figure per backup chain. NAS backups are left out of `Backups` here and their `NasStorage` bytes added instead, so their long-term and metadata cache bytes count on the repository that holds them:
 
 ```powershell
-$backups | Where-Object { -not $_.ParentBackupId -and $_.PointsRead -ne 'Locked' } |
-    Group-Object RepositoryName | ForEach-Object {
-        [pscustomobject]@{ Repository = $_.Name; Chains = $_.Count
-            SizeGB = [math]::Round(($_.Group | Measure-Object BackupSizeBytes -Sum).Sum / 1GB, 1) } } |
+$nasIds = @($nas | ForEach-Object BackupId | Sort-Object -Unique)
+$chains = $backups | Where-Object { -not $_.ParentBackupId -and $_.PointsRead -ne 'Locked' -and $_.JobType -notlike 'Nas*' -and $nasIds -notcontains $_.BackupId } |
+    ForEach-Object { [pscustomobject]@{ Repository = $_.RepositoryName; Chain = $_.BackupId; Bytes = $_.BackupSizeBytes } }
+$nasBytes = $nas | ForEach-Object { [pscustomobject]@{ Repository = $_.RepositoryName; Chain = $_.BackupId; Bytes = $_.Bytes } }
+@($chains) + @($nasBytes) | Group-Object Repository | ForEach-Object {
+        [pscustomobject]@{ Repository = $_.Name; Chains = @($_.Group | ForEach-Object Chain | Sort-Object -Unique).Count
+            SizeGB = [math]::Round(($_.Group | Measure-Object Bytes -Sum).Sum / 1GB, 1) } } |
     Sort-Object SizeGB -Descending
 ```
+
+A NAS repository that is a scale-out extent appears under the extent's own name in `NasStorage` (no lab has shown one yet).
 
 **Which repositories are a Vault**: a repository with `IsVault` `True`, or a SOBR with a Vault extent. A Vault capacity extent means the SOBR offloads to a Vault; a Vault performance extent means backups land on it directly. Check the extent rows (`Kind`) to tell which.
 
@@ -185,7 +196,7 @@ $repos | Where-Object { $_.Kind -ne 'SOBR' -and $_.CapacityBytes -and $_.UsedByt
 ## What the Export Leaves Out
 
 - **Backups held on tape**, including the `<job> on Tape` backups VBR doesn't flag as tape. They're left out of every file; the log counts them.
-- **NAS (file share and object storage) restore points, and NAS bytes outside the backup's repository** (a long-term repository, a metadata cache). NAS backups and their shares are in `Backups_*.csv`; the rest is still to come ([#51](https://github.com/comnam90/vbr-backup-inventory/issues/51)).
+- **NAS (file share and object storage) restore points.** NAS backups and their shares are in `Backups_*.csv`, and their bytes on each repository in `NasStorage_*.csv`; the points are still to come ([#51](https://github.com/comnam90/vbr-backup-inventory/issues/51)).
 - **The size and files of a locked backup**, until its password is entered.
 - **Restore points of application plug-in backups**: VBR won't list them. Their files are in `StorageFiles_*.csv`.
 - **Snapshot sizes of an Application Backup Repository**: its restore points read size 0.

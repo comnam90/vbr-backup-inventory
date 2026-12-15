@@ -102,6 +102,7 @@ function Get-MockRun {
         Backups      = & $pick 'Backups' 'csv'
         StorageFiles = & $pick 'StorageFiles' 'csv'
         BackupServer = & $pick 'BackupServer' 'csv'
+        NasStorage   = & $pick 'NasStorage' 'csv'
         Log          = & $pick 'Log' 'txt'
         Probe        = & $pick 'Probe' 'txt'
     }
@@ -116,6 +117,7 @@ function Get-MockRun {
         Backups      = & $read $files.Backups
         StorageFiles = & $read $files.StorageFiles
         BackupServer = & $read $files.BackupServer
+        NasStorage   = & $read $files.NasStorage
         Log          = if ($files.Log) { @(Get-Content -Path $files.Log) } else { @() }
         Probe        = if ($files.Probe) { [System.IO.File]::ReadAllText($files.Probe) } else { '' }
         Calls        = if (Test-Path "$Folder.calls.txt") { @(Get-Content -Path "$Folder.calls.txt") } else { @() }
