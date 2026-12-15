@@ -2339,8 +2339,9 @@ function Add-NasStorageRows {
 #                           machine would use the wrong clock when that machine is remote.
 #   IsEncrypted             the NAS backup's IsEncrypted.
 # The CNasBackupPoint objects come from one CNasBackup.GetNasPoints() call per share, joined to the
-# cmdlet's points on Id; never one call per point, since chains run to thousands. GetNasPoints() and
-# the Id join are mock-tested only (TBC on a lab). A point the bulk read misses, or a share whose
+# cmdlet's points on Id; never one call per point, since chains run to thousands. On 13.2.0.193
+# GetNasPoints() returned every point and each joined on Id, and Info.CreationTimeUtc read Kind Utc;
+# its cost on a chain of thousands is TBC. A point the bulk read misses, or a share whose
 # lookup threw, keeps those columns empty. A NAS point has no file and no size of its own, so the
 # storage, size, ratio and tier columns stay empty.
 function Add-NasPointRows {

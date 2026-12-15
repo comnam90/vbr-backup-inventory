@@ -44,8 +44,8 @@ function Add-MockNasBackupEntry {
 
 # GetNasPoints() lists per CNasBackup Id; Add-MockNasPoint fills them. The helpers below read
 # $shareIds, $nasPointLists and $cacheRepoId from this file, so they stay here, not in MockHelpers.
-# GetNasPoints() is untested on a lab (TBC); the CNasBackupPoint.Info fields are as on 13.1.2.57 and
-# 13.2.0.193.
+# GetNasPoints() returned every point of each share on 13.2.0.193; the CNasBackupPoint.Info fields
+# are as on 13.1.2.57 and 13.2.0.193.
 $nasPointLists = @{}
 
 # A CNasBackup with a short-term part: sizes in bytes, extents naming repositories, and the bytes
@@ -82,7 +82,7 @@ function New-MockNasBackup {
 # both CNasBackupPoint.Get and its CNasBackup's GetNasPoints). -NasBackup $null: GetByNasPointId
 # throws. -NotInBulk: GetNasPoints() leaves it out. -UnspecifiedKind: Info's UTC times carry Kind
 # Unspecified, which the collector must read as UTC, not through the test machine's clock (the
-# Kind the SDK returns is TBC on a lab).
+# SDK returned Kind Utc on 13.2.0.193; Unspecified is kept as a guard for other builds).
 function Add-MockNasPoint {
     param([string]$Id, [string]$BackupId, [string]$Share, [string]$When, [string]$Type, [long]$Protected,
         $NasBackup, [string]$GfsPeriod = 'None', [string]$ImmutableTillUtc, [switch]$NotInBulk, [switch]$UnspecifiedKind)
