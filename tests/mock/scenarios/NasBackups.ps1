@@ -80,19 +80,24 @@ function New-MockNasBackup {
 
 # A point: the cmdlet's VBRNASBackupRestorePoint and the SDK's CNasBackupPoint (one instance, for
 # both CNasBackupPoint.Get and its CNasBackup's GetNasPoints). -NasBackup $null: GetByNasPointId
-# throws. -NotInBulk: GetNasPoints() leaves it out.
+# throws. -NotInBulk: GetNasPoints() leaves it out. -UnspecifiedKind: Info's UTC times carry Kind
+# Unspecified, which the collector must read as UTC, not through the test machine's clock (the
+# Kind the SDK returns is TBC on a lab).
 function Add-MockNasPoint {
     param([string]$Id, [string]$BackupId, [string]$Share, [string]$When, [string]$Type, [long]$Protected,
-        $NasBackup, [string]$GfsPeriod = 'None', [string]$ImmutableTillUtc, [switch]$NotInBulk)
+        $NasBackup, [string]$GfsPeriod = 'None', [string]$ImmutableTillUtc, [switch]$NotInBulk, [switch]$UnspecifiedKind)
     $localTime = [datetime]$When
+    $utcKind = if ($UnspecifiedKind) { [System.DateTimeKind]::Unspecified } else { [System.DateTimeKind]::Utc }
+    $immutable = ConvertTo-MockUtc $ImmutableTillUtc
+    if ($UnspecifiedKind -and $null -ne $immutable) { $immutable = [datetime]::SpecifyKind($immutable, $utcKind) }
     $global:MockVbr.UnstructuredPoints.Add((New-MockObject ([ordered]@{
         Id = [guid]$Id; ServerName = $Share; ServerId = [guid]$shareIds[$Share]; CreationTime = $localTime
         Type = $Type; IsComplete = $true; BackupId = [guid]$BackupId })))
     $cbId = $null; if ($null -ne $NasBackup) { $cbId = $NasBackup.Id }
     $cp = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject][ordered]@{
         Id = [guid]$Id; NasBackupId = $cbId; CreationTime = $localTime
-        CreationTimeUtc = [datetime]::SpecifyKind($localTime.AddHours(3).AddMinutes(17), [System.DateTimeKind]::Utc)
-        IsConsistent = $true; ProtectedSize = $Protected; ImmutableTillUtc = (ConvertTo-MockUtc $ImmutableTillUtc); GfsPeriod = $GfsPeriod } })
+        CreationTimeUtc = [datetime]::SpecifyKind($localTime.AddHours(3).AddMinutes(17), $utcKind)
+        IsConsistent = $true; ProtectedSize = $Protected; ImmutableTillUtc = $immutable; GfsPeriod = $GfsPeriod } })
     [MockVbr.Store]::NasPointById[$Id] = $cp
     if ($null -eq $NasBackup) { [void][MockVbr.Store]::NasBackupThrows.Add($Id); return }
     [MockVbr.Store]::NasBackupByPointId[$Id] = $NasBackup
@@ -125,7 +130,7 @@ Add-MockNasBackupEntry $archiveBkId 'NAS-Archive-01' $archiveJobId '2026-10-05T0
 $cnasArchive = New-MockNasBackup -Id 'e4600000-0000-0000-0000-000000000033' -DataSize 3000000000 -MetaSize 500000000 `
     -ExtentRepoIds @($archiveRepoId, $cacheRepoId) -SizeByRepo @{ $archiveRepoId = 3400000000; $cacheRepoId = 60000000 }
 Add-MockNasPoint 'e4600000-0000-0000-0000-000000000034' $archiveBkId '\\nas-02\share-c' '2026-11-02T01:00:00' 'Full' 6000000000 $cnasArchive -ImmutableTillUtc '2026-11-09T01:00:00Z'
-Add-MockNasPoint 'e4600000-0000-0000-0000-000000000035' $archiveBkId '\\nas-02\share-c' '2026-11-04T01:00:00' 'Incremental' 6000000000 $cnasArchive -ImmutableTillUtc '2099-01-01T00:00:00Z'
+Add-MockNasPoint 'e4600000-0000-0000-0000-000000000035' $archiveBkId '\\nas-02\share-c' '2026-11-04T01:00:00' 'Incremental' 6000000000 $cnasArchive -ImmutableTillUtc '2099-01-01T00:00:00Z' -UnspecifiedKind
 
 # NAS-Copy-Orphan-01: an orphaned copy of share-a, its data on its cache repository.
 $orphanBkId = 'e4600000-0000-0000-0000-000000000041'
