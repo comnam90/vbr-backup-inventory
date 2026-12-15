@@ -98,6 +98,20 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 - **`CBackup.VmCount`** is the backup's workload count, and 0 on an empty backup. (13.1.2.57, 13.2.0.193)
 - **A child's own job link can disagree with its parent's.** A `VmbApiPolicyTempJob` child read retention source `None` under an `Unknown` parent, and an `EpAgentManagement` child `FormerJob` under a `Job` parent (13.2.0.193). So `Backups_*.csv` copies retention, its source and the policy columns from the top-level ancestor (walking `ParentBackupId`), not from the child's own context.
 
+## NAS Backups
+
+NAS (file share and object storage) backups have no rows yet (#46); these facts come from the probe section `NAS backups (#46)`.
+
+- **`Get-VBRBackup` lists no NAS backup,** and the restore point sweep returns none of their points. `Get-VBRUnstructuredBackup` lists them (`VBRNASBackup` for file shares, `VBRUnstructuredBackup` for object storage), and `Get-VBRUnstructuredBackupRestorePoint` with no parameter returned every point that `-Backup` returned backup by backup. (13.1.2.57, 13.2.0.193)
+- **A point (`VBRNASBackupRestorePoint`) carries `Id`, `BackupId` (the `Get-VBRUnstructuredBackup` Id), `ServerName` and `ServerId` (the share or bucket), `CreationTime`, `Type` and `IsComplete`.** No size and no repository. (13.1.2.57, 13.2.0.193)
+- **Each share or bucket has its own `CNasBackup`,** found with `[Veeam.Backup.Core.CNasBackup]::GetByNasPointId(point Id)`; its `Info.BackupId` is the `Get-VBRUnstructuredBackup` Id. An object storage backup of two buckets had two. (13.1.2.57, 13.2.0.193)
+- **Short-term size is per `CNasBackup`, not per point.** `GetNasBackupShortTerm().Info.DataSize` and `.MetaSize` read the same from the newest and the oldest point of every share with more than one point. So sum them once per distinct `CNasBackup`, never across points. `[Veeam.Backup.Core.CNasBackupPoint]::Get(point Id).Info.ProtectedSize` varies by point: it's the source size at that point. (13.1.2.57, 13.2.0.193)
+- **That size doesn't match the console yet (TBC).** For one backup it read about 2% under the console's figure, by about its own `MetaSize`. The short-term part's `GetNasBackupTermExtentInfo()` returned two items on that backup and one or none on others, and `CNasBackup.GetSizeByRepository(Guid)` exists; the probe now reads both. (13.2.0.193)
+- **No part carries a repository Id:** `RepositoryId` is empty on `CNasBackup`, its `Info` and its short-term part. `CNasBackup.FindCacheRepositoryId()` returned one repository for every backup on a server, the one to Vault Archive included, so it names the metadata cache, not the target. A NAS job's target is its `Get-VBRUnstructuredBackupJob` `ShortTermBackupRepository`; a NAS copy job's is `CBackupJob.TargetRepositoryId`. (13.2.0.193)
+- **A NAS backup copy is its own backup,** with `JobType` `NasBackupCopy` on its job. A copy whose job is gone has `JobId` `Guid.Empty`. (13.2.0.193)
+- **A backup straight to a Vault Archive repository has a short-term part, stored on the archive repository;** it has no long-term part. (13.2.0.193)
+- **Long-term parts are untested (TBC).** `GetNasBackupLongTerm()` throws "Nas backup long term with nas backup id ... is not found" where there is none; `FindNasBackupLongTerm()` returns null. `HasAnyLongPoint()` was False on every backup, including those whose job has a long-term repository set. (13.1.2.57, 13.2.0.193)
+
 ## Job Settings
 
 - **Retention on the `CBackupJob` option tree:** `Options.BackupStorageOptions`, `BackupStorageOptions` and `GetOptions().BackupStorageOptions` hold identical values for every job type (13.1.2.57, 13.2.0.193):

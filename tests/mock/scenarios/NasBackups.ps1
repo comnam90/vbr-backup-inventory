@@ -1,16 +1,18 @@
 # NAS backups (#46): Get-VBRBackup and the restore point sweep don't return them; the probe reads
 # them through Get-VBRUnstructuredBackup, Get-VBRUnstructuredBackupRestorePoint and the SDK classes
-# vHC uses (CNasBackup, CNasBackupPoint). Synthetic, shaped from what vHC reads: no lab has
-# confirmed the shape yet. Share names are made up.
-#   - NAS-Backup-01, from Job-NAS-01: two shares. share-a has 3 points that all resolve to the
-#     same CNasBackup, so they read one short-term size; share-b's point throws in
+# vHC uses (CNasBackup, CNasBackupPoint). Shaped as on 13.1.2.57 and 13.2.0.193: one CNasBackup per
+# share, whose short-term DataSize and MetaSize read the same from every point; no part carries a
+# RepositoryId; GetNasBackupLongTerm() throws "not found" where FindNasBackupLongTerm() returns
+# null. Ids, names and sizes are synthetic.
+#   - NAS-Backup-01, from Job-NAS-01: two shares. share-a has 3 points; share-b's point throws in
 #     GetByNasPointId, as vHC saw for a share whose repository is gone.
 #   - NAS-Copy-01: a job no job source lists, and no points.
 #   - NAS-Archive-01, from Job-NAS-Archive-01, straight to a Vault Archive repository that only
-#     CBackupRepository.Get finds: its CNasBackup has no short-term part, only a long-term one.
+#     CBackupRepository.Get finds: a short-term part on the archive repository, with two extents.
 $nasBackupId = 'e4600000-0000-0000-0000-000000000001'
 $nasCopyId   = 'e4600000-0000-0000-0000-000000000002'
 $nasCopyJob  = 'e4600000-0000-0000-0000-000000000003'
+$cacheRepoId = [string]$ids.RepoCopy   # the metadata cache repository FindCacheRepositoryId names
 $global:MockVbr.UnstructuredBackups.Add((New-MockObject ([ordered]@{
     Id = [guid]$nasBackupId; Name = 'NAS-Backup-01'; JobId = [guid]$ids.JobNas
     CreationTime = [datetime]'2026-10-01T01:00:00'; LastRestorePointCreationTime = [datetime]'2026-11-03T01:00:00'; IsEncrypted = $false })))
@@ -18,12 +20,25 @@ $global:MockVbr.UnstructuredBackups.Add((New-MockObject ([ordered]@{
     Id = [guid]$nasCopyId; Name = 'NAS-Copy-01'; JobId = [guid]$nasCopyJob
     CreationTime = [datetime]'2026-10-02T01:00:00'; LastRestorePointCreationTime = $null; IsEncrypted = $true })))
 
-# The CNasBackup share-a's points resolve to, with its short-term part (sizes in bytes).
-$shortTerm = New-MockObject ([ordered]@{ Info = [pscustomobject]@{ DataSize = 5000000000; MetaSize = 120000000 } })
-$cnas = New-MockObject ([ordered]@{ Id = [guid]'e4600000-0000-0000-0000-000000000010'; Info = [pscustomobject]@{ Name = 'share-a' } })
-Add-MockMethod $cnas 'GetNasBackupShortTerm' { $shortTerm }.GetNewClosure()
-Add-MockMethod $cnas 'GetNasBackupLongTerm' { $null }
+# A CNasBackup with a short-term part: sizes in bytes, extents naming repositories, and the bytes
+# GetSizeByRepository returns per repository Id (0 for any other).
+function New-MockNasBackup {
+    param([string]$Id, [long]$DataSize, [long]$MetaSize, [string[]]$ExtentRepoIds, [hashtable]$SizeByRepo)
+    $exts = @($ExtentRepoIds | ForEach-Object { New-MockObject ([ordered]@{ RepositoryId = [guid]$_ }) })
+    $st = New-MockObject ([ordered]@{ Info = [pscustomobject]@{ DataSize = $DataSize; MetaSize = $MetaSize } })
+    Add-MockMethod $st 'GetNasBackupTermExtentInfo' { $exts }.GetNewClosure()
+    $cb = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject]@{ BackupId = [guid]$Id } })
+    Add-MockMethod $cb 'GetNasBackupShortTerm' { $st }.GetNewClosure()
+    Add-MockMethod $cb 'FindNasBackupLongTerm' { $null }
+    Add-MockMethod $cb 'GetNasBackupLongTerm' { throw "Nas backup long term with nas backup id $($this.Id) is not found" }
+    $cache = $cacheRepoId
+    Add-MockMethod $cb 'FindCacheRepositoryId' { [guid]$cache }.GetNewClosure()
+    Add-MockMethod $cb 'GetSizeByRepository' { param($RepoId) $k = ([string]$RepoId).ToLowerInvariant(); if ($SizeByRepo.ContainsKey($k)) { [long]$SizeByRepo[$k] } else { [long]0 } }.GetNewClosure()
+    $cb
+}
 
+$cnas = New-MockNasBackup -Id 'e4600000-0000-0000-0000-000000000010' -DataSize 5000000000 -MetaSize 120000000 `
+    -ExtentRepoIds @([string]$ids.RepoLocal) -SizeByRepo @{ ([string]$ids.RepoLocal) = 5120000000; $cacheRepoId = 0 }
 $points = @(
     @{ Id = 'e4600000-0000-0000-0000-000000000021'; Share = '\\nas-01\share-a'; When = '2026-11-01T01:00:00'; Protected = 9000000000 }
     @{ Id = 'e4600000-0000-0000-0000-000000000022'; Share = '\\nas-01\share-a'; When = '2026-11-03T01:00:00'; Protected = 9100000000 }
@@ -51,11 +66,9 @@ $null = Add-MockTypedJob 'Get-VBRUnstructuredBackupJob' (New-MockObject ([ordere
     LongTermRetentionPeriodEnabled = $false; LongTermRetentionType = 'Yearly'; LongTermRetentionPeriod = 3 }))
 $global:MockVbr.UnstructuredBackups.Add((New-MockObject ([ordered]@{
     Id = [guid]$archiveBkId; Name = 'NAS-Archive-01'; JobId = [guid]$archiveJobId
-    CreationTime = [datetime]'2026-10-05T01:00:00'; LastRestorePointCreationTime = [datetime]'2026-11-04T01:00:00'; IsEncrypted = $false })))
-$longTerm = New-MockObject ([ordered]@{ RepositoryId = [guid]$archiveRepoId; Info = [pscustomobject]@{ DataSize = 4000000000; MetaSize = 780000000 } })
-$cnasArchive = New-MockObject ([ordered]@{ Id = [guid]'e4600000-0000-0000-0000-000000000033'; Info = [pscustomobject]@{ Name = 'share-c' } })
-Add-MockMethod $cnasArchive 'GetNasBackupShortTerm' { $null }
-Add-MockMethod $cnasArchive 'GetNasBackupLongTerm' { $longTerm }.GetNewClosure()
+    CreationTime = [datetime]'2026-10-05T01:00:00'; LastRestorePointCreationTime = [datetime]'2026-11-04T01:00:00'; IsEncrypted = $true })))
+$cnasArchive = New-MockNasBackup -Id 'e4600000-0000-0000-0000-000000000033' -DataSize 3000000000 -MetaSize 500000000 `
+    -ExtentRepoIds @($archiveRepoId, $cacheRepoId) -SizeByRepo @{ $archiveRepoId = 3400000000; $cacheRepoId = 60000000 }
 foreach ($a in @(@('e4600000-0000-0000-0000-000000000034', '2026-11-02T01:00:00'), @('e4600000-0000-0000-0000-000000000035', '2026-11-04T01:00:00'))) {
     $global:MockVbr.UnstructuredPoints.Add((New-MockObject ([ordered]@{
         Id = [guid]$a[0]; ServerName = '\\nas-02\share-c'; CreationTime = [datetime]$a[1]; BackupId = [guid]$archiveBkId })))

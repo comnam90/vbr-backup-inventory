@@ -3252,7 +3252,12 @@ Invoke-ProbeSection 'NAS backups (#46)' {
     # and repository a backup belongs to, and whether a size read from a point is that point's or
     # the whole backup's. Sizes are read as vHC reads them, CNasBackup.GetByNasPointId(point Id)
     # .GetNasBackupShortTerm().Info (DataSize + MetaSize) and CNasBackupPoint.Get(point Id).Info
-    # .ProtectedSize, plus the long-term (archive) side vHC never reads, GetNasBackupLongTerm().
+    # .ProtectedSize, plus the long-term side vHC never reads, FindNasBackupLongTerm() (null where
+    # there is none; GetNasBackupLongTerm() throws "not found", 13.1.2.57 and 13.2.0.193).
+    # Round 2: the short-term size read under the console's figure for one backup (13.2.0.193), and
+    # no part carries a RepositoryId, so each share's newest point also reads
+    # GetSizeByRepository(Id) for every repository it might be on, and the samples dump the
+    # parts' GetNasBackupTermExtentInfo() items.
     # Every point is counted, but only the newest and oldest point of each share go through the
     # SDK: if both read the same short-term size, it's per backup and summing it across points
     # double counts. The full dumps go to the first backup of each kind (job type, and whether the
@@ -3268,12 +3273,19 @@ Invoke-ProbeSection 'NAS backups (#46)' {
     [void]$probe.AppendLine("==== NAS: Get-VBRUnstructuredBackup returned $nasBackupText; Get-VBRUnstructuredBackupRestorePoint (no -Backup) returned $nasPointText")
     $nasPattern = 'Term|Long|Archive|Copy|Size|Storage|Repositor|Point|Share|Server'
 
-    # A repository Id on an SDK object or its Info, with the name CBackupRepository.Get gives it.
+    # A repository's name: the collector's map first, then CBackupRepository.Get, with no row added.
+    $nasRepoName = {
+        param([string]$Id)
+        if (-not $Id) { return $null }
+        if ($repoById.ContainsKey($Id)) { return [string]$repoById[$Id].Name }
+        Get-Safe { [string][Veeam.Backup.Core.CBackupRepository]::Get([guid]$Id).Name }
+    }
+    # A repository Id on an SDK object or its Info, with its name.
     $nasRepoText = {
         param($Object)
         $rid = Get-Safe { $v = $Object.RepositoryId; if ($null -eq $v) { $v = $Object.Info.RepositoryId }; if ($null -ne $v) { [string]$v } }
         if (-not $rid) { return 'RepositoryId=' }
-        'RepositoryId={0} ({1})' -f $rid, (Get-Safe { [string][Veeam.Backup.Core.CBackupRepository]::Get([guid]$rid).Name })
+        'RepositoryId={0} ({1})' -f $rid, (& $nasRepoName $rid)
     }
     # A short-term or long-term part's DataSize + MetaSize, or $null when it can't be read.
     $nasPartBytes = {
@@ -3295,7 +3307,7 @@ Invoke-ProbeSection 'NAS backups (#46)' {
     # signatures and the results of the no-argument queries (-Dump skips the compact line, already
     # written by the call that found a new kind). Returns the point's kind and sizes.
     $nasPointSdk = {
-        param([string]$Label, $Point, [bool]$Dump)
+        param([string]$Label, $Point, [bool]$Dump, [string[]]$RepoIds)
         $pointId = Get-Safe { [guid][string]$Point.Id }
         $cb = $null; $cbError = $null
         try { $cb = [Veeam.Backup.Core.CNasBackup]::GetByNasPointId($pointId) } catch { $cbError = $_.Exception.Message }
@@ -3304,7 +3316,7 @@ Invoke-ProbeSection 'NAS backups (#46)' {
         $st = $null; $stError = $null; $lt = $null; $ltError = $null
         if ($null -ne $cb) {
             try { $st = $cb.GetNasBackupShortTerm() } catch { $stError = $_.Exception.Message }
-            try { $lt = $cb.GetNasBackupLongTerm() } catch { $ltError = $_.Exception.Message }
+            try { $lt = $cb.FindNasBackupLongTerm() } catch { $ltError = $_.Exception.Message }
         }
         $cbText = if ($cbError) { "GetByNasPointId threw: $cbError" } elseif ($null -eq $cb) { 'GetByNasPointId returned nothing' } else {
             'CNasBackup Id={0} [{1}] {2}' -f (Get-Safe { [string]$cb.Id }), (Get-Safe { $cb.GetType().FullName }), (& $nasRepoText $cb) }
@@ -3312,12 +3324,41 @@ Invoke-ProbeSection 'NAS backups (#46)' {
             'CNasBackupPoint ProtectedSize={0}' -f (Get-Safe { [string]$cp.Info.ProtectedSize }) }
         if (-not $Dump) { [void]$probe.AppendLine(('     {0} point {1} {2}: {3} | {4} | {5} | {6}' -f $Label, $pointId, (Get-Safe { ([datetime]$Point.CreationTime).ToString('s') }),
             $cbText, (& $nasPartText 'ShortTerm' $st $stError), (& $nasPartText 'LongTerm' $lt $ltError), $cpText)) }
+        if (-not $Dump -and $null -ne $cb -and $Label -eq 'newest') {
+            # Every repository this share might be on: the job's, the cache's, and any an extent names.
+            $ids = [System.Collections.Generic.List[string]]::new()
+            foreach ($rid in @($RepoIds) + @(Get-Safe { [string]$cb.FindCacheRepositoryId() })) { if ($rid -and $rid -ne [string][guid]::Empty -and -not $ids.Contains($rid)) { $ids.Add($rid) } }
+            foreach ($part in @($st, $lt)) {
+                foreach ($ext in @(Get-Safe { $part.GetNasBackupTermExtentInfo() })) {
+                    foreach ($pn in 'RepositoryId', 'ExtentId', 'BackupRepositoryId') {
+                        $rid = Get-Safe { $v = $ext.$pn; if ($null -eq $v) { $v = $ext.Info.$pn }; if ($null -ne $v) { [string]$v } }
+                        if ($rid -and $rid -ne [string][guid]::Empty -and -not $ids.Contains($rid)) { $ids.Add($rid) }
+                    }
+                }
+            }
+            $sizes = foreach ($rid in $ids) {
+                $sz = $null; $szError = $null
+                try { $sz = $cb.GetSizeByRepository([guid]$rid) } catch { $szError = $_.Exception.Message }
+                '{0} ({1})={2}' -f $rid, (& $nasRepoName $rid), $(if ($szError) { "threw: $szError" } else { [string]$sz })
+            }
+            [void]$probe.AppendLine("       GetSizeByRepository: $(@($sizes) -join '; ')")
+        }
         if ($Dump) {
             foreach ($part in @(@('CNasBackup', $cb), @('CNasBackup.Info', (Get-Safe { $cb.Info })), @('ShortTerm', $st), @('ShortTerm.Info', (Get-Safe { $st.Info })),
                     @('LongTerm', $lt), @('LongTerm.Info', (Get-Safe { $lt.Info })), @('CNasBackupPoint', $cp), @('CNasBackupPoint.Info', (Get-Safe { $cp.Info })))) {
                 if ($null -eq $part[1]) { continue }
                 [void]$probe.AppendLine("-- $($part[0]) ($(Get-Safe { $part[1].GetType().FullName }))")
                 [void]$probe.AppendLine((Get-Safe { $part[1] | Format-ProbeDump }))
+            }
+            foreach ($part in @(@('ShortTerm', $st), @('LongTerm', $lt))) {
+                if ($null -eq $part[1]) { continue }
+                $exts = @(Get-Safe { $part[1].GetNasBackupTermExtentInfo() } | Where-Object { $null -ne $_ })
+                [void]$probe.AppendLine("-- $($part[0]).GetNasBackupTermExtentInfo(): $($exts.Count) items")
+                foreach ($ext in ($exts | Select-Object -First 5)) {
+                    [void]$probe.AppendLine("-- extent ($(Get-Safe { $ext.GetType().FullName }))")
+                    [void]$probe.AppendLine((Get-Safe { $ext | Format-ProbeDump }))
+                    if ($null -ne (Get-Safe { $ext.Info })) { [void]$probe.AppendLine((Get-Safe { $ext.Info | Format-ProbeDump })) }
+                }
             }
             foreach ($obj in @(@('CNasBackup', $cb), @('ShortTerm', $st), @('LongTerm', $lt))) {
                 if ($null -eq $obj[1]) { continue }
@@ -3348,18 +3389,22 @@ Invoke-ProbeSection 'NAS backups (#46)' {
         $nbJob = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$nbJobId) }
         $nbJobType = Get-Safe { [string]$nbJob.JobType }
         $nasJob = Get-Safe { $jobObjectsById[$nbJobId]['Get-VBRUnstructuredBackupJob'] }
+        # A NAS copy job's target is CBackupJob.TargetRepositoryId (13.2.0.193); the NAS job's own
+        # target is its ShortTermBackupRepository, as Jobs_*.csv reads it.
+        $nbTarget = Get-Safe { $v = $nbJob.Info.TargetRepositoryId; if ($null -eq $v) { $v = $nbJob.TargetRepositoryId }; if ($null -ne $v) { [string]$v } }
+        $nbRepoIds = @(@($nbTarget, (Get-Safe { [string]$nasJob.ShortTermBackupRepository.Id }), (Get-Safe { [string]$nasJob.LongTermBackupRepository.Id })) | Where-Object { $_ })
         $points = @(); $pointsError = $null
         try { $points = @(Get-VBRUnstructuredBackupRestorePoint -Backup $nb -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) } catch { $pointsError = $_.Exception.Message }
         $nasPointSum += $points.Count
         $shares = @($points | Group-Object { [string](Get-Safe { $_.ServerName }) })
         $pointsText = if ($pointsError) { "points unreadable: $pointsError" } else { "points=$($points.Count) shares=$($shares.Count)" }
-        [void]$probe.AppendLine(('== NAS backup Id={0} Name={1} [{2}] JobId={3} inJobs={4} JobType={5} JobName={6} ShortTermRepository={7} ({8}) LongTermRepository={9} ({10}) IsEncrypted={11} CreationTime={12} LastRestorePointCreationTime={13} listedByGetVBRBackup={14} | {15}' -f
+        [void]$probe.AppendLine(('== NAS backup Id={0} Name={1} [{2}] JobId={3} inJobs={4} JobType={5} JobName={6} ShortTermRepository={7} ({8}) LongTermRepository={9} ({10}) JobTargetRepositoryId={16} ({17}) IsEncrypted={11} CreationTime={12} LastRestorePointCreationTime={13} listedByGetVBRBackup={14} | {15}' -f
             $nbId, (Get-Safe { [string]$nb.Name }), (Get-Safe { $nb.GetType().FullName }), $nbJobId,
             ($nbJobId -and $jobObjectsById.ContainsKey($nbJobId)), $nbJobType, (Get-Safe { [string]$nbJob.Name }),
             (Get-Safe { [string]$nasJob.ShortTermBackupRepository.Name }), (Get-Safe { [string]$nasJob.ShortTermBackupRepository.Id }),
             (Get-Safe { [string]$nasJob.LongTermBackupRepository.Name }), (Get-Safe { [string]$nasJob.LongTermBackupRepository.Id }),
             (Get-Safe { [string]$nb.IsEncrypted }), (Get-Safe { ([datetime]$nb.CreationTime).ToString('s') }), (Get-Safe { ([datetime]$nb.LastRestorePointCreationTime).ToString('s') }),
-            ($nbId -and $nasListed.ContainsKey($nbId)), $pointsText))
+            ($nbId -and $nasListed.ContainsKey($nbId)), $pointsText, $nbTarget, (& $nasRepoName $nbTarget)))
         if ($points.Count -eq 0 -and -not $nasKinds.ContainsKey("$nbJobType|no points")) {
             $nasKinds["$nbJobType|no points"] = $true
             [void]$probe.AppendLine("-- sample of kind [$nbJobType|no points]")
@@ -3370,7 +3415,7 @@ Invoke-ProbeSection 'NAS backups (#46)' {
         foreach ($share in ($shares | Select-Object -First 20)) {
             $sorted = @($share.Group | Sort-Object { Get-Safe { [datetime]$_.CreationTime } })
             [void]$probe.AppendLine(("   share '{0}': {1} points" -f $share.Name, $share.Count))
-            $r = Get-Safe { & $nasPointSdk 'newest' $sorted[-1] $false }
+            $r = Get-Safe { & $nasPointSdk 'newest' $sorted[-1] $false $nbRepoIds }
             if ($null -eq $r) { continue }
             $kind = "$nbJobType|$($r.Kind)"
             if (-not $nasKinds.ContainsKey($kind)) {
