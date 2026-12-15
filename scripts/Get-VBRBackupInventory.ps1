@@ -200,10 +200,13 @@ function Format-ProbeDump {
 # log, and the rest of the probe (and the CSVs, already written) are unaffected.
 function Invoke-ProbeSection {
     param([string]$Name, [scriptblock]$Script)
+    $started = Get-Date
     try { & $Script } catch {
         [void]$probe.AppendLine("==== Probe section '$Name' failed: $($_.Exception.Message)")
         Write-Log "Probe section '$Name' failed: $($_.Exception.Message)" 'WARNING'
     }
+    # Each section's time goes to the log, so a slow one can be found from a run's zip.
+    Write-Log ("Probe section '{0}' took {1:N1}s." -f $Name, ((Get-Date) - $started).TotalSeconds)
 }
 
 #region Connect
@@ -2654,10 +2657,17 @@ foreach ($r in $rows) {
 }
 
 $osRows = [System.Collections.Generic.List[object]]::new()
+# Per tier, the point count and the first two raw points, for the probe dump: it used to read
+# every point again with -CapacityTier and -ArchiveTier, which gave the same counts (13.1.2.57, 13.2.0.193).
+$osPointSamples = [ordered]@{}
+$osPointsError = $null
 try {
     foreach ($p in @(Get-VBRSOBRObjectStorageRestorePoint -WarningAction SilentlyContinue)) {
         if ($null -eq $p) { continue }
         $tier  = if (Get-Safe { $p.IsArchive }) { 'Archive' } elseif (Get-Safe { $p.IsCapacity }) { 'Capacity' } else { 'Unknown' }
+        if (-not $osPointSamples.Contains($tier)) { $osPointSamples[$tier] = @{ N = 0; Points = [System.Collections.Generic.List[object]]::new() } }
+        $osPointSamples[$tier].N++
+        if ($osPointSamples[$tier].Points.Count -lt 2) { $osPointSamples[$tier].Points.Add($p) }
         $bid   = Get-Safe { [string]$p.BackupId }
         $osb   = if ($bid -and $osBackupById.ContainsKey($bid)) { $osBackupById[$bid] } else { $null }
         # VBR 13.1 returns JobId = all zeros on these backups; treat that as missing.
@@ -2707,6 +2717,7 @@ try {
         })
     }
 } catch {
+    $osPointsError = $_.Exception.Message
     Write-Log "Get-VBRSOBRObjectStorageRestorePoint failed (not available in this VBR version?): $($_.Exception.Message)" 'WARNING'
 }
 Export-InventoryCsv $osRows $osCsv @('VbrServer', 'Tier', 'JobName', 'JobId', 'RepositoryName', 'SobrName', 'MatchedRestorePointId', 'RepositoryId', 'BackupId', 'WorkloadName', 'ObjectId', 'Id', 'CreationTimeUtc', 'PointType', 'IsCorrupted')
@@ -2724,6 +2735,8 @@ Write-Log "Mapped $($repoRows.Count) repositories/extents."
 # Raw property dumps of a few sample points, so the tier flags and timestamps can be
 # checked by hand against this environment. Also lists what Veeam reports as stored
 # on capacity/archive extents via the documented cmdlet, for cross-checking counts.
+Write-Log 'Writing the probe dump.'
+$probeStarted = Get-Date
 $probe = [System.Text.StringBuilder]::new()
 [void]$probe.AppendLine("VBR build: $vbrVersion")
 # Spec #27: which restore point path ran, and what the tape exclusion read.
@@ -2739,12 +2752,16 @@ foreach ($key in $probeSamples.Keys) {
     [void]$probe.AppendLine('-- Storage')
     [void]$probe.AppendLine(($s.Storage | Format-ProbeDump))
 }
-foreach ($tier in 'CapacityTier', 'ArchiveTier') {
-    $args2 = @{ $tier = $true; WarningAction = 'SilentlyContinue' }
-    $objPoints = @(Get-Safe { Get-VBRSOBRObjectStorageRestorePoint @args2 })
-    [void]$probe.AppendLine("==== Get-VBRSOBRObjectStorageRestorePoint -$tier : $($objPoints.Count) points")
-    if ($objPoints.Count -gt 0) {
-        [void]$probe.AppendLine(($objPoints | Select-Object -First 2 | Format-ProbeDump))
+# Taken from the capacity/archive read above rather than read again: its cost grows with the
+# points held in object storage.
+if ($osPointsError) { [void]$probe.AppendLine("==== Get-VBRSOBRObjectStorageRestorePoint failed: $osPointsError") }
+foreach ($tier in @('Capacity', 'Archive') + @($osPointSamples.Keys | Where-Object { $_ -notin 'Capacity', 'Archive' })) {
+    $tierSample = $osPointSamples[$tier]
+    $tierCount = if ($tierSample) { $tierSample.N } else { 0 }
+    [void]$probe.AppendLine("==== Get-VBRSOBRObjectStorageRestorePoint, Tier $tier : $tierCount points")
+    if ($tierCount -gt 0) {
+        [void]$probe.AppendLine('-- Get-VBRSOBRObjectStorageRestorePoint')
+        [void]$probe.AppendLine(($tierSample.Points | Format-ProbeDump))
     }
 }
 # Raw backup objects, one per job type and link state: shows whether an explicit
@@ -3698,6 +3715,7 @@ Invoke-ProbeSection 'Backup server OS (#24)' {
     }
 }
 Set-Content -Path $probeTxt -Value $probe.ToString() -Encoding UTF8
+Write-Log ("Probe dump written in {0:N1}s." -f ((Get-Date) - $probeStarted).TotalSeconds)
 #endregion
 
 $summary = $rows | Group-Object RepositoryName | ForEach-Object {
