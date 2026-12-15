@@ -16,7 +16,9 @@
       3. The assertion files (tests/mock/asserts/*.ps1), one per output area, check the files
          the run wrote. The log may hold only the warnings a scenario expects, and no command
          may be missing: the collector's Get-Safe helper swallows errors, so a missing stub or
-         property otherwise passes silently as an empty cell.
+         property otherwise passes silently as an empty cell. An assert file sees $run from
+         Get-MockRun (tests/mock/Assert.ps1): $run.Rp, $run.Backups and the like are parsed
+         rows, $run.Files.Rp and the like are path strings.
       4. Compare-VBRBackupInventory and Measure-VBRSizingInput run on the mock output and on
          tests/fixtures/old-format, an export from the collector before issue #27. Every
          column of the old-format files must still be in the new files, in the same order.
@@ -377,6 +379,18 @@ $rootOut = Join-Path $work 'rules-psscriptroot.console.txt'
 Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1') @('-Root', $rootRules) $rootOut) 'the rules check exits 1 on $PSScriptRoot in a script parameter default'
 $rootFlagged = @([regex]::Matches((Get-Content $rootOut -Raw), 'tools/Default\.ps1:(\d+): \$PSScriptRoot in a parameter default') | ForEach-Object { [int]$_.Groups[1].Value })
 Assert-Equal @(1) $rootFlagged 'it flags the script parameter default only, not the body or a function''s parameter'
+# A literal -NoTypeInformation warns as obsolete on PowerShell 7 (retro on #56); a 5.1-only splat doesn't.
+$noTypeRules = Join-Path $work 'fake-rules-root-notype'
+New-Item -ItemType Directory -Path (Join-Path $noTypeRules 'scripts'), (Join-Path $noTypeRules 'tools') -Force | Out-Null
+Set-Content -Path (Join-Path $noTypeRules 'tools/Csv.ps1') -Value @(
+    '$rows | Export-Csv -Path a.csv -NoTypeInformation'
+    '$text = $rows | ConvertTo-Csv -NoTypeInformation'
+    '$csvArgs = @{ Encoding = ''UTF8'' }; if ($PSVersionTable.PSVersion.Major -lt 6) { $csvArgs.NoTypeInformation = $true }'
+    '$rows | Export-Csv -Path b.csv @csvArgs')
+$noTypeOut = Join-Path $work 'rules-notype.console.txt'
+Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1') @('-Root', $noTypeRules) $noTypeOut) 'the rules check exits 1 on a literal -NoTypeInformation'
+$noTypeFlagged = @([regex]::Matches((Get-Content $noTypeOut -Raw), 'tools/Csv\.ps1:(\d+): literal -NoTypeInformation') | ForEach-Object { [int]$_.Groups[1].Value })
+Assert-Equal @(1, 2) $noTypeFlagged 'it flags Export-Csv and ConvertTo-Csv, not a 5.1-only splat'
 #endregion
 
 $failed = Complete-Asserts

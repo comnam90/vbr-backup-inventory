@@ -1,5 +1,7 @@
 # The lab-run tools on a run with NAS backups (#53), scenario tests/mock/scenarios/NasBackups.ps1.
 # Runs inside tests/Test-Collector.ps1 with $out (this scenario's output folder) and $work.
+$nasCsvArgs = @{ Encoding = 'UTF8' }
+if ($PSVersionTable.PSVersion.Major -lt 6) { $nasCsvArgs.NoTypeInformation = $true }
 $joins = Join-Path $work 'nas-joins.console.txt'
 Assert-Equal 0 (Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $out) $joins) 'Test-ProbeRunJoins exits 0 on the NAS run'
 $jt = Get-Content $joins -Raw
@@ -23,7 +25,7 @@ $nasParentIds = @($rows | Where-Object { -not $_.ParentBackupId -and $_.JobType 
 $unsizedParents = @($rows | Where-Object { $nasParentIds -contains $_.ParentBackupId -and -not $_.BackupSizeBytes } | ForEach-Object { $_.ParentBackupId })
 $share = @($rows | Where-Object { $nasParentIds -contains $_.ParentBackupId -and $unsizedParents -notcontains $_.ParentBackupId })[0]
 $share.BackupSizeBytes = [string]([long]$share.BackupSizeBytes + 1)
-$rows | Export-Csv -LiteralPath $backupsCsv -NoTypeInformation -Encoding UTF8
+$rows | Export-Csv -LiteralPath $backupsCsv @nasCsvArgs
 $cmpPlain = Join-Path $work 'nas-compare-mutated.console.txt'
 [void](Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $out, '-After', $mutated) $cmpPlain)
 Assert-True ((Get-Content $cmpPlain -Raw) -match 'Compare-ProbeRun: 0 row difference') 'Compare-ProbeRun leaves a size change out by default'
@@ -49,7 +51,7 @@ if ($run.Files.NasStorage) {
     $nsRows = @(Import-Csv -LiteralPath $nsCsv)
     $nsRows[0].ShareBackupId = 'e4600000-0000-0000-0000-0000000fffff'
     $nsRows[0].RepositoryId = 'e4600000-0000-0000-0000-0000000ffffe'
-    $nsRows | Export-Csv -LiteralPath $nsCsv -NoTypeInformation -Encoding UTF8
+    $nsRows | Export-Csv -LiteralPath $nsCsv @nasCsvArgs
     $nsJoins = Join-Path $work 'nas-storage-joins-mutated.console.txt'
     [void](Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $nsMutated) $nsJoins)
     $nj = Get-Content $nsJoins -Raw
@@ -72,7 +74,7 @@ if ($run.Files.NasStorage) {
     $sizeRow = @($nsProbeRows | Where-Object { $_.Role -eq 'Target;Cache;Extent' })[0]
     $sizeRow.Bytes = [string]([long]$sizeRow.Bytes + 1)
     $nsProbeRows = @($nsProbeRows | Where-Object { $_.Role -ne 'Cache;Extent' })
-    $nsProbeRows | Export-Csv -LiteralPath $nsProbeCsv -NoTypeInformation -Encoding UTF8
+    $nsProbeRows | Export-Csv -LiteralPath $nsProbeCsv @nasCsvArgs
     $nsProbeOut = Join-Path $work 'nas-storage-probe-mutated.console.txt'
     [void](Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $nsProbeMut) $nsProbeOut)
     $np = Get-Content $nsProbeOut -Raw
@@ -89,14 +91,14 @@ if ($run.Files.NasStorage) {
     $nsOrderCsv = @(Get-ChildItem -LiteralPath $nsOrder -Filter 'NasStorage_*.csv')[0].FullName
     $nsOrderRows = @(Import-Csv -LiteralPath $nsOrderCsv)
     [array]::Reverse($nsOrderRows)
-    $nsOrderRows | Export-Csv -LiteralPath $nsOrderCsv -NoTypeInformation -Encoding UTF8
+    $nsOrderRows | Export-Csv -LiteralPath $nsOrderCsv @nasCsvArgs
     $cmpOrder = Join-Path $work 'nas-storage-reordered.console.txt'
     [void](Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $out, '-After', $nsOrder, '-IncludeVolatile') $cmpOrder)
     $co = Get-Content $cmpOrder -Raw
     Assert-True ($co -match 'NasStorage: 7 -> 7 rows; 0 changed, 0 added, 0 removed \(key ShareBackupId\+RepositoryId\)') 'Compare-ProbeRun pairs reordered NasStorage rows on share and repository'
     Assert-True ($co -match 'Compare-ProbeRun: 0 row difference') 'reordered NasStorage rows are no difference'
     $nsOrderRows[0].Role = 'Target'
-    $nsOrderRows | Export-Csv -LiteralPath $nsOrderCsv -NoTypeInformation -Encoding UTF8
+    $nsOrderRows | Export-Csv -LiteralPath $nsOrderCsv @nasCsvArgs
     $cmpRole = Join-Path $work 'nas-storage-role.console.txt'
     [void](Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $out, '-After', $nsOrder, '-IncludeVolatile') $cmpRole)
     Assert-True ((Get-Content $cmpRole -Raw) -match 'NasStorage: 7 -> 7 rows; 1 changed') 'a changed NasStorage role is one changed row'
@@ -120,7 +122,7 @@ $rpRows = @(Import-Csv -LiteralPath $rpCsv)
 @($rpRows | Where-Object { $_.RestorePointId -eq 'e4600000-0000-0000-0000-000000000035' })[0].IsImmutable = 'False'
 @($rpRows | Where-Object { $_.RestorePointId -eq 'e4600000-0000-0000-0000-000000000063' })[0].RepositoryName = 'Repo-Local-01'
 $rpRows = @($rpRows | Where-Object { $_.RestorePointId -ne 'e4600000-0000-0000-0000-000000000023' })
-$rpRows | Export-Csv -LiteralPath $rpCsv -NoTypeInformation -Encoding UTF8
+$rpRows | Export-Csv -LiteralPath $rpCsv @nasCsvArgs
 $rpMutOut = Join-Path $work 'nas-points-mutated.console.txt'
 [void](Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $rpMut) $rpMutOut)
 $pm = Get-Content $rpMutOut -Raw
