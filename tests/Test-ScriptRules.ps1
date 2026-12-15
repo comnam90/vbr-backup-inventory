@@ -10,6 +10,8 @@
         which unrolls a one-item array to the lone item; see the rule for why
       - reads no $PSScriptRoot in its own parameter defaults, where Windows PowerShell 5.1
         leaves it empty under -File
+      - passes no literal -NoTypeInformation to Export-Csv or ConvertTo-Csv (collector exempt):
+        PowerShell 7 warns it is obsolete, so it is set only on 5.1, through a splat
 
     The collector (Get-VBRBackupInventory.ps1) only:
       - calls VBR cmdlets with the Get- verb, plus Connect-VBRServer
@@ -162,6 +164,20 @@ foreach ($file in $files) {
             if ($prm.DefaultValue -and $prm.DefaultValue.Find({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq 'PSScriptRoot' }, $true)) {
                 $violations.Add("${rel}:$($prm.Extent.StartLineNumber): `$PSScriptRoot in a parameter default, which is empty on Windows PowerShell 5.1 under -File; set the default in the body")
             }
+        }
+    }
+
+    # No literal -NoTypeInformation outside the collector: PowerShell 7 warns it is obsolete, and
+    # the warnings fill every test run's output (retro on #56). Set it only on 5.1, as in
+    # Compare-VBRBackupInventory.ps1: if ($PSVersionTable.PSVersion.Major -lt 6) { $csvArgs.NoTypeInformation = $true }
+    if ($file.Name -ne $collectorName) {
+        $noType = $ast.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('Export-Csv', 'ConvertTo-Csv') -and
+                @($n.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'NoTypeInformation' }).Count -gt 0
+        }, $true)
+        foreach ($c in $noType) {
+            $violations.Add("${rel}:$($c.Extent.StartLineNumber): literal -NoTypeInformation, which warns as obsolete on PowerShell 7; add it to a splat only when `$PSVersionTable.PSVersion.Major -lt 6")
         }
     }
 

@@ -23,7 +23,16 @@ $sizing = @(Get-ChildItem -Path $sizeOut -Filter 'Sizing_ByJob_*.csv' -ErrorActi
 Assert-Equal 1 $sizing.Count 'Measure writes Sizing_ByJob on NAS output'
 if ($sizing.Count -eq 1) {
     # The blank job is the orphaned NAS copy's point (empty JobType): it stays in, with no backup or data size.
-    Assert-Equal @('', 'Job-Agent-01', 'Job-AHV-01', 'Orphan-VM-Old', 'Total') @(Import-Csv $sizing[0].FullName | ForEach-Object Job) 'Sizing_ByJob has no NAS job, and keeps the orphaned NAS copy''s point'
+    $sizingRows = @(Import-Csv $sizing[0].FullName)
+    Assert-Equal @('', 'Job-Agent-01', 'Job-AHV-01', 'Orphan-VM-Old', 'Total') @($sizingRows | ForEach-Object Job) 'Sizing_ByJob has no NAS job, and keeps the orphaned NAS copy''s point'
+    # Its point (NAS-Copy-Gone-01, JobNotFound) has a source size but no backup or data size, so
+    # it adds to SourceSizeTB only, as the README says. Its 100 bytes round to 0 TB, so the inputs
+    # are pinned on the row Measure reads.
+    $orphanPoint = @($nasRows | Where-Object { $_.RepositoryName -eq 'Repo-Local-01' -and -not $_.JobType })
+    Assert-Equal @('e4600000-0000-0000-0000-000000000073') @($orphanPoint | ForEach-Object RestorePointId) 'mock data: one orphaned NAS copy point on Repo-Local-01'
+    Assert-Equal @('100', '', '') @($orphanPoint[0].SourceSizeBytes, $orphanPoint[0].BackupSizeBytes, $orphanPoint[0].DataSizeBytes) 'mock data: the orphaned point has a source size and no backup or data size'
+    $orphanRow = @($sizingRows | Where-Object { $_.Job -eq '' })[0]
+    Assert-Equal @('1', '0', '0') @($orphanRow.Workloads, $orphanRow.FullDataReadTB, $orphanRow.BackupOnDiskTB) 'the orphaned NAS copy''s point is sized with no backup or data size'
 } else { Get-Content $sizeConsole | Write-Host }
 
 # Measure on a repository holding only NAS points.
