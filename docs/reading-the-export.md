@@ -89,6 +89,19 @@ Copy-RMAN-to-Vault                         JobType PluginBackupCopyPolicy   Poin
 
 **Backups with no job**: the same shapes, with `JobLinkState` saying why there's no job. `NoJob`: imported, detached, or never had one (an Application Backup Repository's snapshots read `JobType` `ABRRescan`). `JobNotFound`: the job was deleted (orphaned). Retention for these is in `RetentionSource`: `None` (imported, never removed by background retention), `FormerJob` (detached, its job still exists) or `Unknown`.
 
+**NAS backup** (file share or object storage, JobType `NasBackup` or `NasBackupCopy`): a parent per backup and a child per share or bucket. NAS backups have no storage files, so `StorageFileCount` and the other file columns are empty; `BackupSizeBytes` is the console's Backup Size on the backup's repository, per share, and the parent's is the sum.
+
+```text
+Job-NAS-01                         JobType NasBackup     PointsRead Yes   BackupSizeBytes = sum of shares
+|-- \\nas-01\share-a                ParentBackupId = parent             BackupSizeBytes = share-a's
+`-- \\nas-01\share-b                ParentBackupId = parent             BackupSizeBytes = share-b's
+```
+
+- **The repository** is the job's target. A copy whose job is gone reads the repository that holds its data, as far as VBR names one; with neither, `RepositoryName` and the sizes are empty.
+- **A share that couldn't be read** keeps its row, keyed on the share's Id rather than its backup's, with an empty size; the parent's size is then empty too, and the log names the share.
+- **A copy protects the same share as its source**, so the same share name appears under both backups, each with its own `BackupId`.
+- **The size is on the backup's repository only.** Data a NAS job keeps on its long-term (archive) repository, and the metadata a backup straight to Vault Archive keeps on its cache repository, aren't in it.
+
 **Locked backup**: an imported encrypted backup still locked without its password. One thin row, `PointsRead` `Locked`, with only its name, ID and `RetentionSource` `None`. Its size isn't known and it has no files in `StorageFiles_*.csv`.
 
 ## Which File Has the Sizes
@@ -172,7 +185,7 @@ $repos | Where-Object { $_.Kind -ne 'SOBR' -and $_.CapacityBytes -and $_.UsedByt
 ## What the Export Leaves Out
 
 - **Backups held on tape**, including the `<job> on Tape` backups VBR doesn't flag as tape. They're left out of every file; the log counts them.
-- **NAS (file share and object storage) backups and their restore points.** Their jobs and target repositories are in `Jobs_*.csv`, but the backups aren't collected yet ([#46](https://github.com/comnam90/vbr-backup-inventory/issues/46)).
+- **NAS (file share and object storage) restore points, and NAS bytes outside the backup's repository** (a long-term repository, a metadata cache). NAS backups and their shares are in `Backups_*.csv`; the rest is still to come ([#51](https://github.com/comnam90/vbr-backup-inventory/issues/51)).
 - **The size and files of a locked backup**, until its password is entered.
 - **Restore points of application plug-in backups**: VBR won't list them. Their files are in `StorageFiles_*.csv`.
 - **Snapshot sizes of an Application Backup Repository**: its restore points read size 0.

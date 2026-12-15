@@ -100,7 +100,7 @@ What VBR does with each kind of backup (VBR v13 User Guide):
 
 ## NAS Backups
 
-NAS (file share and object storage) backups have no rows yet (#46); these facts come from the probe section `NAS backups (#46)`.
+NAS (file share and object storage) backups have `Backups_*.csv` rows (#53); their restore points and per-repository sizes have none yet (#51). These facts come from the probe section `NAS backups (#46)`.
 
 - **`Get-VBRBackup` lists no NAS backup,** and the restore point sweep returns none of their points. `Get-VBRUnstructuredBackup` lists them (`VBRNASBackup` for file shares, `VBRUnstructuredBackup` for object storage), and `Get-VBRUnstructuredBackupRestorePoint` with no parameter returned every point that `-Backup` returned backup by backup. (13.1.2.57, 13.2.0.193)
 - **A point (`VBRNASBackupRestorePoint`) carries `Id`, `BackupId` (the `Get-VBRUnstructuredBackup` Id), `ServerName` and `ServerId` (the share or bucket), `CreationTime`, `Type` and `IsComplete`.** No size and no repository. `Type` read `Full` or `Incremental`. (13.1.2.57, 13.2.0.193)
