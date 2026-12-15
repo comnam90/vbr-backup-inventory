@@ -2774,6 +2774,60 @@ foreach ($key in $backupSamples.Keys) {
 foreach ($src in $jobSamples.Keys) {
     [void]$probe.AppendLine("==== Job sample from $src")
     [void]$probe.AppendLine(($jobSamples[$src] | Format-ProbeDump))
+    # GFS settings on the typed objects (agent, copy and application policy jobs): the dump above
+    # prints GFSOptions and its period options as type names only.
+    $gfsOpts = Get-Safe { $jobSamples[$src].GFSOptions }
+    if ($null -ne $gfsOpts) {
+        [void]$probe.AppendLine("-- $src.GFSOptions")
+        [void]$probe.AppendLine(($gfsOpts | Format-ProbeDump))
+        # Each period's nested options, whatever the class names them (WeeklyOptions on an
+        # application policy); its switches (WeeklyGFSEnabled) are already in the dump above.
+        foreach ($gfsPart in @(Get-Safe { $gfsOpts.PSObject.Properties } | Where-Object { $_.Name -match 'Weekly|Monthly|Quarterly|Yearly' })) {
+            $gfsPartValue = Get-Safe { $gfsPart.Value }
+            if ($null -eq $gfsPartValue -or $gfsPartValue -is [string] -or $gfsPartValue -is [System.ValueType]) { continue }
+            [void]$probe.AppendLine("-- $src.GFSOptions.$($gfsPart.Name)")
+            [void]$probe.AppendLine(($gfsPartValue | Format-ProbeDump))
+        }
+    }
+}
+# Job samples (S1, #78): one raw CBackupJob per JobType (cap 25), so a Jobs row's retention, GFS,
+# backup method or copy mode can be checked against what VBR returned. The dump prints nested
+# objects as type names, so the option tree the columns read follows under its own headings: one
+# BackupStorageOptions path (the other two hold identical values, docs/vbr-sdk-notes.md), the GFS
+# policy and its periods, BackupTargetOptions raw (an Algorithm no lab has shown), Info, and on
+# copy jobs ScheduleOptions.OptionsContinuous. GetOptions().GenerationPolicy is default filler.
+Invoke-ProbeSection 'Job samples' {
+    $sjAll = @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() } | Where-Object { $null -ne $_ })
+    $sjByType = [ordered]@{}
+    foreach ($sj in $sjAll) {
+        $sjType = [string](Get-Safe { $sj.JobType })
+        if ($sjByType.Contains($sjType) -or $sjByType.Count -ge 25) { continue }
+        $sjByType[$sjType] = $sj
+    }
+    [void]$probe.AppendLine("==== Job samples: $($sjByType.Count) JobTypes of $($sjAll.Count) CBackupJob.GetAll() jobs (cap 25)")
+    foreach ($sjType in $sjByType.Keys) {
+        $sj = $sjByType[$sjType]
+        [void]$probe.AppendLine("==== Job sample [JobType] = $sjType  (job '$(Get-Safe { [string]$sj.Name })', Id $(Get-Safe { [string]$sj.Id }))")
+        [void]$probe.AppendLine('-- CBackupJob')
+        [void]$probe.AppendLine(($sj | Format-ProbeDump))
+        $sjParts = [ordered]@{
+            'CBackupJob.Options.BackupStorageOptions' = Get-Safe { $sj.Options.BackupStorageOptions }
+            'CBackupJob.Options.GfsPolicy'            = Get-Safe { $sj.Options.GfsPolicy }
+            'CBackupJob.Options.GfsPolicy.Weekly'     = Get-Safe { $sj.Options.GfsPolicy.Weekly }
+            'CBackupJob.Options.GfsPolicy.Monthly'    = Get-Safe { $sj.Options.GfsPolicy.Monthly }
+            'CBackupJob.Options.GfsPolicy.Yearly'     = Get-Safe { $sj.Options.GfsPolicy.Yearly }
+            'CBackupJob.Options.BackupTargetOptions'  = Get-Safe { $sj.Options.BackupTargetOptions }
+            'CBackupJob.Info'                         = Get-Safe { $sj.Info }
+        }
+        if ($jobCopyTypes -contains $sjType) {
+            $sjParts['CBackupJob.ScheduleOptions.OptionsContinuous'] = Get-Safe { $sj.ScheduleOptions.OptionsContinuous }
+        }
+        foreach ($sjPath in $sjParts.Keys) {
+            if ($null -eq $sjParts[$sjPath]) { [void]$probe.AppendLine("-- ${sjPath}: none"); continue }
+            [void]$probe.AppendLine("-- $sjPath")
+            [void]$probe.AppendLine(($sjParts[$sjPath] | Format-ProbeDump))
+        }
+    }
 }
 # The raw objects behind the NAS rows (#57), one NAS backup per [JobType|JobLinkState], so a run
 # whose NAS rows look wrong can be read without a second run: the backup, one share's newest point,
