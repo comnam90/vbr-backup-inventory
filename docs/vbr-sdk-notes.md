@@ -11,6 +11,7 @@ Several of these contradict the obvious reading, or go beyond what the documenta
 - **Copy jobs build their own chains.** A source increment can be a full on the copy side, so never match on Full/Increment.
 - **Copy jobs choose their own GFS days.** A copy's yearly can be days, or up to about eight weeks, away from the source's yearly, across a year boundary. Exact matching misses archived GFS points, so match on the same GFS period, with a tolerance for yearlies.
 - **GFS weeks, months and years are bucketed in the VBR server's local time,** not UTC. The collector writes `CreationTimeLocal` for this reason.
+- **`CreationTimeLocal` - `CreationTimeUtc` is the server's UTC offset when the point was made,** so a server's points show its standard and daylight-saving offsets (13.2.0.193). An imported backup's points can read another whole-hour offset: on 13.2.0.193, an imported backup with no job had points an offset the server never had (inferred: the clock of the server that made them). `tools/Test-ProbeRunJoins.ps1` lists the offsets by month and counts a point whose offset is not a whole quarter hour within 14 hours.
 - **Workloads get renamed, so match them on `ObjectId`, never on name.** One environment had 171 workloads with more than one name over their history.
 
 ## Which Backup a Point Belongs To

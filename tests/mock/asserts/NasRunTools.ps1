@@ -27,6 +27,10 @@ Assert-True ($jt -match 'NAS parent size = sum of its shares\s+0 of 7 miss') 'ev
 Assert-True ($jt -match 'NAS backups with shares but no repository\s+1 of 7') 'the NAS backup with no repository is counted'
 Assert-True ($jt -match 'NAS share size = probe GetSizeByRepository\s+0 of 5 miss') 'every sized share matches the probe'
 Assert-True ($jt -match 'RestorePoints\.PointBackupId -> Backups\s+0 of \d+ miss') 'points still join'
+# The NAS mock points' UTC times sit 3h17m after their local times, which no time zone has: the
+# offset check finds each of the 10 that have a UTC time, and lists their offset.
+Assert-True ($jt -match 'RestorePoints local - UTC = a UTC offset\s+10 of \d+ miss') 'the offset check finds the NAS points no time zone explains'
+Assert-True ($jt -match '(?m)^  2026-1\d\s+.*-03:17 x\d+') 'the off-zone offset is listed in its month'
 # -IncludeSizes compares sizes but not times: a run against itself has no difference either way.
 $cmp = Join-Path $work 'nas-compare.console.txt'
 Assert-Equal 0 (Invoke-ChildScript (Join-Path $root 'tools/Compare-ProbeRun.ps1') @('-Before', $nasRun, '-After', $nasRun, '-IncludeSizes') $cmp) 'Compare-ProbeRun -IncludeSizes exits 0'
