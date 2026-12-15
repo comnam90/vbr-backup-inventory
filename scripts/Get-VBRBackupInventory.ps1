@@ -181,8 +181,8 @@ function Get-Safe {
 }
 
 # Lists every property of the piped objects for the probe file, minus properties that can
-# hold credentials, hardware or network identifiers, or hypervisor detail (AuxData), so a
-# probe file can be shared without them. Every probe dump goes through here; the rules check
+# hold credentials or key material (a CNasBackup's Salt, 13.2.0.193), hardware or network
+# identifiers, or hypervisor detail (AuxData), so a probe file can be shared without them. Every probe dump goes through here; the rules check
 # rejects Format-List anywhere else in the collector.
 function Format-ProbeDump {
     param([Parameter(ValueFromPipeline = $true)]$InputObject)
@@ -190,7 +190,7 @@ function Format-ProbeDump {
     process { if ($null -ne $InputObject) { $items.Add($InputObject) } }
     end {
         $exclude = @('AuxData*', 'BiosUuid', 'Users', '*Password*', '*Cred*', '*Secret*', '*PrivateKey*',
-            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*', '*Sensitive*')
+            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*', '*Sensitive*', '*Salt*')
         $items | Select-Object -Property * -ExcludeProperty $exclude -ErrorAction SilentlyContinue |
             Format-List | Out-String -Width 250
     }
@@ -2344,14 +2344,16 @@ function Add-NasStorageRows {
 # its cost on a chain of thousands is TBC. A point the bulk read misses, or a share whose
 # lookup threw, keeps those columns empty. A NAS point has no file and no size of its own, so the
 # storage, size, ratio and tier columns stay empty.
+# -Sample: the probe file's NAS sample on this share, which keeps its point's CNasBackupPoint.
 function Add-NasPointRows {
-    param($Share, [System.Collections.IDictionary]$ParentRow, $IsEncrypted, [string]$BackupLabel)
+    param($Share, [System.Collections.IDictionary]$ParentRow, $IsEncrypted, [string]$BackupLabel, [hashtable]$Sample)
     $infoById = @{}
     if ($null -ne $Share.NasBackup) {
         try {
             foreach ($cp in @($Share.NasBackup.GetNasPoints())) {
                 $cpId = Get-Safe { ([string]$cp.Id).ToLowerInvariant() }
                 if ($cpId) { $infoById[$cpId] = Get-Safe { $cp.Info } }
+                if ($null -ne $Sample -and $cpId -and $cpId -eq $Sample.PointId) { $Sample.CPoint = $cp }
             }
         } catch { Write-Log "NAS backup $BackupLabel`: share '$($Share.ShareName)' [$($Share.ShareId)]: its points' details could not be read (GetNasPoints): $($_.Exception.Message)" 'WARNING' }
     }
@@ -2386,6 +2388,7 @@ function Add-NasPointRows {
 
 $nasShareCount = 0
 $rpRowsBeforeNas = $rows.Count
+$nasSamples = [ordered]@{}   # JobType|JobLinkState -> a NAS backup and one share, dumped to the probe file
 foreach ($nb in $nasBackupList) {
     $nbId = Get-Safe { ([string]$nb.Id).ToLowerInvariant() }
     $nbName = Get-Safe { $n = $nb.Name; if ($n) { [string]$n } else { $null } }
@@ -2490,6 +2493,18 @@ foreach ($nb in $nasBackupList) {
         $nasShareCount++
     }
 
+    # The probe file's NAS sample of this kind: the first backup with a share whose CNasBackup was
+    # found, on that share and its newest point.
+    $nbSample = $null
+    $nbSampleKey = '{0}|{1}' -f $nbRow.JobType, $nbLink
+    $nbSampleShare = @($shareList | Where-Object { $null -ne $_.NasBackup }) | Select-Object -First 1
+    if ($nbSampleShare -and -not $nasSamples.Contains($nbSampleKey) -and $nasSamples.Count -lt 8) {
+        $nbNewest = @($nbSampleShare.Points | Sort-Object -Property CreationTime -Descending) | Select-Object -First 1
+        $nbSample = @{ Backup = $nb; BackupName = $nbName; Share = $nbSampleShare; Point = $nbNewest
+            PointId = Get-Safe { ([string]$nbNewest.Id).ToLowerInvariant() }; CPoint = $null }
+        $nasSamples[$nbSampleKey] = $nbSample
+    }
+
     # NasStorage rows for each share whose CNasBackup was found. The long-term repository is the
     # linked NAS job's; an orphaned or unlinked backup has none to name.
     $nbLongTermId = $null
@@ -2504,7 +2519,8 @@ foreach ($nb in $nasBackupList) {
     # RestorePoints rows (#55): one per point, so -BackupName applies through the point's backup.
     $nbEncrypted = Get-Safe { ConvertTo-NullableBool $nb.IsEncrypted }
     foreach ($sh in $shareList) {
-        Add-NasPointRows -Share $sh -ParentRow $nbRow -IsEncrypted $nbEncrypted -BackupLabel "'$nbName' [$nbId]"
+        $shSample = if ($null -ne $nbSample -and $nbSample.Share -eq $sh) { $nbSample } else { $null }
+        Add-NasPointRows -Share $sh -ParentRow $nbRow -IsEncrypted $nbEncrypted -BackupLabel "'$nbName' [$nbId]" -Sample $shSample
     }
 }
 if ($nasBackupList.Count -gt 0) { Write-Log "Found $($nasBackupList.Count) NAS backups; $nasShareCount shares have rows; $($nasStorageRows.Count) NasStorage rows." }
@@ -2741,6 +2757,62 @@ foreach ($key in $backupSamples.Keys) {
 foreach ($src in $jobSamples.Keys) {
     [void]$probe.AppendLine("==== Job sample from $src")
     [void]$probe.AppendLine(($jobSamples[$src] | Format-ProbeDump))
+}
+# The raw objects behind the NAS rows (#57), one NAS backup per [JobType|JobLinkState], so a run
+# whose NAS rows look wrong can be read without a second run: the backup, one share's newest point,
+# its CNasBackup, the point's CNasBackupPoint (from the GetNasPoints() read the rows used), and the
+# short-term and long-term parts. The sizes GetSizeByRepository returned are in NasStorage_*.csv.
+Invoke-ProbeSection 'NAS samples' {
+    [void]$probe.AppendLine("==== NAS samples: $($nasSamples.Count) of $($nasBackupList.Count) NAS backups")
+    foreach ($key in $nasSamples.Keys) {
+        $s = $nasSamples[$key]
+        $cb = $s.Share.NasBackup
+        [void]$probe.AppendLine("==== NAS sample [JobType|JobLinkState] = $key  (backup '$($s.BackupName)', share '$($s.Share.ShareName)')")
+        [void]$probe.AppendLine('-- Get-VBRUnstructuredBackup')
+        [void]$probe.AppendLine(($s.Backup | Format-ProbeDump))
+        [void]$probe.AppendLine('-- Get-VBRUnstructuredBackupRestorePoint (newest point of the share)')
+        [void]$probe.AppendLine(($s.Point | Format-ProbeDump))
+        [void]$probe.AppendLine('-- CNasBackup')
+        [void]$probe.AppendLine(($cb | Format-ProbeDump))
+        [void]$probe.AppendLine('-- CNasBackup.Info')
+        [void]$probe.AppendLine((Get-Safe { $cb.Info | Format-ProbeDump }))
+        if ($null -eq $s.CPoint) { [void]$probe.AppendLine('-- CNasBackupPoint: GetNasPoints() did not return this point') }
+        else {
+            [void]$probe.AppendLine('-- CNasBackupPoint')
+            [void]$probe.AppendLine(($s.CPoint | Format-ProbeDump))
+            [void]$probe.AppendLine('-- CNasBackupPoint.Info')
+            [void]$probe.AppendLine((Get-Safe { $s.CPoint.Info | Format-ProbeDump }))
+        }
+        $st = $null; $stError = $null
+        try { $st = $cb.GetNasBackupShortTerm() } catch { $stError = $_.Exception.Message }
+        if ($stError) { [void]$probe.AppendLine("-- Short-term part (GetNasBackupShortTerm) threw: $stError") }
+        elseif ($null -eq $st) { [void]$probe.AppendLine('-- Short-term part (GetNasBackupShortTerm): none') }
+        else {
+            [void]$probe.AppendLine('-- Short-term part (GetNasBackupShortTerm)')
+            [void]$probe.AppendLine(($st | Format-ProbeDump))
+            [void]$probe.AppendLine('-- Short-term part .Info')
+            [void]$probe.AppendLine((Get-Safe { $st.Info | Format-ProbeDump }))
+            $exts = @(Get-Safe { $st.GetNasBackupTermExtentInfo() } | Where-Object { $null -ne $_ })
+            [void]$probe.AppendLine("-- Short-term extents (GetNasBackupTermExtentInfo): $($exts.Count)")
+            for ($i = 0; $i -lt $exts.Count; $i++) {
+                $ext = $exts[$i]
+                [void]$probe.AppendLine("-- Short-term extent $($i + 1)")
+                [void]$probe.AppendLine(($ext | Format-ProbeDump))
+                [void]$probe.AppendLine("-- Short-term extent $($i + 1) .Info")
+                [void]$probe.AppendLine((Get-Safe { $ext.Info | Format-ProbeDump }))
+            }
+        }
+        $lt = $null; $ltError = $null
+        try { $lt = $cb.FindNasBackupLongTerm() } catch { $ltError = $_.Exception.Message }
+        if ($ltError) { [void]$probe.AppendLine("-- Long-term part (FindNasBackupLongTerm) threw: $ltError") }
+        elseif ($null -eq $lt) { [void]$probe.AppendLine('-- Long-term part (FindNasBackupLongTerm): none') }
+        else {
+            [void]$probe.AppendLine('-- Long-term part (FindNasBackupLongTerm)')
+            [void]$probe.AppendLine(($lt | Format-ProbeDump))
+            [void]$probe.AppendLine('-- Long-term part .Info')
+            [void]$probe.AppendLine((Get-Safe { $lt.Info | Format-ProbeDump }))
+        }
+    }
 }
 # Shows which property on these backups (if any) matches a point's BackupId.
 $osBackups = @(Get-Safe { Get-VBRSOBRObjectStorageBackup -WarningAction SilentlyContinue })
