@@ -18,9 +18,9 @@
          may be missing: the collector's Get-Safe helper swallows errors, so a missing stub or
          property otherwise passes silently as an empty cell.
       4. Compare-VBRBackupInventory and Measure-VBRSizingInput run on the mock output and on
-         tests/fixtures/old-format, an export from the collector before issue #27 (and on the
-         NasBackups output, in tests/mock/asserts/OfflineNas.ps1). Every
+         tests/fixtures/old-format, an export from the collector before issue #27. Every
          column of the old-format files must still be in the new files, in the same order.
+         tests/mock/asserts/OfflineNas.ps1 runs both offline scripts on the NasBackups output.
 
     Exits 1 and lists every failure, or exits 0.
 

@@ -6,9 +6,9 @@
 # Runs inside tests/Test-Collector.ps1 with $run, $out, $work.
 
 $nasRows = @($run.Rp)
-$nasOn = { param([string]$Repo) @($nasRows | Where-Object { $_.RepositoryName -eq $Repo -and $_.JobType -like 'Nas*' }).Count }
-Assert-Equal 6 (& $nasOn 'Repo-Local-01') 'mock data: Repo-Local-01 holds 6 job-linked NAS points'
-Assert-Equal 2 (& $nasOn 'Vault-Archive-01') 'mock data: Vault-Archive-01 holds 2 job-linked NAS points'
+$nasCountOn = { param([string]$Repo) @($nasRows | Where-Object { $_.RepositoryName -eq $Repo -and $_.JobType -like 'Nas*' }).Count }
+Assert-Equal 6 (& $nasCountOn 'Repo-Local-01') 'mock data: Repo-Local-01 holds 6 job-linked NAS points'
+Assert-Equal 2 (& $nasCountOn 'Vault-Archive-01') 'mock data: Vault-Archive-01 holds 2 job-linked NAS points'
 
 # Measure on a repository holding NAS and other points.
 $sizeOut = Join-Path $work 'sizing-nas'
@@ -22,7 +22,7 @@ Assert-True ($sizeText -match 'NasStorage_\*\.csv') 'Measure says the NAS sizes 
 $sizing = @(Get-ChildItem -Path $sizeOut -Filter 'Sizing_ByJob_*.csv' -ErrorAction SilentlyContinue)
 Assert-Equal 1 $sizing.Count 'Measure writes Sizing_ByJob on NAS output'
 if ($sizing.Count -eq 1) {
-    # The blank job is the orphaned NAS copy's point (empty JobType): it stays in, size-less.
+    # The blank job is the orphaned NAS copy's point (empty JobType): it stays in, with no backup or data size.
     Assert-Equal @('', 'Job-Agent-01', 'Job-AHV-01', 'Orphan-VM-Old', 'Total') @(Import-Csv $sizing[0].FullName | ForEach-Object Job) 'Sizing_ByJob has no NAS job, and keeps the orphaned NAS copy''s point'
 } else { Get-Content $sizeConsole | Write-Host }
 

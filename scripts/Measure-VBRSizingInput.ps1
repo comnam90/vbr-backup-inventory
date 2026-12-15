@@ -31,10 +31,10 @@
 
     Sizes are summed once per backup file (StorageId, or BackupId + StorageFile).
 
-    NAS restore points (JobType NasBackup or NasBackupCopy) are left out, with a line saying how
-    many: they have no file and no size of their own, and their sizes are per share and
-    repository in NasStorage_*.csv. An orphaned NAS copy has an empty JobType, so its points
-    stay in, without sizes.
+    NAS restore points (JobType matching Nas*: NasBackup, NasBackupCopy) are left out, with a
+    line saying how many: they have no file and no backup size of their own, and their sizes are
+    per share and repository in NasStorage_*.csv. An orphaned NAS copy has an empty JobType, so
+    its points stay in, with no backup or data size (their source size still counts).
 
     Writes Sizing_ByJob_<stamp>.csv (one row per job plus a Total row) to OutputFolder.
 
@@ -119,9 +119,9 @@ foreach ($f in $files) {
         $repos[$c.RepositoryName] = $true
         if ($c.RepositoryName -notlike $Repository) { continue }
         $has = { param($n) [bool]($c.PSObject.Properties[$n] -and $c.$n) }
-        # NAS points have no file and no size of their own: their sizes are per share and
-        # repository in NasStorage_*.csv. An orphaned NAS copy has an empty JobType, so its
-        # points stay in, size-less.
+        # NAS points (NasBackup, NasBackupCopy; 13.2.0.193) have no file and no backup size of
+        # their own: their sizes are per share and repository in NasStorage_*.csv. An orphaned
+        # NAS copy has an empty JobType, so its points stay in, with no backup or data size.
         if ((& $has 'JobType') -and $c.JobType -like 'Nas*') { $nasLeftOut++; $nasRepos[$c.RepositoryName] = $true; continue }
         if (-not $c.CreationTimeUtc) { continue }
         if ((& $has 'DedupRatio') -or (& $has 'CompressRatio')) { $hasRatios = $true }
