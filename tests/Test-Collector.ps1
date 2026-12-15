@@ -255,6 +255,15 @@ Assert-True ((Get-Content $readSec -Raw) -match '-- line \d+\s+==== ') 'Read-Pro
 $readNone = Join-Path $work 'read-section-none.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut, '-Section', 'no-such-section-xyz') $readNone
 Assert-True ((Get-Content $readNone -Raw) -match 'No probe section header matches') 'Read-ProbeRun -Section says when nothing matches'
+$readFp = Join-Path $work 'read-fingerprint.console.txt'
+[void](Invoke-ChildScript (Join-Path $root 'tools/Read-ProbeRun.ps1') @('-Path', $defaultOut) $readFp)
+Assert-True ((Get-Content $readFp -Raw) -match 'Fingerprint [0-9a-f]{12} \(script file\): matches the working copy') 'Read-ProbeRun matches the run to the working copy'
+# Pasted in as a function, the collector hashes its Definition: once LF and trimmed, that is the file.
+$collectorText = [System.IO.File]::ReadAllText((Join-Path $root 'scripts/Get-VBRBackupInventory.ps1'))
+$pasted = [scriptblock]::Create("function Get-PastedCollector {`n$collectorText`n}")
+. $pasted
+$definition = (Get-Command Get-PastedCollector).Definition
+Assert-Equal (($collectorText -replace "`r`n", "`n").Trim()) (($definition -replace "`r`n", "`n").Trim()) 'a pasted collector fingerprints the same as the file'
 } else { Write-Host "Offline scripts and column contract skipped: 'default' isn't among -Scenario." }
 #endregion
 

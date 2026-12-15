@@ -79,9 +79,10 @@ $files = @(Get-ChildItem -LiteralPath $runDir -Recurse -File | Where-Object { $_
 $probeFile = $files | Where-Object { $_.Name -like 'Probe_*.txt' } | Select-Object -First 1
 $logFile = $files | Where-Object { $_.Name -like 'Log_*.txt' } | Select-Object -First 1
 
-# The collector's fingerprint as the collector computes it: SHA-256 of the text, line endings LF.
+# The collector's fingerprint as the collector computes it: SHA-256 of the text, line endings LF,
+# trimmed (a pasted function's body differs from the file only in outer whitespace).
 function Get-TextFingerprint([string]$Text) {
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes(($Text -replace "`r`n", "`n"))
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes((($Text -replace "`r`n", "`n").Trim()))
     (Get-FileHash -InputStream (New-Object System.IO.MemoryStream (, $bytes)) -Algorithm SHA256).Hash.Substring(0, 12).ToLowerInvariant()
 }
 # Which local version of the collector wrote the run: the working copy, else the newest of the

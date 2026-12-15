@@ -96,7 +96,8 @@ else {
         $kids = $(if ($byParent.ContainsKey([string]$np.BackupId)) { @($byParent[[string]$np.BackupId]) } else { @() })
         $sizes = @($kids | ForEach-Object { $_.BackupSizeBytes })
         $expected = if ($kids.Count -eq 0 -or @($sizes | Where-Object { -not $_ }).Count -gt 0) { '' } else { [string](($sizes | ForEach-Object { [decimal]$_ } | Measure-Object -Sum).Sum) }
-        if ($kids.Count -gt 0 -and $np.BackupSizeBytes -and [string]$np.BackupSizeBytes -ne $expected) { $sumMiss++ }
+        # Empty on both sides is right: a share of unknown size leaves the parent unknown too.
+        if ($kids.Count -gt 0 -and [string]$np.BackupSizeBytes -ne $expected) { $sumMiss++ }
         if ($kids.Count -gt 0 -and -not $np.RepositoryName) { $noRepo++ }
     }
     $script:gaps += $sumMiss

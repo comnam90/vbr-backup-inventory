@@ -189,12 +189,13 @@ function Invoke-ProbeSection {
 
 #region Connect
 # The collector's fingerprint (#53): the first 12 hex digits of the SHA-256 of its own text, line
-# endings as LF, so tools/Read-ProbeRun.ps1 can tell which version wrote a run. Run as a file, the
-# text is the file's; pasted in as a function, the function's body, which matches no file.
+# endings as LF and outer whitespace trimmed, so tools/Read-ProbeRun.ps1 can tell which version
+# wrote a run. Run as a file, the text is the file's; pasted in as a function, the function's
+# body, which equals the file once trimmed.
 $collectorCommand = $MyInvocation.MyCommand
 $collectorText = Get-Safe { if ($collectorCommand.ScriptContents) { [string]$collectorCommand.ScriptContents } else { [string]$collectorCommand.Definition } }
 $collectorHash = Get-Safe {
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes(($collectorText -replace "`r`n", "`n"))
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes((($collectorText -replace "`r`n", "`n").Trim()))
     (Get-FileHash -InputStream (New-Object System.IO.MemoryStream (, $bytes)) -Algorithm SHA256).Hash.Substring(0, 12).ToLowerInvariant()
 }
 Write-Log "Starting backup inventory against '$Server'. Output: $OutputFolder"
