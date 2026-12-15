@@ -4,7 +4,7 @@
 # Runs inside tests/Test-Collector.ps1 with $run (Get-MockRun) and $ids (MockIds.ps1).
 
 $p = $run.Probe
-Assert-True ($p -match '==== NAS: Get-VBRUnstructuredBackup returned 6 backups; Get-VBRUnstructuredBackupRestorePoint \(no -Backup\) returned 11 points') 'probe counts NAS backups and points'
+Assert-True ($p -match '==== NAS: Get-VBRUnstructuredBackup returned 7 backups; Get-VBRUnstructuredBackupRestorePoint \(no -Backup\) returned 12 points') 'probe counts NAS backups and points'
 Assert-True ($p -match ('== NAS backup Id=e4600000-0000-0000-0000-000000000001 Name=NAS-Backup-01 \[[^\]]*\] JobId={0} inJobs=True JobType=NasBackup JobName=Job-NAS-01 ShortTermRepository=Repo-Local-01 \({1}\) LongTermRepository= \(\) JobTargetRepositoryId=a1000000-0000-0000-0000-0000000000fd \(\) IsEncrypted=False CreationTime=2026-10-01T01:00:00 LastRestorePointCreationTime=2026-11-03T01:00:00 listedByGetVBRBackup=False \| points=4 shares=2' -f $ids.JobNas, $ids.RepoLocal)) 'NAS backup line names its job and repositories and counts points and shares'
 Assert-True ($p -match '== NAS backup Id=e4600000-0000-0000-0000-000000000002 Name=NAS-Copy-01 \[[^\]]*\] JobId=e4600000-0000-0000-0000-000000000003 inJobs=False JobType= JobName= ShortTermRepository= \(\) LongTermRepository= \(\) JobTargetRepositoryId= \(\) IsEncrypted=True CreationTime=2026-10-02T01:00:00 LastRestorePointCreationTime= listedByGetVBRBackup=False \| points=0 shares=0') 'NAS backup with an unknown job and no points'
 Assert-True ($p -match [regex]::Escape("share '\\nas-01\share-a': 3 points")) 'share-a line'
@@ -28,5 +28,5 @@ Assert-True ($p -match ('       GetSizeByRepository: e4600000-0000-0000-0000-000
 Assert-True ($p -match '   total, newest point per share: ShortTerm=3500000000 LongTerm= bytes \| over 1 distinct CNasBackup: ShortTerm=3500000000 LongTerm= bytes') 'archive backup total'
 Assert-True ($p -match '-- sample of kind \[NasBackup\|ShortTerm=True LongTerm=False\]') 'short-term kind sampled'
 Assert-True ($p -match '-- sample of kind \[\|no points\]') 'backup with no points sampled'
-Assert-True ($p -match '==== NAS: points read backup by backup: 11 \(no -Backup: 11 points\)') 'probe compares the two point counts'
+Assert-True ($p -match '==== NAS: points read backup by backup: 12 \(no -Backup: 12 points\)') 'probe compares the two point counts'
 Assert-True ($p -notmatch "Probe section '[^']+' failed") 'no probe section failed'

@@ -19,6 +19,7 @@
 #   - NAS-LongTerm-01, from Job-NAS-LongTerm-01: the job names a long-term repository that
 #     GetSizeByRepository reports bytes on, while the backup has no long-term part (13.2.0.193).
 #     GetNasPoints() leaves its older point out, so that point has no SDK details.
+#   - NAS-Copy-Gone-01: a copy of share-b from a job that is gone (JobNotFound), with one point.
 # Each cmdlet point carries its share Id (ServerId) and Type, as on 13.1.2.57 and 13.2.0.193.
 # Each CNasBackupPoint's Info carries CreationTimeUtc 3h17m after the cmdlet's local CreationTime:
 # no time zone has that offset, so a column converted from the local time on any test machine
@@ -39,13 +40,16 @@ function Add-MockNasBackupEntry {
         CreationTime = [datetime]$Created; LastRestorePointCreationTime = $(if ($Last) { [datetime]$Last } else { $null }); IsEncrypted = $Encrypted })))
 }
 
-# GetNasPoints() lists per CNasBackup Id; Add-MockNasPoint fills them.
+# GetNasPoints() lists per CNasBackup Id; Add-MockNasPoint fills them. The helpers below read
+# $shareIds, $nasPointLists and $cacheRepoId from this file, so they stay here, not in MockHelpers.
+# GetNasPoints() is untested on a lab (TBC); the CNasBackupPoint.Info fields are as on 13.1.2.57 and
+# 13.2.0.193.
 $nasPointLists = @{}
 
 # A CNasBackup with a short-term part: sizes in bytes, extents naming repositories, and the bytes
 # GetSizeByRepository returns per repository Id (0 for any other).
 function New-MockNasBackup {
-    param([string]$Id, [long]$DataSize, [long]$MetaSize, [string[]]$ExtentRepoIds, [hashtable]$SizeByRepo, [string]$CacheRepoId = $cacheRepoId)
+    param([string]$Id, [long]$DataSize, [long]$MetaSize, [string[]]$ExtentRepoIds, [hashtable]$SizeByRepo)
     # One extent per repository, as on 13.2.0.193: the repository Id is ExtentId, and the first
     # extent holds the data (a metadata cache extent reads DataSize 0). No Ids: no extent.
     $first = $true
@@ -56,7 +60,7 @@ function New-MockNasBackup {
     Add-MockMethod $cb 'GetNasBackupShortTerm' { $st }.GetNewClosure()
     Add-MockMethod $cb 'FindNasBackupLongTerm' { $null }
     Add-MockMethod $cb 'GetNasBackupLongTerm' { throw "Nas backup long term with nas backup id $($this.Id) is not found" }
-    $cache = $CacheRepoId
+    $cache = $cacheRepoId
     Add-MockMethod $cb 'FindCacheRepositoryId' { [guid]$cache }.GetNewClosure()
     Add-MockMethod $cb 'GetSizeByRepository' { param($RepoId) $k = ([string]$RepoId).ToLowerInvariant(); if ($SizeByRepo.ContainsKey($k)) { [long]$SizeByRepo[$k] } else { [long]0 } }.GetNewClosure()
     # A List, filled after this closure is made: the closure keeps the reference.
@@ -71,16 +75,16 @@ function New-MockNasBackup {
 # throws. -NotInBulk: GetNasPoints() leaves it out.
 function Add-MockNasPoint {
     param([string]$Id, [string]$BackupId, [string]$Share, [string]$When, [string]$Type, [long]$Protected,
-        $NasBackup, [string]$GfsPeriod = 'None', [string]$ImmutableTillUtc, [bool]$IsConsistent = $true, [switch]$NotInBulk)
-    $local = [datetime]$When
+        $NasBackup, [string]$GfsPeriod = 'None', [string]$ImmutableTillUtc, [switch]$NotInBulk)
+    $localTime = [datetime]$When
     $global:MockVbr.UnstructuredPoints.Add((New-MockObject ([ordered]@{
-        Id = [guid]$Id; ServerName = $Share; ServerId = [guid]$shareIds[$Share]; CreationTime = $local
+        Id = [guid]$Id; ServerName = $Share; ServerId = [guid]$shareIds[$Share]; CreationTime = $localTime
         Type = $Type; IsComplete = $true; BackupId = [guid]$BackupId })))
     $cbId = $null; if ($null -ne $NasBackup) { $cbId = $NasBackup.Id }
     $cp = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject][ordered]@{
-        Id = [guid]$Id; NasBackupId = $cbId; CreationTime = $local
-        CreationTimeUtc = [datetime]::SpecifyKind($local.AddHours(3).AddMinutes(17), [System.DateTimeKind]::Utc)
-        IsConsistent = $IsConsistent; ProtectedSize = $Protected; ImmutableTillUtc = (ConvertTo-MockUtc $ImmutableTillUtc); GfsPeriod = $GfsPeriod } })
+        Id = [guid]$Id; NasBackupId = $cbId; CreationTime = $localTime
+        CreationTimeUtc = [datetime]::SpecifyKind($localTime.AddHours(3).AddMinutes(17), [System.DateTimeKind]::Utc)
+        IsConsistent = $true; ProtectedSize = $Protected; ImmutableTillUtc = (ConvertTo-MockUtc $ImmutableTillUtc); GfsPeriod = $GfsPeriod } })
     [MockVbr.Store]::NasPointById[$Id] = $cp
     if ($null -eq $NasBackup) { [void][MockVbr.Store]::NasBackupThrows.Add($Id); return }
     [MockVbr.Store]::NasBackupByPointId[$Id] = $NasBackup
@@ -145,3 +149,11 @@ $cnasLt = New-MockNasBackup -Id 'e4600000-0000-0000-0000-000000000052' -DataSize
     -ExtentRepoIds @([string]$ids.RepoLocal) -SizeByRepo @{ ([string]$ids.RepoLocal) = 2050000000; ([string]$ids.VaultAwsRepo) = 2040000000 }
 Add-MockNasPoint 'e4600000-0000-0000-0000-000000000053' $ltBkId '\\nas-03\share-e' '2026-11-01T03:00:00' 'Full' 2500000000 $cnasLt -NotInBulk
 Add-MockNasPoint 'e4600000-0000-0000-0000-000000000054' $ltBkId '\\nas-03\share-e' '2026-11-02T03:00:00' 'Incremental' 2600000000 $cnasLt
+
+# NAS-Copy-Gone-01: a copy of share-b whose job no job source lists (JobNotFound), with a point,
+# so its share gets a child row. Its lookup works, unlike its source's.
+$goneBkId = 'e4600000-0000-0000-0000-000000000071'
+Add-MockNasBackupEntry $goneBkId 'NAS-Copy-Gone-01' 'e4600000-0000-0000-0000-000000000070' '2026-10-07T01:00:00' '2026-11-03T02:00:00' $false
+$cnasGone = New-MockNasBackup -Id 'e4600000-0000-0000-0000-000000000072' -DataSize 300000000 -MetaSize 10000000 `
+    -ExtentRepoIds @([string]$ids.RepoLocal) -SizeByRepo @{ ([string]$ids.RepoLocal) = 310000000 }
+Add-MockNasPoint 'e4600000-0000-0000-0000-000000000073' $goneBkId '\\nas-01\share-b' '2026-11-03T02:00:00' 'Full' 100 $cnasGone
