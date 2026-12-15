@@ -12,8 +12,10 @@
 #   - NAS-Archive-01, from Job-NAS-Archive-01, straight to a Vault Archive repository that only
 #     CBackupRepository.Get finds: a short-term part on the archive repository, with two extents;
 #     the cache repository holds its metadata. One point is still immutable, one no longer is.
-#   - NAS-Copy-Orphan-01: an orphaned copy (JobId all zeros) of share-a, whose one extent holds
-#     data on Repo-Copy-01, its cache repository too: Target, Cache and Extent on one repository.
+#   - NAS-Copy-Orphan-01: an orphaned copy (JobId all zeros) of share-a, whose one extent names
+#     Repo-Copy-01, its cache repository too: Target, Cache and Extent on one repository. The extent
+#     reads DataSize 0 while GetSizeByRepository finds the bytes there, as an orphaned copy's did on
+#     13.2.0.193 (its repository held the bytes; the extent's DataSize didn't read above 0, inferred).
 #     Its points keep their source points' times, as a copy's do (13.2.0.193).
 #   - NAS-Copy-Orphan-02: an orphaned copy with no extent, so no repository can be found.
 #   - NAS-LongTerm-01, from Job-NAS-LongTerm-01: the job names a long-term repository that
@@ -49,11 +51,13 @@ $nasPointLists = @{}
 # A CNasBackup with a short-term part: sizes in bytes, extents naming repositories, and the bytes
 # GetSizeByRepository returns per repository Id (0 for any other).
 function New-MockNasBackup {
-    param([string]$Id, [long]$DataSize, [long]$MetaSize, [string[]]$ExtentRepoIds, [hashtable]$SizeByRepo)
+    param([string]$Id, [long]$DataSize, [long]$MetaSize, [string[]]$ExtentRepoIds, [hashtable]$SizeByRepo, $ExtentDataSize = $null)
     # One extent per repository, as on 13.2.0.193: the repository Id is ExtentId, and the first
-    # extent holds the data (a metadata cache extent reads DataSize 0). No Ids: no extent.
+    # extent holds the data (a metadata cache extent reads DataSize 0); -ExtentDataSize overrides the
+    # first extent's DataSize. No Ids: no extent.
     $first = $true
-    $exts = @(@($ExtentRepoIds) | Where-Object { $_ } | ForEach-Object { New-MockObject ([ordered]@{ ExtentId = [guid]$_; DataSize = $(if ($first) { $DataSize } else { [long]0 }) }); $first = $false })
+    $firstSize = if ($null -ne $ExtentDataSize) { [long]$ExtentDataSize } else { $DataSize }
+    $exts = @(@($ExtentRepoIds) | Where-Object { $_ } | ForEach-Object { New-MockObject ([ordered]@{ ExtentId = [guid]$_; DataSize = $(if ($first) { $firstSize } else { [long]0 }) }); $first = $false })
     $st = New-MockObject ([ordered]@{ Info = [pscustomobject]@{ DataSize = $DataSize; MetaSize = $MetaSize } })
     Add-MockMethod $st 'GetNasBackupTermExtentInfo' { $exts }.GetNewClosure()
     $cb = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject]@{ BackupId = [guid]$Id } })
@@ -123,7 +127,7 @@ Add-MockNasPoint 'e4600000-0000-0000-0000-000000000035' $archiveBkId '\\nas-02\s
 $orphanBkId = 'e4600000-0000-0000-0000-000000000041'
 Add-MockNasBackupEntry $orphanBkId 'NAS-Copy-Orphan-01' ([string][guid]::Empty) '2026-10-03T01:00:00' '2026-11-03T01:00:00' $false
 $cnasOrphan = New-MockNasBackup -Id 'e4600000-0000-0000-0000-000000000042' -DataSize 4000000000 -MetaSize 100000000 `
-    -ExtentRepoIds @($cacheRepoId) -SizeByRepo @{ $cacheRepoId = 4100000000 }
+    -ExtentRepoIds @($cacheRepoId) -SizeByRepo @{ $cacheRepoId = 4100000000 } -ExtentDataSize 0
 Add-MockNasPoint 'e4600000-0000-0000-0000-000000000043' $orphanBkId '\\nas-01\share-a' '2026-11-01T01:00:00' 'Full' 9000000000 $cnasOrphan
 Add-MockNasPoint 'e4600000-0000-0000-0000-000000000044' $orphanBkId '\\nas-01\share-a' '2026-11-03T01:00:00' 'Incremental' 9100000000 $cnasOrphan
 

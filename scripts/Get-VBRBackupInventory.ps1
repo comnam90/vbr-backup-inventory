@@ -2186,18 +2186,22 @@ function Get-NasJobRepositoryId {
     return $null
 }
 
-# The repository that holds a share's data, from its short-term part's term extents: the first
-# whose DataSize is above 0, its ExtentId being the repository Id (found an orphaned copy's
-# repository on 13.2.0.193; inferred as a rule). A metadata cache extent reads DataSize 0.
+# The repository that holds a share's data: of the repositories its short-term part's term extents
+# name (ExtentId), the first where GetSizeByRepository reads above 0 (inferred as a rule). Not the
+# extent's DataSize: an orphaned copy's extent didn't read above 0 while GetSizeByRepository found
+# its full size on that repository, and a copy's extent read a few KB against over a GB stored
+# (13.2.0.193).
+# A metadata cache extent holds nothing of the share's data and reads 0.
 function Get-NasExtentRepositoryId {
     param($NasBackup)
     $st = Get-Safe { $NasBackup.GetNasBackupShortTerm() }
     if ($null -eq $st) { return $null }
     foreach ($ext in @(Get-Safe { $st.GetNasBackupTermExtentInfo() })) {
         if ($null -eq $ext) { continue }
-        $ds = Get-Safe { ConvertTo-NullableInt64 $ext.DataSize }
         $id = Get-Safe { ([string]$ext.ExtentId).ToLowerInvariant() }
-        if ($ds -gt 0 -and $id -and (Resolve-RepositoryById $id)) { return $id }
+        if (-not $id -or $id -eq [string][guid]::Empty -or -not (Resolve-RepositoryById $id)) { continue }
+        $bytes = Get-Safe { ConvertTo-NullableInt64 $NasBackup.GetSizeByRepository([guid]$id) }
+        if ($bytes -gt 0) { return $id }
     }
     return $null
 }
@@ -3518,6 +3522,14 @@ Invoke-ProbeSection 'NAS backups (#46)' {
                 '{0} ({1})={2}' -f $rid, (& $nasRepoName $rid), $(if ($szError) { "threw: $szError" } else { [string]$sz })
             }
             [void]$probe.AppendLine("       GetSizeByRepository: $(@($sizes) -join '; ')")
+            # Each short-term extent, compact (#53): an orphaned copy's extent DataSize didn't read above
+            # 0 on 13.2.0.193 while its repository held the bytes; this shows what it reads.
+            $extTexts = foreach ($ext in @(Get-Safe { $st.GetNasBackupTermExtentInfo() } | Where-Object { $null -ne $_ })) {
+                $eid = Get-Safe { [string]$ext.ExtentId }
+                $cd = Get-Safe { $v = $ext.ContainsData; if ($null -eq $v) { $v = $ext.Info.ContainsData }; if ($null -ne $v) { [string]$v } }
+                '{0} ({1}) DataSize={2} ContainsData={3}' -f $eid, (& $nasRepoName $eid), (Get-Safe { [string]$ext.DataSize }), $cd
+            }
+            [void]$probe.AppendLine("       extents: $(if (@($extTexts).Count -gt 0) { @($extTexts) -join '; ' } else { 'none' })")
         }
         if ($Dump) {
             foreach ($part in @(@('CNasBackup', $cb), @('CNasBackup.Info', (Get-Safe { $cb.Info })), @('ShortTerm', $st), @('ShortTerm.Info', (Get-Safe { $st.Info })),
