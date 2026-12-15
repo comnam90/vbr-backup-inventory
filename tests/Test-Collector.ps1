@@ -71,7 +71,7 @@ function Invoke-ChildScript {
 # tests/mock/data/*.ps1; another scenario adds tests/mock/scenarios/<name>.ps1 on top and
 # lists the assertion files that apply to it.
 $scenarios = @(
-    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'DocRecipes', 'ChildBackupSample', 'LockedBackupSample', 'Log') }
+    @{ Name = 'default'; Asserts = @('Repositories', 'Jobs', 'Backups', 'RestorePoints', 'StorageFiles', 'BackupServer', 'NasStorageEmpty', 'DocRecipes', 'JobSample', 'RefusedBackupProbeSample', 'BackupServerProbeSample', 'ChildBackupSample', 'LockedBackupSample', 'Log') }
     # VBR 12.3 SOBR properties (tests/mock/scenarios/vbr12.ps1).
     @{ Name = 'vbr12'; Asserts = @('RepositoriesVbr12', 'Log') }
     # An unreadable per-file encryption flag (#38, tests/mock/scenarios/Encryption-Unreadable.ps1).
@@ -80,10 +80,12 @@ $scenarios = @(
     @{ Name = 'BackupServer-ApplianceByName'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-LocalhostCmd'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-NoHost12'; Asserts = @('BackupServer') }
-    @{ Name = 'BackupServer-NoHost13'; Asserts = @('BackupServer') }
-    @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer') }
+    @{ Name = 'BackupServer-NoHost13'; Asserts = @('BackupServer', 'BackupServerProbeSample') }
+    @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer', 'BackupServerProbeSample') }
     # Job settings that block a Move (#32): values outside the BackupMethod mapping.
     @{ Name = 'Jobs-MoveUnmapped'; Asserts = @('JobsMoveUnmapped', 'Log') }
+    # Job samples (S1, #78): the cap of 25 JobTypes. Adds jobs, so the Log job count doesn't apply.
+    @{ Name = 'JobSampleCap'; Asserts = @('JobSample') }
     # Chain format edge cases (#39): mixed, format 2, unrecognised state, unreadable state.
     @{ Name = 'ChainFormat'; Asserts = @('BackupsChainFormat', 'Log') }
     # Get-VBREncryptedBackup throws (#43): the run completes with no Locked rows.
@@ -114,7 +116,7 @@ $scenarios = @(
     @{ Name = 'ArchiveRepository'; Asserts = @('RepositoriesArchive') }
     # The sweep succeeds but leaves out refused plug-in backups' points (13.2.0.193): the
     # default world's refused backups and StorageFiles must come out as on the per-backup path.
-    @{ Name = 'Sweep-OmitsRefused'; Asserts = @('BackupsSweepOmitsRefused', 'StorageFiles') }
+    @{ Name = 'Sweep-OmitsRefused'; Asserts = @('BackupsSweepOmitsRefused', 'StorageFiles', 'RefusedBackupProbeSample') }
     # A refused plug-in copy whose files sit on an unlisted child (13.2.0.193 Vault copy).
     @{ Name = 'Sweep-OmitsRefusedCopyChild'; Asserts = @('BackupsSweepCopyChild') }
     # An Application Backup Repository (13.2.0.193): rows like any backup, probe dump of the

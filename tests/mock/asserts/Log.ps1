@@ -53,6 +53,7 @@ Assert-True ($failedSections.Count -eq 0) "no probe section failed (failed: $($f
 # Invoke-ProbeSection in the default run. Adding or removing a section fails here until this list
 # is updated, which is a step of both checklists in docs/probe-sections.md.
 $expectedProbeSections = @(
+    'Job samples'
     'NAS samples'
     'Retention: job options (#5)'
     'Retention: typed jobs (#5)'
@@ -78,6 +79,8 @@ $expectedProbeSections = @(
     'Child backup samples'
     'Locked backup sample'
     'Backup server OS (#24)'
+    'Refused backup samples'
+    'Backup server sample'
 )
 if ($sc.Name -eq 'default') {
     $ranSections = @($run.Log | ForEach-Object { if ($_ -match "\[INFO\] Probe section '(.+)' took [\d.,]+s\.$") { $Matches[1] } })

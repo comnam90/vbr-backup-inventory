@@ -2774,6 +2774,60 @@ foreach ($key in $backupSamples.Keys) {
 foreach ($src in $jobSamples.Keys) {
     [void]$probe.AppendLine("==== Job sample from $src")
     [void]$probe.AppendLine(($jobSamples[$src] | Format-ProbeDump))
+    # GFS settings on the typed objects (agent, copy and application policy jobs): the dump above
+    # prints GFSOptions and its period options as type names only.
+    $gfsOpts = Get-Safe { $jobSamples[$src].GFSOptions }
+    if ($null -ne $gfsOpts) {
+        [void]$probe.AppendLine("-- $src.GFSOptions")
+        [void]$probe.AppendLine(($gfsOpts | Format-ProbeDump))
+        # Each period's nested options, whatever the class names them (WeeklyOptions on an
+        # application policy); its switches (WeeklyGFSEnabled) are already in the dump above.
+        foreach ($gfsPart in @(Get-Safe { $gfsOpts.PSObject.Properties } | Where-Object { $_.Name -match 'Weekly|Monthly|Quarterly|Yearly' })) {
+            $gfsPartValue = Get-Safe { $gfsPart.Value }
+            if ($null -eq $gfsPartValue -or $gfsPartValue -is [string] -or $gfsPartValue -is [System.ValueType]) { continue }
+            [void]$probe.AppendLine("-- $src.GFSOptions.$($gfsPart.Name)")
+            [void]$probe.AppendLine(($gfsPartValue | Format-ProbeDump))
+        }
+    }
+}
+# Job samples (S1, #78): one raw CBackupJob per JobType (cap 25), so a Jobs row's retention, GFS,
+# backup method or copy mode can be checked against what VBR returned. The dump prints nested
+# objects as type names, so the option tree the columns read follows under its own headings: one
+# BackupStorageOptions path (the other two hold identical values, docs/vbr-sdk-notes.md), the GFS
+# policy and its periods, BackupTargetOptions raw (an Algorithm no lab has shown), Info, and on
+# copy jobs ScheduleOptions.OptionsContinuous. GetOptions().GenerationPolicy is default filler.
+Invoke-ProbeSection 'Job samples' {
+    $sjAll = @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() } | Where-Object { $null -ne $_ })
+    $sjByType = [ordered]@{}
+    foreach ($sj in $sjAll) {
+        $sjType = [string](Get-Safe { $sj.JobType })
+        if ($sjByType.Contains($sjType) -or $sjByType.Count -ge 25) { continue }
+        $sjByType[$sjType] = $sj
+    }
+    [void]$probe.AppendLine("==== Job samples: $($sjByType.Count) JobTypes of $($sjAll.Count) CBackupJob.GetAll() jobs (cap 25)")
+    foreach ($sjType in $sjByType.Keys) {
+        $sj = $sjByType[$sjType]
+        [void]$probe.AppendLine("==== Job sample [JobType] = $sjType  (job '$(Get-Safe { [string]$sj.Name })', Id $(Get-Safe { [string]$sj.Id }))")
+        [void]$probe.AppendLine('-- CBackupJob')
+        [void]$probe.AppendLine(($sj | Format-ProbeDump))
+        $sjParts = [ordered]@{
+            'CBackupJob.Options.BackupStorageOptions' = Get-Safe { $sj.Options.BackupStorageOptions }
+            'CBackupJob.Options.GfsPolicy'            = Get-Safe { $sj.Options.GfsPolicy }
+            'CBackupJob.Options.GfsPolicy.Weekly'     = Get-Safe { $sj.Options.GfsPolicy.Weekly }
+            'CBackupJob.Options.GfsPolicy.Monthly'    = Get-Safe { $sj.Options.GfsPolicy.Monthly }
+            'CBackupJob.Options.GfsPolicy.Yearly'     = Get-Safe { $sj.Options.GfsPolicy.Yearly }
+            'CBackupJob.Options.BackupTargetOptions'  = Get-Safe { $sj.Options.BackupTargetOptions }
+            'CBackupJob.Info'                         = Get-Safe { $sj.Info }
+        }
+        if ($jobCopyTypes -contains $sjType) {
+            $sjParts['CBackupJob.ScheduleOptions.OptionsContinuous'] = Get-Safe { $sj.ScheduleOptions.OptionsContinuous }
+        }
+        foreach ($sjPath in $sjParts.Keys) {
+            if ($null -eq $sjParts[$sjPath]) { [void]$probe.AppendLine("-- ${sjPath}: none"); continue }
+            [void]$probe.AppendLine("-- $sjPath")
+            [void]$probe.AppendLine(($sjParts[$sjPath] | Format-ProbeDump))
+        }
+    }
 }
 # The raw objects behind the NAS rows (#57), one NAS backup per [JobType|JobLinkState], so a run
 # whose NAS rows look wrong can be read without a second run: the backup, one share's newest point,
@@ -3561,7 +3615,8 @@ Invoke-ProbeSection 'Application Backup Repository (ABR)' {
     # repository of Type AbrVirtual that only CBackupRepository.Get finds; its restore points are
     # the snapshots and read size 0 (13.2.0.193). Its own repository Id, from
     # Get-VBRApplicationBackupRepository, differs from the AbrVirtual one: the snapshots' RepositoryId
-    # is the ABR's. Dumped here to see whether ABR data needs sizing and how to link the two.
+    # is the ABR's. Dumped here to see whether ABR data needs sizing and how to link the two: an
+    # investigation, open in #75.
     $abrRepos = @(Get-Safe { Get-VBRApplicationBackupRepository -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
     [void]$probe.AppendLine("==== ABR: Get-VBRApplicationBackupRepository returned $($abrRepos.Count)")
     foreach ($ar in ($abrRepos | Select-Object -First 3)) { [void]$probe.AppendLine((Get-Safe { $ar | Format-ProbeDump })) }
@@ -3613,17 +3668,34 @@ Invoke-ProbeSection 'External repositories and unresolved repository Ids' {
 }
 
 Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
-    # A backup's own job that CBackupJob.GetAll leaves out of Jobs_*.csv: a copy's per-VM worker
-    # (13.1.2.57), a per-machine agent job (13.1.2.57), or a type not seen yet. Each one CBackupJob.Get
-    # returns is dumped with the OwnParentJobId it gave, so a new kind of hidden job can be read from
-    # the zip. The first 10, by Id.
+    # A diagnostic: a backup's own job that CBackupJob.GetAll leaves out of Jobs_*.csv, such as a
+    # copy's per-VM worker (13.1.2.57), a per-machine agent job (13.1.2.57), or a type not seen yet.
+    # Every one is counted, and the jobs CBackupJob.Get returns are counted by JobType; the first of
+    # each JobType, by Id, is dumped with the OwnParentJobId it gave, so a new kind of hidden job can
+    # be read from the zip without many dumps of one kind. Ids Get finds nothing for are counted, and
+    # the first is named.
     $hiddenIds = @($ownParentJobIdCache.Keys | Sort-Object)
     [void]$probe.AppendLine("==== Hidden jobs (OwnJobId not in Jobs): $($hiddenIds.Count)")
-    foreach ($hid in ($hiddenIds | Select-Object -First 10)) {
+    $hiddenByType = [ordered]@{}
+    $hiddenMissing = [System.Collections.Generic.List[string]]::new()
+    foreach ($hid in $hiddenIds) {
         $hjob = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$hid) }
-        if ($null -eq $hjob) { [void]$probe.AppendLine("-- job ${hid}: CBackupJob.Get returned nothing"); continue }
-        $hparent = $ownParentJobIdCache[$hid]
-        [void]$probe.AppendLine("-- job $hid -> OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }) ($(Get-Safe { $hjob.GetType().FullName }))")
+        if ($null -eq $hjob) { $hiddenMissing.Add([string]$hid); continue }
+        $htype = Get-Safe { [string]$hjob.JobType }
+        if (-not $htype) { $htype = '(unreadable)' }
+        if (-not $hiddenByType.Contains($htype)) { $hiddenByType[$htype] = @{ Id = $hid; Job = $hjob; N = 0 } }
+        $hiddenByType[$htype].N++
+    }
+    if ($hiddenMissing.Count -gt 0) {
+        [void]$probe.AppendLine("-- CBackupJob.Get returned nothing for $($hiddenMissing.Count) hidden jobs")
+        [void]$probe.AppendLine("-- job $($hiddenMissing[0]): CBackupJob.Get returned nothing")
+    }
+    foreach ($htype in $hiddenByType.Keys) {
+        $first = $hiddenByType[$htype]
+        [void]$probe.AppendLine("-- JobType ${htype}: $($first.N) hidden jobs")
+        $hparent = $ownParentJobIdCache[$first.Id]
+        $hjob = $first.Job
+        [void]$probe.AppendLine("-- job $($first.Id) -> OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }) ($(Get-Safe { $hjob.GetType().FullName }))")
         [void]$probe.AppendLine((Get-Safe { $hjob | Format-ProbeDump }))
     }
 }
@@ -3768,6 +3840,66 @@ Invoke-ProbeSection 'Backup server OS (#24)' {
             [void]$probe.AppendLine('-- OsWindowsVersion')
             [void]$probe.AppendLine((Get-Safe { $ph.OsWindowsVersion | Format-ProbeDump }))
         }
+    }
+}
+# The raw objects behind the StorageFiles rows (S4, #81): one refused backup per JobType (PointsRead
+# RefusedPlugin: application plug-in backups and plug-in backup copies, whose points VBR won't list),
+# the backup, its first GetAllStorages() file and its first child backup, if any. A plug-in copy's
+# files can sit on a child (13.2.0.193), so its child is dumped too. A hypervisor plug-in parent is
+# refused with the same message but read through its children, so it isn't one (PointsRead Yes).
+Invoke-ProbeSection 'Refused backup samples' {
+    # The backups StorageFiles lists as refused: Backups rows ($bkById) whose PointsRead is RefusedPlugin.
+    $refused = @(foreach ($rbId in @($bkById.Keys)) { if ($pointsReadById[$rbId] -eq 'RefusedPlugin') { $bkById[$rbId] } })
+    $refusedByType = [ordered]@{}
+    foreach ($rb in $refused) {
+        $rtype = [string](Get-Safe { [string]$rb.JobType })
+        if (-not $refusedByType.Contains($rtype)) { $refusedByType[$rtype] = $rb }
+    }
+    [void]$probe.AppendLine("==== Refused backup samples: $($refusedByType.Count) of $($refused.Count) refused backups")
+    foreach ($rtype in $refusedByType.Keys) {
+        $rb = $refusedByType[$rtype]
+        [void]$probe.AppendLine("==== Refused backup sample [JobType] = $rtype  (backup '$(Get-Safe { [string]$rb.Name })')")
+        [void]$probe.AppendLine('-- CBackup (refused by Get-VBRRestorePoint)')
+        [void]$probe.AppendLine(($rb | Format-ProbeDump))
+        $rbStorages = $null; $rbStorageError = $null
+        try { $rbStorages = @($rb.GetAllStorages() | Where-Object { $null -ne $_ }) } catch { $rbStorageError = $_.Exception.Message }
+        if ($rbStorageError) { [void]$probe.AppendLine("-- CBackup.GetAllStorages() threw: $rbStorageError") }
+        elseif ($rbStorages.Count -eq 0) { [void]$probe.AppendLine('-- CBackup.GetAllStorages(): none') }
+        else {
+            [void]$probe.AppendLine("-- CBackup.GetAllStorages() first (of $($rbStorages.Count))")
+            [void]$probe.AppendLine(($rbStorages[0] | Format-ProbeDump))
+        }
+        $rbChild = @((Get-ChildBackupMap $rb).Values) | Select-Object -First 1
+        if ($null -eq $rbChild) { [void]$probe.AppendLine('-- CBackup child backup: none') }
+        else {
+            [void]$probe.AppendLine('-- CBackup child backup (first)')
+            [void]$probe.AppendLine(($rbChild | Format-ProbeDump))
+        }
+    }
+}
+# The raw objects behind the BackupServer row (S6, #81): Get-VBRBackupServerInfo, the host record
+# the Backup server region chose ($bsHost, not looked up again), and its GetPhysicalHost() with the
+# UnixBasedOsInfo the OS columns read. A host that wasn't found, or a GetPhysicalHost() that
+# throws, is named rather than left out.
+Invoke-ProbeSection 'Backup server sample' {
+    [void]$probe.AppendLine('==== Backup server sample')
+    [void]$probe.AppendLine('-- Get-VBRBackupServerInfo')
+    [void]$probe.AppendLine((Get-Safe { $serverInfo | Format-ProbeDump }))
+    if ($null -eq $bsHost) {
+        [void]$probe.AppendLine('-- Backup server host record: not found (fixed host Id, Get-VBRLocalhost, name match on Get-VBRBackupServerInfo.Name)')
+        return
+    }
+    [void]$probe.AppendLine('-- Backup server host record (as chosen for BackupServer_*.csv)')
+    [void]$probe.AppendLine(($bsHost | Format-ProbeDump))
+    $bsSamplePhys = $null; $bsSamplePhysError = $null
+    try { $bsSamplePhys = @($bsHost.GetPhysicalHost())[0] } catch { $bsSamplePhysError = $_.Exception.Message }
+    if ($bsSamplePhysError) { [void]$probe.AppendLine("-- Backup server host record .GetPhysicalHost() threw: $bsSamplePhysError") }
+    elseif ($null -eq $bsSamplePhys) { [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost(): none') }
+    else {
+        [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost()')
+        [void]$probe.AppendLine(($bsSamplePhys | Format-ProbeDump))
+        [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost().UnixBasedOsInfo')
+        [void]$probe.AppendLine((Get-Safe { $bsSamplePhys.UnixBasedOsInfo | Format-ProbeDump }))
     }
 }
 Set-Content -Path $probeTxt -Value $probe.ToString() -Encoding UTF8
