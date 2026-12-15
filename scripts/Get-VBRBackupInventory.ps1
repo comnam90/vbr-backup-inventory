@@ -42,7 +42,9 @@
     and plug-in backup copies have no readable points: they are logged, read PointsRead =
     RefusedPlugin in Backups, and their files are listed in StorageFiles. Imported encrypted
     backups still locked without their password (Get-VBREncryptedBackup) get a Backups row
-    with PointsRead = Locked, their Id and name, and little else.
+    with PointsRead = Locked, their Id and name, and little else. NAS (file share and object
+    storage) backups get a Backups row each and one per share or bucket, sized on the backup's
+    repository; their restore points aren't collected yet.
 
     Restore points are read with one Get-VBRRestorePoint call when VBR allows it, else backup
     by backup; each point is labelled from its own backup. Backups held on tape (including
@@ -70,7 +72,8 @@
     backup a collected restore point belongs to (Get-VBRRestorePoint can return other backups'
     points), so each RestorePoints row joins to a Backups row. A restore point is kept only
     when its own backup's or its top-level backup's name matches. Locked backups from
-    Get-VBREncryptedBackup are filtered on their name like listed backups.
+    Get-VBREncryptedBackup and NAS backups from Get-VBRUnstructuredBackup are filtered on their
+    name like listed backups; a NAS backup's share rows follow it.
 
 .EXAMPLE
     .\Get-VBRBackupInventory.ps1
@@ -2133,6 +2136,183 @@ foreach ($bkId in @($bkById.Keys)) {
     $backupRows.Add([pscustomobject]$bkRow)
 }
 
+# ---- #53 NAS backups (spec #51): file share and object storage backups. Get-VBRBackup lists none
+# of them and the restore point sweep returns none of their points; Get-VBRUnstructuredBackup lists
+# them and Get-VBRUnstructuredBackupRestorePoint with no parameter returns every point (13.1.2.57,
+# 13.2.0.193; docs/vbr-sdk-notes.md "NAS Backups"). One parent row per backup and one child row
+# per share or bucket, which means one per CNasBackup. Both are read once here.
+$nasBackupList = @()
+try { $nasBackupList = @(Get-VBRUnstructuredBackup -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
+catch { Write-Log "NAS backups could not be listed (Get-VBRUnstructuredBackup): $($_.Exception.Message)" 'WARNING' }
+# Points by lowercase backup Id, then by lowercase share Id (ServerId), in the order listed. A copy
+# protects the same share as its source, so shares are grouped inside one backup only.
+$nasPointsByBackup = @{}
+$nasPointsRead = $true
+if ($nasBackupList.Count -gt 0) {
+    $nasAllPoints = @()
+    try { $nasAllPoints = @(Get-VBRUnstructuredBackupRestorePoint -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
+    catch {
+        $nasPointsRead = $false
+        Write-Log "NAS restore points could not be listed (Get-VBRUnstructuredBackupRestorePoint): $($_.Exception.Message)" 'WARNING'
+    }
+    $nasPointsSkipped = 0
+    foreach ($np in $nasAllPoints) {
+        $npBackup = Get-Safe { ([string]$np.BackupId).ToLowerInvariant() }
+        $npShare  = Get-Safe { ([string]$np.ServerId).ToLowerInvariant() }
+        # A point must name its backup and share to be placed; every point seen did (13.1.2.57,
+        # 13.2.0.193), so this guard is (inferred).
+        if (-not $npBackup -or -not $npShare) { $nasPointsSkipped++; continue }
+        if (-not $nasPointsByBackup.ContainsKey($npBackup)) { $nasPointsByBackup[$npBackup] = [ordered]@{} }
+        if (-not $nasPointsByBackup[$npBackup].Contains($npShare)) { $nasPointsByBackup[$npBackup][$npShare] = [System.Collections.Generic.List[object]]::new() }
+        $nasPointsByBackup[$npBackup][$npShare].Add($np)
+    }
+    if ($nasPointsSkipped -gt 0) { Write-Log "$nasPointsSkipped NAS restore points name no backup or share Id and were left out." 'WARNING' }
+}
+
+# The repository a NAS job writes to, as an Id that names a repository, else $null. A NAS copy job
+# (NasBackupCopy): CBackupJob.TargetRepositoryId (13.2.0.193) first; no mock job is a linked NAS
+# copy, so that path is lab-verified only. Then the Jobs row's TargetRepositoryId: a NasBackup
+# job's Get-VBRUnstructuredBackupJob ShortTermBackupRepository, else its Info.TargetRepositoryId.
+function Get-NasJobRepositoryId {
+    param([string]$JobId)
+    if (-not $JobId -or -not $jobById.ContainsKey($JobId)) { return $null }
+    $candidates = @($jobById[$JobId].TargetRepositoryId)
+    if ($jobById[$JobId].JobType -eq 'NasBackupCopy') {
+        $tree = Get-JobOptionTree $jobObjectsById[$JobId]
+        $copyId = Get-Safe { $v = $tree.TargetRepositoryId; if ($null -ne $v) { ([string]$v).ToLowerInvariant() } else { $null } }
+        $candidates = @($copyId) + $candidates
+    }
+    foreach ($id in $candidates) { if ($id -and (Resolve-RepositoryById $id)) { return $id } }
+    return $null
+}
+
+# The repository that holds a share's data: of the repositories its short-term part's term extents
+# name (ExtentId), the first where GetSizeByRepository reads above 0. It found an orphaned copy's
+# repository and matched the console's Backup Size there (13.2.0.193); as a rule it is (inferred).
+# Not the extent's DataSize: read on the extent it came back empty, and on its Info a copy's read a
+# few KB against over a GB stored (13.2.0.193).
+# A metadata cache extent holds nothing of the share's data and reads 0.
+function Get-NasExtentRepositoryId {
+    param($NasBackup)
+    $st = Get-Safe { $NasBackup.GetNasBackupShortTerm() }
+    if ($null -eq $st) { return $null }
+    foreach ($ext in @(Get-Safe { $st.GetNasBackupTermExtentInfo() })) {
+        if ($null -eq $ext) { continue }
+        $id = Get-Safe { ([string]$ext.ExtentId).ToLowerInvariant() }
+        if (-not $id -or $id -eq [string][guid]::Empty -or -not (Resolve-RepositoryById $id)) { continue }
+        $bytes = Get-Safe { ConvertTo-NullableInt64 $NasBackup.GetSizeByRepository([guid]$id) }
+        if ($bytes -gt 0) { return $id }
+    }
+    return $null
+}
+
+$nasShareCount = 0
+foreach ($nb in $nasBackupList) {
+    $nbId = Get-Safe { ([string]$nb.Id).ToLowerInvariant() }
+    $nbName = Get-Safe { $n = $nb.Name; if ($n) { [string]$n } else { $null } }
+    if (-not $nbId) { Write-Log "A NAS backup without an Id was skipped ('$nbName')." 'WARNING'; continue }
+    # -BackupName applies to the NAS backup's name; its share rows follow it.
+    if ($BackupName -and @($BackupName | Where-Object { $nbName -like $_ }).Count -eq 0) { continue }
+    # Get-VBRBackup lists no NAS backup (13.1.2.57, 13.2.0.193); should one ever be listed, it keeps
+    # that row (inferred: a guard against a duplicate row, no lab has shown the case).
+    if ($bkById.Contains($nbId)) { continue }
+
+    # Job columns, looked up as Resolve-BackupContext does: NoJob for an all-zero JobId (an orphaned
+    # NAS copy, 13.2.0.193), JobNotFound when no job has the Id, Unknown when the job list didn't load.
+    $nbJobId = Get-Safe { [string]$nb.JobId }
+    $nbHasJob = $nbJobId -and $nbJobId -ne [string][guid]::Empty
+    $nbJob = if ($nbHasJob -and $jobById.ContainsKey($nbJobId)) { $jobById[$nbJobId] } else { $null }
+    $nbLink = if (-not $nbHasJob) { 'NoJob' } elseif ($nbJob) { 'Linked' } elseif (-not $jobListLoaded) { 'Unknown' } else { 'JobNotFound' }
+
+    # Repository: the job's target, else the extent holding data (inferred), else empty along with
+    # every size. An extent of a scale-out repository reads as its SOBR (inferred: no lab has had a
+    # NAS backup on a SOBR); sizes are still asked of the repository Id found.
+    $nbShares = if ($nasPointsByBackup.ContainsKey($nbId)) { $nasPointsByBackup[$nbId] } else { [ordered]@{} }
+    $shareList = [System.Collections.Generic.List[object]]::new()
+    foreach ($shareId in @($nbShares.Keys)) {
+        $pts = $nbShares[$shareId]
+        $shareName = Get-Safe { $v = $pts[0].ServerName; if ($v) { [string]$v } else { $null } }
+        # One GetByNasPointId call per share, with any of its point Ids.
+        $cb = $null; $cbError = $null
+        try { $cb = [Veeam.Backup.Core.CNasBackup]::GetByNasPointId([guid][string]$pts[0].Id) } catch { $cbError = $_.Exception.Message }
+        $cbId = if ($null -ne $cb) { Get-Safe { ([string]$cb.Id).ToLowerInvariant() } } else { $null }
+        if (-not $cbId) {
+            if (-not $cbError) { $cbError = 'GetByNasPointId returned nothing' }
+            Write-Log "NAS backup '$nbName' [$nbId]: share '$shareName' [$shareId] could not be read; its row is keyed on the share Id and has no size: $cbError" 'WARNING'
+            $cb = $null
+        }
+        $shareList.Add([pscustomobject]@{ ShareId = $shareId; ShareName = $shareName; ShareBackupId = $(if ($cbId) { $cbId } else { $shareId }); NasBackup = $cb; Points = $pts; SizeBytes = $null })
+    }
+    $nbRepoId = Get-NasJobRepositoryId $nbJobId
+    if (-not $nbRepoId) {
+        foreach ($sh in $shareList) {
+            if ($null -eq $sh.NasBackup) { continue }
+            $nbRepoId = Get-NasExtentRepositoryId $sh.NasBackup
+            if ($nbRepoId) { break }
+        }
+    }
+    $nbRepoInfo = if ($nbRepoId) { $repoById[$nbRepoId] } else { $null }
+    if ($nbRepoInfo -and $nbRepoInfo.Kind -ne 'SOBR' -and $nbRepoInfo.SobrId -and $repoById.ContainsKey($nbRepoInfo.SobrId)) { $nbRepoInfo = $repoById[$nbRepoInfo.SobrId] }
+
+    # BackupSizeBytes: each share's CNasBackup.GetSizeByRepository on that repository, the console's
+    # Backup Size (verified for a backup straight to Vault Archive, 13.2.0.193). The parent's is the
+    # sum, empty when any share's is unknown, as StorageFileCount is, and when the points (so the
+    # shares) couldn't be read: 0 would pass for an empty backup.
+    $nbSize = if ($nbRepoId -and $nasPointsRead) { [int64]0 } else { $null }
+    foreach ($sh in $shareList) {
+        if ($nbRepoId -and $null -ne $sh.NasBackup) {
+            try { $sh.SizeBytes = ConvertTo-NullableInt64 $sh.NasBackup.GetSizeByRepository([guid]$nbRepoId) }
+            catch { Write-Log "NAS backup '$nbName' [$nbId]: share '$($sh.ShareName)' [$($sh.ShareId)]: size on repository [$nbRepoId] could not be read: $($_.Exception.Message)" 'WARNING' }
+        }
+        if ($null -eq $sh.SizeBytes -or $null -eq $nbSize) { $nbSize = $null } else { $nbSize += $sh.SizeBytes }
+    }
+
+    $nbRow = [ordered]@{}
+    foreach ($c in $backupHeader) { $nbRow[$c] = $null }
+    $nbRow.VbrServer        = $serverName
+    $nbRow.JobName          = if ($nbJob) { $nbJob.JobName } else { $null }
+    $nbRow.JobType          = if ($nbJob) { $nbJob.JobType } else { $null }
+    $nbRow.JobTypeName      = if ($nbJob) { $nbJob.JobTypeName } else { $null }
+    $nbRow.JobId            = $nbJobId
+    $nbRow.JobLinkState     = $nbLink
+    $nbRow.JobExists        = if ($nbLink -eq 'Unknown') { $null } else { [bool]$nbJob }
+    $nbRow.JobEnabled       = if ($nbJob) { $nbJob.Enabled } else { $null }
+    $nbRow.BackupName       = $nbName
+    $nbRow.BackupId         = $nbId
+    $nbRow.RepositoryName   = if ($nbRepoInfo) { $nbRepoInfo.Name } else { $null }
+    $nbRow.RepositoryIsSobr = [bool]($nbRepoInfo -and $nbRepoInfo.Kind -eq 'SOBR')
+    # Yes: the points were read (one unscoped call); Error when that call threw.
+    $nbRow.PointsRead       = if ($nasPointsRead) { 'Yes' } else { 'Error' }
+    # Retention as Get-BackupRetention reads it for other backups: the job's when linked (the NAS
+    # job's Get-VBRUnstructuredBackupJob retention, as in Jobs_*.csv); Unknown with no job, since
+    # NAS backups carry no policy tag to find a former job by; empty when the job list didn't load.
+    if ($nbLink -eq 'Linked') {
+        foreach ($c in $jobRetentionColumns) { $nbRow[$c] = $nbJob.$c }
+        $nbRow.RetentionSource = 'Job'
+    } elseif ($nbLink -ne 'Unknown') { $nbRow.RetentionSource = 'Unknown' }
+    $nbRow.BackupSizeBytes  = $nbSize
+    $nbRow.OwnJobId         = if ($nbHasJob) { $nbJobId } else { $null }
+    # Storage-file, encryption, chain format and workload columns stay empty: NAS backups have no
+    # storage files.
+    $backupRows.Add([pscustomobject]$nbRow)
+
+    # A child row per share: its CNasBackup Id (or its share Id when the lookup failed), the share
+    # name, the parent as ParentBackupId; job, repository and retention repeat the parent's.
+    foreach ($sh in $shareList) {
+        $shRow = [ordered]@{}
+        foreach ($c in $backupHeader) { $shRow[$c] = $nbRow[$c] }
+        $shRow.BackupName      = $sh.ShareName
+        $shRow.BackupId        = $sh.ShareBackupId
+        $shRow.ParentBackupId  = $nbId
+        $shRow.ParentJobName   = $nbRow.JobName
+        $shRow.ParentJobId     = $nbRow.JobId
+        $shRow.BackupSizeBytes = $sh.SizeBytes
+        $backupRows.Add([pscustomobject]$shRow)
+        $nasShareCount++
+    }
+}
+if ($nasBackupList.Count -gt 0) { Write-Log "Found $($nasBackupList.Count) NAS backups; $nasShareCount shares have rows." }
+
 # ---- #43 locked imported backups: imported encrypted backups still locked without their
 # password. Get-VBREncryptedBackup returns only these, and Get-VBRBackup never does (13.1.2.57,
 # 13.2.0.193). One row each, PointsRead Locked. It returns VBRImportedEncryptedBackup objects
@@ -3342,6 +3522,15 @@ Invoke-ProbeSection 'NAS backups (#46)' {
                 '{0} ({1})={2}' -f $rid, (& $nasRepoName $rid), $(if ($szError) { "threw: $szError" } else { [string]$sz })
             }
             [void]$probe.AppendLine("       GetSizeByRepository: $(@($sizes) -join '; ')")
+            # Each short-term extent, compact (#53). DataSize and ContainsData are read from the extent's
+            # Info first: on the extent itself DataSize read empty (13.2.0.193).
+            $extTexts = foreach ($ext in @(Get-Safe { $st.GetNasBackupTermExtentInfo() } | Where-Object { $null -ne $_ })) {
+                $eid = Get-Safe { [string]$ext.ExtentId }
+                $cd = Get-Safe { $v = $ext.Info.ContainsData; if ($null -eq $v) { $v = $ext.ContainsData }; if ($null -ne $v) { [string]$v } }
+                $eds = Get-Safe { $v = $ext.Info.DataSize; if ($null -eq $v) { $v = $ext.DataSize }; if ($null -ne $v) { [string]$v } }
+                '{0} ({1}) DataSize={2} ContainsData={3}' -f $eid, (& $nasRepoName $eid), $eds, $cd
+            }
+            [void]$probe.AppendLine("       extents: $(if (@($extTexts).Count -gt 0) { @($extTexts) -join '; ' } else { 'none' })")
         }
         if ($Dump) {
             foreach ($part in @(@('CNasBackup', $cb), @('CNasBackup.Info', (Get-Safe { $cb.Info })), @('ShortTerm', $st), @('ShortTerm.Info', (Get-Safe { $st.Info })),

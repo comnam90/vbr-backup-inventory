@@ -191,6 +191,8 @@ function Get-VBRUnstructuredBackupRestorePoint {
         $bids = @($Backup | ForEach-Object { [string]$_.Id })
         return $all | Where-Object { $bids -contains [string]$_.BackupId }
     }
+    # The unscoped call can be made to throw (#53, scenario NasBackups-PointsUnreadable).
+    if ($global:MockVbr.UnstructuredPointsThrow) { throw 'Mock: NAS restore points could not be listed.' }
     $all
 }
 

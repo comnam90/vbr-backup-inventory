@@ -12,8 +12,10 @@
 #   - NAS-Archive-01, from Job-NAS-Archive-01, straight to a Vault Archive repository that only
 #     CBackupRepository.Get finds: a short-term part on the archive repository, with two extents;
 #     the cache repository holds its metadata. One point is still immutable, one no longer is.
-#   - NAS-Copy-Orphan-01: an orphaned copy (JobId all zeros) of share-a, whose one extent holds
-#     data on Repo-Copy-01, its cache repository too: Target, Cache and Extent on one repository.
+#   - NAS-Copy-Orphan-01: an orphaned copy (JobId all zeros) of share-a, whose one extent names
+#     Repo-Copy-01, its cache repository too: Target, Cache and Extent on one repository. Its
+#     repository is found by GetSizeByRepository on the extent's repository, as an orphaned copy's
+#     was on 13.2.0.193, where the result matched the console's Backup Size.
 #     Its points keep their source points' times, as a copy's do (13.2.0.193).
 #   - NAS-Copy-Orphan-02: an orphaned copy with no extent, so no repository can be found.
 #   - NAS-LongTerm-01, from Job-NAS-LongTerm-01: the job names a long-term repository that
@@ -53,7 +55,13 @@ function New-MockNasBackup {
     # One extent per repository, as on 13.2.0.193: the repository Id is ExtentId, and the first
     # extent holds the data (a metadata cache extent reads DataSize 0). No Ids: no extent.
     $first = $true
-    $exts = @(@($ExtentRepoIds) | Where-Object { $_ } | ForEach-Object { New-MockObject ([ordered]@{ ExtentId = [guid]$_; DataSize = $(if ($first) { $DataSize } else { [long]0 }) }); $first = $false })
+    # DataSize and ContainsData sit on the extent's Info: read on the extent itself they came back
+    # empty from PowerShell, while ExtentId reads there (13.2.0.193). ContainsData was True on every
+    # extent holding data and False on a cache extent without any.
+    $exts = @(@($ExtentRepoIds) | Where-Object { $_ } | ForEach-Object {
+        $ds = if ($first) { $DataSize } else { [long]0 }
+        New-MockObject ([ordered]@{ ExtentId = [guid]$_; Info = [pscustomobject][ordered]@{ ExtentId = [guid]$_; ContainsData = ($first -and $DataSize -gt 0); DataSize = $ds } })
+        $first = $false })
     $st = New-MockObject ([ordered]@{ Info = [pscustomobject]@{ DataSize = $DataSize; MetaSize = $MetaSize } })
     Add-MockMethod $st 'GetNasBackupTermExtentInfo' { $exts }.GetNewClosure()
     $cb = New-MockObject ([ordered]@{ Id = [guid]$Id; Info = [pscustomobject]@{ BackupId = [guid]$Id } })

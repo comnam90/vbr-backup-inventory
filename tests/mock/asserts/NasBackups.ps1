@@ -29,4 +29,9 @@ Assert-True ($p -match '   total, newest point per share: ShortTerm=3500000000 L
 Assert-True ($p -match '-- sample of kind \[NasBackup\|ShortTerm=True LongTerm=False\]') 'short-term kind sampled'
 Assert-True ($p -match '-- sample of kind \[\|no points\]') 'backup with no points sampled'
 Assert-True ($p -match '==== NAS: points read backup by backup: 12 \(no -Backup: 12 points\)') 'probe compares the two point counts'
+# Every share's extents, one compact line (#53): DataSize and ContainsData read from the extent's
+# Info, since on the extent itself DataSize read empty (13.2.0.193).
+Assert-True ($p -match ('       extents: {0} \(Repo-Copy-01\) DataSize=4000000000 ContainsData=True' -f $ids.RepoCopy)) 'the orphaned copy extent line reads DataSize and ContainsData from Info'
+Assert-True ($p -match ('       extents: e4600000-0000-0000-0000-000000000030 \(Vault-Archive-01\) DataSize=3000000000 ContainsData=True; {0} \(Repo-Copy-01\) DataSize=0 ContainsData=False' -f $ids.RepoCopy)) 'the archive share lists both its extents'
+Assert-True ($p -match '       extents: none') 'a share with no extent says so'
 Assert-True ($p -notmatch "Probe section '[^']+' failed") 'no probe section failed'

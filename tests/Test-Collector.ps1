@@ -118,8 +118,12 @@ $scenarios = @(
     # NAS backups (#46): probe dump of the unstructured backup cmdlets and the CNasBackup and
     # CNasBackupPoint classes, with one share that throws. The data covers the spec #51 cases
     # (orphaned copies with and without a repository, a long-term repository with bytes).
-    # Probe only, no CSV rows yet.
-    @{ Name = 'NasBackups'; Asserts = @('NasBackups') }
+    # Backups_*.csv rows for them (#53): a parent per backup, a child per share.
+    @{ Name = 'NasBackups'; Asserts = @('NasBackups', 'BackupsNas') }
+    # -BackupName applies to NAS backups, and their share rows follow them (#53).
+    @{ Name = 'NasBackups-NameFilter'; Asserts = @('BackupsNasNameFilter') }
+    # The unscoped NAS restore point call throws (#53): PointsRead Error, sizes unknown, no shares.
+    @{ Name = 'NasBackups-PointsUnreadable'; Asserts = @('BackupsNasPointsUnreadable') }
     @{ Name = 'Sweep'; Asserts = @('RestorePointsSweep') }
     @{ Name = 'Sweep-NameFilter'; Asserts = @('RestorePointsSweepNameFilter') }
     @{ Name = 'TapeBackup-Unreadable'; Asserts = @('TapeBackupUnreadable') }
