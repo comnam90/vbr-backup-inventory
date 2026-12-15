@@ -310,13 +310,17 @@ New-Item -ItemType Directory -Path (Join-Path $fakeRoot 'scripts'), (Join-Path $
 Set-Content -Path (Join-Path $fakeRoot 'scripts/Clean.ps1') -Value '$ok = @(if ($a) { $b })'
 Set-Content -Path (Join-Path $fakeRoot 'tools/Unroll.ps1') -Value @(
     '$kids = $(if ($a) { @($b) } else { @() })'
+    '$rows = if ($a) { $h[$k] } else { @() }'
+    '$pick = switch ($a) { 1 { @() } default { $b } }'
     '$fine = @(if ($a) { $b })'
-    '$text = "$(if ($a) { ''x'' })"')
+    '$word = if ($a) { ''yes'' } else { ''no'' }'
+    '$arg = $(Get-Thing @(1, 2))'
+    '$some = $(Get-Thing | Where-Object { @($_.a).Count -gt 0 })')
 $rulesOut = Join-Path $work 'rules.console.txt'
-Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1') @('-Root', $fakeRoot) $rulesOut) 'the rules check exits 1 on an array assigned through $(...)'
+Assert-Equal 1 (Invoke-ChildScript (Join-Path $root 'tests/Test-ScriptRules.ps1') @('-Root', $fakeRoot) $rulesOut) 'the rules check exits 1 on an array assigned through a bare if'
 $rulesText = Get-Content $rulesOut -Raw
-Assert-True ($rulesText -match 'tools/Unroll\.ps1:1: array assigned through') 'it names the unrolling line'
-Assert-True ($rulesText -match '(?m)^1 violation\(s\)') 'it leaves @(if ...) and a plain $(...) alone'
+$flagged = @([regex]::Matches($rulesText, 'tools/Unroll\.ps1:(\d+): array assigned through') | ForEach-Object { [int]$_.Groups[1].Value })
+Assert-Equal @(1, 2, 3) $flagged 'it flags $(if ...), a bare if and a switch whose branch outputs @()'
 #endregion
 
 $failed = Complete-Asserts

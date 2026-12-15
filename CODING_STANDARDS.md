@@ -1,10 +1,10 @@
 # Coding Standards
 
-Rules for reviewing a diff to `scripts/`, `tools/` and `tests/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, no array assigned through `$(...)`, Get-only VBR cmdlets, no write-named methods, probe dumps only through `Format-ProbeDump`, each after its own heading, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
+Rules for reviewing a diff to `scripts/`, `tools/` and `tests/`. They need judgement, so no check enforces them. The mechanical hard rules (ASCII, parse on 5.1 and 7, no array assigned through a bare `if` or `switch`, Get-only VBR cmdlets, no write-named methods, probe dumps only through `Format-ProbeDump`, each after its own heading, a self-contained collector) are enforced by `tests/Test-ScriptRules.ps1` in CI.
 
 ## Every script
 
-- **`.Count` only on an `@()`.** On Windows PowerShell 5.1 a lone `[pscustomobject]` (one `Import-Csv` row, one `Select-Object` result) has no `.Count`, so a pipeline or lookup that can return one item is wrapped in `@()` before it is counted or indexed. Nothing here runs 5.1 before CI does.
+- **What may be one item is counted inside `@()`.** On Windows PowerShell 5.1 a lone `[pscustomobject]` (one `Import-Csv` row, one `Select-Object` result) has no `.Count`, so a pipeline or lookup that can return one item is wrapped in `@()` before it is counted or indexed. Nothing here runs 5.1 before CI does.
 
 ## Collector (`Get-VBRBackupInventory.ps1`)
 
