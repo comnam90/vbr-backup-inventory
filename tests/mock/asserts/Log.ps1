@@ -71,6 +71,8 @@ $expectedProbeSections = @(
     'Hidden jobs (OwnJobId not in Jobs)'
     'Repository space and used space'
     'Backup server OS (#24)'
+    'Refused backup samples'
+    'Backup server sample'
 )
 if ($sc.Name -eq 'default') {
     $ranSections = @($run.Log | ForEach-Object { if ($_ -match "\[INFO\] Probe section '(.+)' took [\d.,]+s\.$") { $Matches[1] } })
