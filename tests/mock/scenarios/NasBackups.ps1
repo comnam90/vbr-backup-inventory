@@ -1,9 +1,10 @@
 # NAS backups (#46, spec #51): Get-VBRBackup and the restore point sweep don't return them; the
 # collector reads them through Get-VBRUnstructuredBackup, Get-VBRUnstructuredBackupRestorePoint and
-# the SDK classes (CNasBackup and the CNasBackupPoint objects its GetNasPoints() returns). Shaped as on 13.1.2.57 and 13.2.0.193: one
-# CNasBackup per share, whose short-term DataSize and MetaSize read the same from every point; no
-# part carries a RepositoryId (the extents name the repositories, in ExtentId); every
-# backup's FindCacheRepositoryId() names the same metadata cache repository (Repo-Copy-01).
+# the SDK classes (CNasBackup and the CNasBackupPoint objects its GetNasPoints() returns).
+# Shaped as on 13.1.2.57 and 13.2.0.193: one CNasBackup per share, whose short-term DataSize and
+# MetaSize read the same from every point; no part carries a RepositoryId (the extents name the
+# repositories, in ExtentId); every backup's FindCacheRepositoryId() names the same metadata
+# cache repository (Repo-Copy-01).
 # Ids, names and sizes are synthetic.
 #   - NAS-Backup-01, from Job-NAS-01: two shares. share-a has 3 points; share-b's point throws in
 #     GetByNasPointId, as vHC saw for a share whose repository is gone. The cache holds nothing.

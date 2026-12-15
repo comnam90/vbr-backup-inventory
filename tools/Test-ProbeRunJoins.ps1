@@ -19,15 +19,16 @@
     labels), which is enough to tell the expected (NAS, tape, snapshot-only policies) from a
     gap. Missing columns of older runs are skipped with a note.
 
-    NAS backups (JobType NasBackup or NasBackupCopy, or a parent of share rows from
-    Get-VBRUnstructuredBackup) are checked too: a parent's BackupSizeBytes is the sum of its
+    NAS backups (JobType NasBackup or NasBackupCopy; with no job, an Id the probe's NAS section
+    or NasStorage names, or a parent with no storage files whose share rows have none either)
+    are checked too: a parent's BackupSizeBytes is the sum of its
     shares', and a NAS backup with shares but no repository is counted (#53: an orphaned copy's
     repository went unfound). While the probe's NAS section exists, each share's size is
     compared with the probe's GetSizeByRepository on its repository.
 
-    NAS restore points (#55): each NAS backup has as many RestorePoints rows as the probe counts
-    points; each point the probe reads one by one has the row's SourceSizeBytes and times;
-    IsImmutable agrees with ImmutableTillUtc; each point has its backup's repository. Points with
+    NAS restore points (#55): while the probe's NAS section exists (runs before #57), each NAS
+    backup has as many RestorePoints rows as the probe counts points, and each point the probe
+    reads one by one has the row's SourceSizeBytes and times. Always: IsImmutable agrees with ImmutableTillUtc; each point has its backup's repository. Points with
     no VBR details are counted apart.
 
     It only reports: it exits 0 whatever it finds, and 1 only when the run can't be read. A
@@ -127,18 +128,18 @@ foreach ($line in ($probeText -split "`r?`n")) {
 }
 # Runs from #57 on have no NAS probe section, so a NAS backup with no job is also found from the
 # CSVs: a NasStorage BackupId, or a job-less parent with no storage files whose children (shares)
-# have none either. On 13.2.0.193 that found the probe's 7 NAS backups and no other; it misses a
+# have none either. On 13.2.0.193 that found every NAS backup the probe listed and no other; it misses a
 # job-less NAS backup with no points, which no check below has anything to compare for.
 $nsParentIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($r in $ns) { if ($r.BackupId) { [void]$nsParentIds.Add([string]$r.BackupId) } }
 $childrenOf = @{}
 foreach ($r in $b) { if ($r.ParentBackupId) { $k = ([string]$r.ParentBackupId).ToLowerInvariant(); if (-not $childrenOf.ContainsKey($k)) { $childrenOf[$k] = New-Object System.Collections.Generic.List[object] }; $childrenOf[$k].Add($r) } }
-$isFilelessShareParent = {
+$isJoblessFilelessShareParent = {
     param($Row)
     $kids = $childrenOf[([string]$Row.BackupId).ToLowerInvariant()]
     -not $Row.JobType -and -not $Row.StorageFileCount -and $kids -and -not @($kids | Where-Object { $_.StorageFileCount }).Count
 }
-$nasParents = @($b | Where-Object { -not $_.ParentBackupId -and ($_.JobType -like 'Nas*' -or $probeNasIds.Contains([string]$_.BackupId) -or $nsParentIds.Contains([string]$_.BackupId) -or (& $isFilelessShareParent $_)) })
+$nasParents = @($b | Where-Object { -not $_.ParentBackupId -and ($_.JobType -like 'Nas*' -or $probeNasIds.Contains([string]$_.BackupId) -or $nsParentIds.Contains([string]$_.BackupId) -or (& $isJoblessFilelessShareParent $_)) })
 $nasNote = $null
 if ($nasParents.Count -eq 0) { Write-Output ('{0,-46} none' -f 'NAS backups') }
 else {
