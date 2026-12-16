@@ -396,7 +396,7 @@ $archiveExtentsBySobr  = @{}
 # - StandaloneEncryptionEnabled is on Repository and SOBR rows: "Encrypt standalone application
 #   backups stored in this repository" from Get-VBREPPermission's IsEncryptionEnabled. On a SOBR
 #   the cmdlet returns it without error (False, 13.1.2.57 and 13.2.0.193); a True value is not yet
-#   seen in a lab (provisional, #22). Extent rows stay empty. Its users, permission type and key
+#   seen in a lab (provisional, #97). Extent rows stay empty. Its users, permission type and key
 #   are never collected.
 # - CapacityBytes and FreeBytes are the repository's capacity and free space in bytes, from
 #   GetContainer().CachedTotalSpace and CachedFreeSpace (the figures VBR last cached; vHC reads the
@@ -848,6 +848,7 @@ function Get-JobRetention {
 #                         option tree: VBRBackupCopyJob.StorageOptions.EncryptionEnabled).
 #   BackupMethod          Incremental / ForeverIncremental / ReverseIncremental, from
 #                         Options.BackupTargetOptions.Algorithm and TransformFullToSyntethic (sic).
+#                         ReverseIncremental isn't written yet: no lab has shown its Algorithm (#96).
 #   SyntheticFullEnabled  True/False: TransformFullToSyntethic; agent jobs SyntheticFullOptions.Enabled.
 #   CompactFullEnabled    True/False: Options.GenerationPolicy.EnableCompactFull; agent jobs
 #                         CompactFullOptions.Enabled.
@@ -920,9 +921,9 @@ function Get-JobMoveSettings {
 #   CopyMode                   copy jobs: Immediate / Periodic / LegacyPeriodic. VBRBackupCopyJob.Mode
 #                              (Get-VBRBackupCopyJob), else ScheduleOptions.OptionsContinuous.Enabled
 #                              (True = Immediate, False = Periodic); JobType BackupSync = LegacyPeriodic
-#                              (provisional: from the docs, no lab has one). Not PeriodicModeScheduleEnabled,
+#                              (provisional: from the docs, no lab has one; #94). Not PeriodicModeScheduleEnabled,
 #                              which reads True on Immediate jobs. Mode Immediate and the continuous flag
-#                              True verified on 12.3.2.3617, 13.1.2.57, 13.2.0.193; no lab has a periodic job.
+#                              True verified on 12.3.2.3617, 13.1.2.57, 13.2.0.193; no lab has a periodic job (#95).
 #   CopySourceJobNames/Ids     copy jobs: ';'-separated, same order. CBackupJob.LinkedJobIds (filled on
 #                              disabled jobs too; joins to JobId, 12.3.2.3617 and 13.2.0.193); BackupSync
 #                              jobs: Get-VBRLegacyBackupCopySourceJob. An Id with no job = (not found).
@@ -1431,7 +1432,7 @@ function Read-BackupPoints {
         # reads normally and returns ordinary points with BackupId = the child. Decided on the
         # parent's JobType, not the message: application plug-ins have no readable children.
         # Verified: Proxmox 13.1.2.57, Morpheus 13.2.0.193 (child BackupSize sum matches the
-        # points' sum de-duplicated on StorageId); AHV with data TBC. IsPluginBackup is False on
+        # points' sum de-duplicated on StorageId); AHV with data TBC (#98). IsPluginBackup is False on
         # these, so it isn't used.
         if ((Get-Safe { [string]$backup.JobType }) -ne 'VmbApiPolicyTempJob') {
             Write-Log "Backup '$($backup.Name)' [$($backup.Id)] skipped, restore points could not be read: $refusedMessage" 'WARNING'
@@ -2012,7 +2013,7 @@ function Get-BackupChainFormat {
     elseif ($stateRead) {
         if ($perVmToken -eq 'TruePerVm') { $format = 'PerMachine' }
         elseif ($perVmToken -eq 'Legacy' -and $splitToken -eq 'SingleStorage') { $format = 'SingleFile' }
-        # Provisional until a format 2 chain is seen in a lab (#22). Legacy with no SplitState
+        # Provisional until a format 2 chain is seen in a lab (#93). Legacy with no SplitState
         # stays empty, and so does SplitState Undefined: VBR reads it on an empty, jobless copy
         # backup with no files to judge by (13.2.0.193), so the format can't be told.
         elseif ($perVmToken -eq 'Legacy' -and $splitToken -and $splitToken -ne 'Undefined') { $format = 'PerMachineSingleMetadata' }
