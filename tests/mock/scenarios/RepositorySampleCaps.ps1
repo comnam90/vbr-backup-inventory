@@ -3,7 +3,7 @@
 # SOBRs. Applied on top of tests/mock/data.
 for ($i = 1; $i -le 13; $i++) {
     $global:MockVbr.Repositories.Add((New-MockObject ([ordered]@{
-        Id = [guid]('c7000000-0000-0000-0000-0000000000{0:d2}' -f $i); Name = ('Repo-Cap-{0:d2}' -f $i); Type = ('MockType{0:d2}' -f $i) })))
+        Id = [guid]('c7000000-0000-0000-0000-0000000000{0:d2}' -f $i); Name = ('Repository-Cap-{0:d2}' -f $i); Type = ('MockType{0:d2}' -f $i) })))
 }
 for ($i = 1; $i -le 3; $i++) {
     $global:MockVbr.ScaleOut.Add([pscustomobject][ordered]@{

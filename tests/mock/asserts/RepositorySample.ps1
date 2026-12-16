@@ -10,7 +10,7 @@ Assert-True ($run.Probe -notmatch "Probe section 'Repository samples' failed") '
 
 # One sample per repository Type: the Types of the Repositories rows that come from a repository
 # (not a SOBR or an external repository), each sampled once.
-$repoTypes = @($run.Repo | Where-Object { @('SOBR', 'ExternalRepository') -notcontains $_.Kind -and [string]$_.Type } | ForEach-Object { [string]$_.Type } | Sort-Object -Unique)
+$repoTypes = @($run.Repositories | Where-Object { @('SOBR', 'ExternalRepository') -notcontains $_.Kind -and [string]$_.Type } | ForEach-Object { [string]$_.Type } | Sort-Object -Unique)
 $sampleBlocks = @([regex]::Matches($s2Text, '(?s)==== Repository sample \[Type\] = (\S+)  \(([^,]+), .*?(?=\r?\n==== |\z)') | ForEach-Object { $_ })
 $sampledTypes = @($sampleBlocks | ForEach-Object { $_.Groups[1].Value })
 Assert-True ($sampledTypes.Count -gt 0) 'the repository samples part has samples'
@@ -40,7 +40,7 @@ Assert-True ($s2Text -match '(?m)^-- .*GetImmutabilitySettings\(\): not on this 
 Assert-True ($s2Text -match '(?m)^-- .*GetContainer\(\) threw: ') 'a container read that throws is noted, and the section goes on'
 
 # SOBRs: each dumped whole with its extents and their repositories, at most 4.
-$sobrCount = @($run.Repo | Where-Object { $_.Kind -eq 'SOBR' }).Count
+$sobrCount = @($run.Repositories | Where-Object { $_.Kind -eq 'SOBR' }).Count
 $sobrBlocks = @([regex]::Matches($s2Text, "(?s)==== SOBR sample '[^']*'.*?(?=\r?\n==== |\z)") | ForEach-Object { $_.Value })
 Assert-Equal ([math]::Min($sobrCount, 4)) $sobrBlocks.Count 'one SOBR sample per SOBR, up to 4'
 foreach ($sb in $sobrBlocks) {
@@ -59,7 +59,7 @@ foreach ($sb in $sobrBlocks) {
 foreach ($k in 'Perf', 'Cap', 'Arch') {
     $kind = @{ Perf = 'PerformanceExtent'; Cap = 'CapacityExtent'; Arch = 'ArchiveExtent' }[$k]
     if ($sobrCount -le 4) {
-        Assert-Equal (@($run.Repo | Where-Object { $_.Kind -eq $kind }).Count) $extentTotals[$k] "the SOBR samples dump every $kind"
+        Assert-Equal (@($run.Repositories | Where-Object { $_.Kind -eq $kind }).Count) $extentTotals[$k] "the SOBR samples dump every $kind"
     }
 }
 
