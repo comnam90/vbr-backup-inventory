@@ -3042,102 +3042,6 @@ if ($osBackups.Count -gt 0) {
 # ---- Collection-gap probes (wayfinder map, issue #3). Candidates from the research docs on
 # the research/* branches; each section is guarded, so one failure leaves the rest intact.
 # Probe file only: none of this becomes a CSV column until a lab run confirms it.
-Invoke-ProbeSection 'Retention: job options (#5)' {
-    # Retention research (#5): expand the option objects that hold retention, one job per JobType.
-    # Both $job.Options.BackupStorageOptions and $job.BackupStorageOptions are dumped because
-    # vHC reads both paths; the lab run shows which one is populated.
-    $retJobSeen = @{}
-    foreach ($rj in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() })) {
-        if ($null -eq $rj) { continue }
-        $rjType = Get-Safe { [string]$rj.JobType }
-        if ($retJobSeen.ContainsKey($rjType) -or $retJobSeen.Count -ge 25) { continue }
-        $retJobSeen[$rjType] = $true
-        [void]$probe.AppendLine("==== Retention: CBackupJob [JobType] = $rjType  (job '$($rj.Name)', Id $($rj.Id))")
-        $rjOpts = Get-Safe { $rj.GetOptions() }
-        $rjParts = [ordered]@{
-            'Options.BackupStorageOptions'      = Get-Safe { $rj.Options.BackupStorageOptions }
-            'BackupStorageOptions'              = Get-Safe { $rj.BackupStorageOptions }
-            'GetOptions().BackupStorageOptions' = Get-Safe { $rjOpts.BackupStorageOptions }
-            'Options.GfsPolicy'                 = Get-Safe { $rj.Options.GfsPolicy }
-            'Options.GfsPolicy.Weekly'          = Get-Safe { $rj.Options.GfsPolicy.Weekly }
-            'Options.GfsPolicy.Monthly'         = Get-Safe { $rj.Options.GfsPolicy.Monthly }
-            'Options.GfsPolicy.Yearly'          = Get-Safe { $rj.Options.GfsPolicy.Yearly }
-            'GetOptions().GenerationPolicy'     = Get-Safe { $rjOpts.GenerationPolicy }
-        }
-        foreach ($rk in $rjParts.Keys) {
-            [void]$probe.AppendLine("-- $rk")
-            if ($null -eq $rjParts[$rk]) { [void]$probe.AppendLine('(null)'); continue }
-            [void]$probe.AppendLine(($rjParts[$rk] | Format-ProbeDump))
-        }
-    }
-}
-Invoke-ProbeSection 'Retention: typed jobs (#5)' {
-    # Retention research (#5): retention-shaped properties on the typed job objects, with
-    # nested option objects (GFSOptions and its weekly/monthly/yearly parts) expanded one level.
-    $retPattern = 'Retain|Retention|GFS|Gfs|Deleted|Keep|ShortTerm|LongTerm|Version'
-    $retTyped = [ordered]@{
-        'Get-VBRComputerBackupJob'    = { Get-VBRComputerBackupJob -WarningAction SilentlyContinue }
-        'Get-VBRBackupCopyJob'        = { Get-VBRBackupCopyJob -WarningAction SilentlyContinue }
-        'Get-VBRApplicationBackupJob' = { Get-VBRApplicationBackupJob -WarningAction SilentlyContinue }
-        'Get-VBRPluginJob'            = { Get-VBRPluginJob -WarningAction SilentlyContinue }
-        'Get-VBRUnstructuredBackupJob' = { Get-VBRUnstructuredBackupJob -WarningAction SilentlyContinue }
-    }
-    foreach ($rsrc in $retTyped.Keys) {
-        $rjobs = @(Get-Safe { & $retTyped[$rsrc] } | Where-Object { $null -ne $_ })
-        [void]$probe.AppendLine("==== Retention: $rsrc : $($rjobs.Count) jobs")
-        foreach ($tj in @($rjobs | Select-Object -First 2)) {
-            [void]$probe.AppendLine("-- job '$($tj.Name)' type $($tj.GetType().FullName)")
-            foreach ($p in @($tj.PSObject.Properties | Where-Object { $_.Name -match $retPattern })) {
-                $v = Get-Safe { $p.Value }
-                [void]$probe.AppendLine(('{0} = {1}' -f $p.Name, $v))
-                if ($null -ne $v -and -not ($v -is [string]) -and -not $v.GetType().IsPrimitive -and -not ($v -is [enum])) {
-                    [void]$probe.AppendLine(($v | Format-ProbeDump))
-                    foreach ($sub in @($v.PSObject.Properties | Where-Object { $_.Name -match 'Weekly|Monthly|Yearly|Quarterly' })) {
-                        [void]$probe.AppendLine("   .$($sub.Name)")
-                        [void]$probe.AppendLine((Get-Safe { $sub.Value } | Format-ProbeDump))
-                    }
-                }
-            }
-        }
-    }
-}
-Invoke-ProbeSection 'Move settings: jobs (#32)' {
-    # Open questions for the move-blocking job columns: the job-level Algorithm value of a
-    # reverse incremental job, active full (EnableFullBackup) next to synthetic full, and the
-    # encryption setting on the typed agent, NAS and application policy objects.
-    $mvSeen = @{}
-    foreach ($mj in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() })) {
-        if ($null -eq $mj) { continue }
-        $mjType = Get-Safe { [string]$mj.JobType }
-        $mjAlg  = Get-Safe { [string]$mj.Options.BackupTargetOptions.Algorithm }
-        $mjKey  = "$mjType|$mjAlg"
-        if ($mvSeen.ContainsKey($mjKey) -or $mvSeen.Count -ge 25) { continue }
-        $mvSeen[$mjKey] = $true
-        [void]$probe.AppendLine(('==== Move settings: CBackupJob [JobType|Algorithm] = {0} (Id {1}) | TransformFullToSyntethic={2} | TransformIncrementsToSyntethic={3} | TransformToRollbacks={4} | EnableFullBackup={5} | EnableCompactFull={6} | StorageEncryptionEnabled={7}' -f
-            $mjKey, (Get-Safe { [string]$mj.Id }), (Get-Safe { $mj.Options.BackupTargetOptions.TransformFullToSyntethic }),
-            (Get-Safe { $mj.Options.BackupTargetOptions.TransformIncrementsToSyntethic }), (Get-Safe { $mj.Options.BackupTargetOptions.TransformToRollbacks }),
-            (Get-Safe { $mj.Options.BackupStorageOptions.EnableFullBackup }), (Get-Safe { $mj.Options.GenerationPolicy.EnableCompactFull }),
-            (Get-Safe { $mj.Options.BackupStorageOptions.StorageEncryptionEnabled })))
-    }
-    $mvTyped = [ordered]@{
-        'Get-VBRComputerBackupJob'     = { Get-VBRComputerBackupJob -WarningAction SilentlyContinue }
-        'Get-VBRUnstructuredBackupJob' = { Get-VBRUnstructuredBackupJob -WarningAction SilentlyContinue }
-        'Get-VBRApplicationBackupJob'  = { Get-VBRApplicationBackupJob -WarningAction SilentlyContinue }
-    }
-    foreach ($msrc in $mvTyped.Keys) {
-        $mjobs = @(Get-Safe { & $mvTyped[$msrc] } | Where-Object { $null -ne $_ })
-        [void]$probe.AppendLine("==== Move settings: $msrc : $($mjobs.Count) jobs")
-        foreach ($tj in @($mjobs | Select-Object -First 2)) {
-            [void]$probe.AppendLine("-- job '$(Get-Safe { $tj.Name })' Id $(Get-Safe { $tj.Id })")
-            foreach ($p in @($tj.PSObject.Properties | Where-Object { $_.Name -match 'StorageOptions|ActiveFullOptions|SyntheticFullOptions|CompactFullOptions' })) {
-                [void]$probe.AppendLine("   .$($p.Name)")
-                $v = Get-Safe { $p.Value }
-                if ($null -eq $v) { [void]$probe.AppendLine('(null)'); continue }
-                [void]$probe.AppendLine(($v | Format-ProbeDump))
-            }
-        }
-    }
-}
 Invoke-ProbeSection 'Retention: orphaned and imported backups (#5)' {
     # Retention research (#5): for each orphaned/imported backup sample (JobLinkState NoJob or
     # JobNotFound), list every member whose name looks retention-related (methods listed, not
@@ -3401,54 +3305,6 @@ Invoke-ProbeSection 'Tier immutability and extent types (#8)' {
             [void]$probe.AppendLine("==== Archive extent of '$($sobr.Name)': Status=$(Get-Safe { $a.Status }) repository type $(Get-Safe { $a.Repository.GetType().FullName })")
             [void]$probe.AppendLine(($a.Repository | Format-ProbeDump))
             Add-ProbePresence $a.Repository $immutNames
-        }
-    }
-}
-Invoke-ProbeSection 'Backup copy jobs (#9)' {
-    # Backup copy job settings (ticket #9): sources, mode, target. Candidates only.
-    # Expands nested values, since a probe dump prints them as type names.
-    $copyTypes = @('SimpleBackupCopyPolicy', 'BackupSync', 'SimpleBackupCopyParentWorker', 'SimpleBackupCopyWorker')
-    $copyCbj = @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() } |
-        Where-Object { $null -ne $_ -and $copyTypes -contains [string]$_.JobType })
-    $bcjById = @{}
-    foreach ($b in @(Get-Safe { Get-VBRBackupCopyJob -WarningAction SilentlyContinue })) {
-        if ($null -ne $b) { $bcjById[[string]$b.Id] = $b }
-    }
-    $cbcjIds = @{}
-    foreach ($b in @(Get-Safe { Get-VBRComputerBackupCopyJob -WarningAction SilentlyContinue })) {
-        if ($null -ne $b) { $cbcjIds[[string]$b.Id] = $true }
-    }
-    [void]$probe.AppendLine(("==== Backup copy jobs: CBackupJob copy types = {0}, Get-VBRBackupCopyJob = {1}, Get-VBRComputerBackupCopyJob = {2}" -f $copyCbj.Count, $bcjById.Count, $cbcjIds.Count))
-
-    # Cross-reference: which job types each cmdlet returns, and the CBackupJob-side candidates.
-    foreach ($j in @($copyCbj | Select-Object -First 30)) {
-        $jid = Get-Safe { [string]$j.Id }
-        [void]$probe.AppendLine(('-- {0} | {1} | JobType={2} | InGetVBRBackupCopyJob={3} | InGetVBRComputerBackupCopyJob={4}' -f
-            $jid, (Get-Safe { [string]$j.Name }), (Get-Safe { [string]$j.JobType }), $bcjById.ContainsKey([string]$jid), $cbcjIds.ContainsKey([string]$jid)))
-        [void]$probe.AppendLine('   Info.TargetRepositoryId          : ' + (Get-Safe { [string]$j.Info.TargetRepositoryId }))
-        [void]$probe.AppendLine('   ScheduleOptions.OptionsContinuous: ' + (Get-Safe { ($j.ScheduleOptions.OptionsContinuous | Format-ProbeDump).Trim() }))
-        [void]$probe.AppendLine('   IsContinuous                     : ' + (Get-Safe { [string]$j.IsContinuous }))
-        foreach ($o in @(Get-Safe { $j.GetObjectsInJob() })) {
-            if ($null -eq $o) { continue }
-            [void]$probe.AppendLine(('   ObjectInJob: Name={0} | Type={1} | ObjectId={2} | Location={3}' -f
-                (Get-Safe { [string]$o.Name }), (Get-Safe { [string]$o.Type }), (Get-Safe { [string]$o.ObjectId }), (Get-Safe { [string]$o.Location })))
-        }
-        if ((Get-Safe { [string]$j.JobType }) -eq 'BackupSync') {
-            foreach ($s in @(Get-Safe { Get-VBRLegacyBackupCopySourceJob -Job $j -WarningAction SilentlyContinue })) {
-                if ($null -ne $s) { [void]$probe.AppendLine(('   LegacySourceJob: {0} [{1}] {2}' -f (Get-Safe { [string]$s.Name }), (Get-Safe { [string]$s.Id }), (Get-Safe { [string]$s.JobType }))) }
-            }
-        }
-    }
-
-    # VBRBackupCopyJob objects: the full object, then each nested value expanded one level.
-    foreach ($b in @($bcjById.Values | Select-Object -First 10)) {
-        [void]$probe.AppendLine(("==== VBRBackupCopyJob '{0}' [{1}] Mode={2}" -f (Get-Safe { [string]$b.Name }), (Get-Safe { [string]$b.Id }), (Get-Safe { [string]$b.Mode })))
-        [void]$probe.AppendLine(($b | Format-ProbeDump))
-        foreach ($p in @(Get-Safe { $b.PSObject.Properties })) {
-            $v = Get-Safe { $p.Value }
-            if ($null -eq $v -or $v -is [string] -or $v -is [System.ValueType]) { continue }
-            [void]$probe.AppendLine(('-- .{0} ({1})' -f $p.Name, (Get-Safe { $v.GetType().FullName })))
-            [void]$probe.AppendLine((Get-Safe { @($v) | Select-Object -First 5 | Format-ProbeDump }))
         }
     }
 }
@@ -3729,16 +3585,6 @@ Invoke-ProbeSection 'Retention methods (#22)' {
         } else {
             [void]$probe.AppendLine('   no GFS storage found on the backup or its first child')
         }
-    }
-}
-
-Invoke-ProbeSection 'Backup copy links (#22)' {
-    $lcTypes = @('SimpleBackupCopyPolicy', 'SimpleBackupCopyParentWorker', 'BackupSync')
-    foreach ($j in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() } | Where-Object { $null -ne $_ -and $lcTypes -contains [string]$_.JobType } | Select-Object -First 20)) {
-        $fmt = { param($v) (@($v) | Where-Object { $null -ne $_ } | ForEach-Object { if ($_ -is [System.ValueType] -or $_ -is [string]) { [string]$_ } else { Get-Safe { [string]$_.Id } } }) -join ';' }
-        [void]$probe.AppendLine(('==== Copy links: job {0} JobType={1} Enabled={2} | LinkedJobs={3} | LinkedJobIds={4} | LinkedRepositoryIds={5} | LinkedBackupIds={6}' -f
-            (Get-Safe { [string]$j.Id }), (Get-Safe { [string]$j.JobType }), (Get-Safe { [string]$j.IsScheduleEnabled }),
-            (& $fmt (Get-Safe { $j.LinkedJobs })), (& $fmt (Get-Safe { $j.LinkedJobIds })), (& $fmt (Get-Safe { $j.LinkedRepositoryIds })), (& $fmt (Get-Safe { $j.LinkedBackupIds }))))
     }
 }
 
