@@ -9,6 +9,7 @@
 
 1. Dump objects through `Format-ProbeDump`, each after its own `-- <path>` heading (the rules check enforces both). The heading names the full SDK path, `CNasBackup.Info`, not "the backup's info".
 2. Have it run in a lab, then read the new dump in the run (`tools/Read-ProbeRun.ps1 -Section '<header regex>'`) for properties that hold key material or identifiers the exclusion list in `Format-ProbeDump` misses. Customers send us this file. `Salt` on `CNasBackup` was found this way (13.2.0.193). Add any such property to the list, with a mock that carries it so the test fails without the exclusion.
+3. If it is a new probe section, add its name to `$expectedProbeSections` in `tests/mock/asserts/Log.ps1`. That list pins the sections the default mock run runs, and the mock tests fail until it matches.
 
 Done when the lab run's dump has been read whole and the exclusion list covers everything in it that shouldn't leave the customer.
 
@@ -19,5 +20,6 @@ Done when the lab run's dump has been read whole and the exclusion list covers e
 3. **Compare the tools' counts, not only their failures.** Run `tools/Test-ProbeRunJoins.ps1` on the newest lab zip and on mock output (`tests/Test-Collector.ps1 -Scenario <name> -KeepOutput`), with and without the section, and diff the outputs. A tool that loses its input reports fewer rows checked, not a miss: without the NAS section, the joins tool found 3 of 7 NAS backups and still reported 0 misses.
 4. **Keep old zips readable.** Where a tool still checks the section on older runs, freeze a few synthetic lines of it under `tests/mock/data/` (as `NasProbeSection.txt`) and test the tool on a copy of the output carrying them. Make sure the sample that remains shares no line shape with them, or the tool reads it as the old section.
 5. Record in `docs/vbr-sdk-notes.md` which run let the section go, by its VBR build.
+6. Remove the section's name from `$expectedProbeSections` in `tests/mock/asserts/Log.ps1`. That list pins the sections the default mock run runs, and the mock tests fail until it matches.
 
 Done when every object the section dumped has a sample, and each tool's counts match with and without the section.

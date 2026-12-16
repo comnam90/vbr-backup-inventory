@@ -54,6 +54,10 @@ $broken = New-MockBackup -Listed -Id $ids.BackupBroken -Name 'Broken-Files-01' -
 Add-MockMethod $broken 'GetAllStorages' { throw 'Storage metadata unavailable.' }
 # Its chain format can't be read either, and it isn't a per-machine container (#39).
 Add-MockMethod $broken 'GetPerVmState' { throw 'Per-VM state unavailable.' }
+# Its child backups can't be listed either: both child calls throw. The child backup sample
+# (S3, #80) says so rather than reporting no child.
+Add-MockMethod $broken 'FindChildBackups' { throw 'Child list unavailable.' }
+Add-MockMethod $broken 'GetAllChildBackupsIncludingThis' { throw 'Child list unavailable.' }
 
 # Retention (#37). Detached backups: JobId all zeros, not imported, the policy tag names a job
 # that still exists. One former job is listed (Job-Copy-01); the other only CBackupJob::Get finds.

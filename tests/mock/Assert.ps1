@@ -124,6 +124,9 @@ function Get-MockRun {
         Files        = $files
         Rp           = & $read $files.Rp
         Repo         = & $read $files.Repo
+        # The Repositories_*.csv rows again, under their full name: lab-run name checks match the
+        # short property name as a word (tools/Test-NoLabNames.ps1).
+        Repositories = & $read (& $pick 'Repositories' 'csv')
         Jobs         = & $read $files.Jobs
         ObjectStore  = & $read $files.ObjectStore
         Backups      = & $read $files.Backups

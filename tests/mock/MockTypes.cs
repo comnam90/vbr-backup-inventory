@@ -30,6 +30,8 @@ namespace MockVbr
         public static List<object> Jobs = new List<object>();
         // Lowercase job Id -> job, for CBackupJob.Get(Guid). Holds jobs GetAll() doesn't return too.
         public static Dictionary<string, object> JobById = new Dictionary<string, object>();
+        // CBackupJob.GetAll() throws (scenario).
+        public static bool JobsGetAllThrows = false;
         // Lowercase job Ids for which CBackupJob.Get(Guid) throws, as an unreadable SDK call.
         public static HashSet<string> JobGetThrows = new HashSet<string>();
         // Lowercase repository Id -> repository, for CBackupRepository.Get(Guid): repositories no
@@ -68,13 +70,14 @@ namespace Veeam.Backup.Core
         public static object[] GetAll()
         {
             MockVbr.Store.Calls.Add("CBackupJob::GetAll");
+            if (MockVbr.Store.JobsGetAllThrows) { throw new InvalidOperationException("mock: jobs could not be listed"); }
             return MockVbr.Store.Jobs.ToArray();
         }
 
         // Returns null when no job has this Id, like the SDK does for a deleted job.
         public static object Get(Guid id)
         {
-            MockVbr.Store.Calls.Add("CBackupJob::Get");
+            MockVbr.Store.Calls.Add("CBackupJob::Get " + id.ToString().ToLowerInvariant());
             if (MockVbr.Store.JobGetThrows.Contains(id.ToString().ToLowerInvariant())) { throw new InvalidOperationException("mock: job could not be read " + id.ToString()); }
             object job;
             return MockVbr.Store.JobById.TryGetValue(id.ToString().ToLowerInvariant(), out job) ? job : null;

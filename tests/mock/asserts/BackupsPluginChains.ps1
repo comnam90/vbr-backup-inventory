@@ -107,6 +107,19 @@ Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoExternalAws) ([ordered]@{ Kind = 'E
 # ---- Probe: every hidden job (an OwnJobId Jobs_*.csv doesn't list) dumped from CBackupJob::Get, so
 # the next unknown job arrives in the zip. Five: the four here and a deleted job of the default world.
 Assert-True ($run.Probe -match '==== Hidden jobs \(OwnJobId not in Jobs\): 5') 'probe counts the hidden jobs'
-Assert-True ($run.Probe -match "-- job $($ids.JobPxCopyVm1) -> OwnParentJobId $($ids.JobPxCopyWorker)") 'probe dumps a hidden copy worker with its parent'
-Assert-True ($run.Probe -match "-- job $($ids.JobPxCopyVm2): CBackupJob.Get returned nothing") 'probe says when Get finds nothing'
+Assert-True ($run.Probe -match "-- CBackupJob\.Get\($($ids.JobPxCopyVm1)\)  \(OwnParentJobId $($ids.JobPxCopyWorker), ") 'probe dumps a hidden copy worker with its parent'
+# Get finds nothing for the copy worker whose Get throws and for the default world's deleted job.
+Assert-True ($run.Probe -match '-- CBackupJob.Get returned nothing for 2 hidden jobs') 'probe counts the hidden jobs Get finds nothing for'
 Assert-True ($run.Probe -match 'IsChildWorkerJob') 'probe dumps the hidden job object'
+# One hidden job per JobType is dumped, so many workers of one kind don't fill the file: the two
+# EndpointBackup jobs give one dump (the first by Id), and the count above still counts both.
+Assert-True ($run.Probe -match "-- CBackupJob\.Get\($($ids.JobHiddenOther)\)  \(OwnParentJobId ") 'probe dumps the first hidden job of a JobType'
+Assert-True ($run.Probe -notmatch "-- CBackupJob\.Get\($($ids.JobHiddenAgent)\)") 'probe skips a second hidden job of the same JobType'
+Assert-True ($run.Probe -match '-- JobType EndpointBackup: 2 hidden jobs') 'probe counts the hidden jobs of a JobType'
+Assert-True ($run.Probe -match '(?m)^-- JobType SimpleBackupCopyWorker: 1 hidden job\r?$') 'probe counts a lone hidden job of a JobType in the singular'
+# The section reuses the job the OwnParentJobId fill fetched: each hidden job is read once by Id.
+# (The default world's deleted job is left out: other probe sections read its Id too.)
+foreach ($hiddenId in @($ids.JobPxCopyVm1, $ids.JobPxCopyVm2, $ids.JobHiddenOther, $ids.JobHiddenAgent)) {
+    $gets = @($run.Calls | Where-Object { $_ -eq "CBackupJob::Get $($hiddenId.ToLowerInvariant())" }).Count
+    Assert-Equal 1 $gets "hidden job $hiddenId is read by CBackupJob.Get once"
+}
