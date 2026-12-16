@@ -44,6 +44,15 @@ $global:MockVbr.EPPermissions[$ids.RepoLocal] = 'throw'
 # Repo-Copy-01: hardened repository, immutable for 30 days; standalone encryption on. The
 # permission object also carries the users and type the collector must not export.
 $repoCopy = New-MockRepository $ids.RepoCopy 'Repo-Copy-01' 'LinuxHardened' -Immutability ([ordered]@{ IsEnabled = $true; IntervalDays = 30; ImmutabilityMode = 'ByRetentionSettings' })
+# Its Options (the probe's repository sample only) hold settings worth reading, such as
+# Uncompress, and the object storage identifiers the probe dump must leave out (13.2.0.193).
+$repoCopy | Add-Member -NotePropertyName Options -NotePropertyValue ([pscustomobject][ordered]@{
+    OneBackupFilePerVm = $true; Uncompress = $false; StorageClass = 'Standard'
+    ClientId = 'mock-client-id'; ServicePoint = 'https://mock-endpoint.invalid'
+    IamEndpoint = 'https://mock-iam.invalid'; StsEndpoint = 'https://mock-sts.invalid'
+    BucketName = 'mock-bucket'; ContainerName = 'mock-container'; FolderName = 'mock-folder'
+    VaultId = 'mock-vault-id'; VaultName = 'mock-vault-name'
+})
 # 2 TiB capacity, 1.25 TiB free.
 Add-MockContainer $repoCopy 2199023255552 1374389534720
 $global:MockVbr.Repositories.Add($repoCopy)

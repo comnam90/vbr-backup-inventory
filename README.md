@@ -76,7 +76,7 @@ The collector doesn't have to run on the VBR server. It runs in any PowerShell s
 | `NasStorage_*.csv` | One row per NAS share or bucket and each repository it uses: its target, the job's long-term repository, the metadata cache, and the bytes it holds on each. This is where NAS sizes per repository come from. Columns below. Header only when there are no NAS backups. |
 | `ObjectStorageRestorePoints_*.csv` | Capacity and archive tier copies, as VBR reports them separately. |
 | `BackupServer_*.csv` | One row: the VBR server's build and whether it runs on Windows or the Veeam Software Appliance. |
-| `Probe_*.txt` | Raw property dumps of a few sample objects, for checking the export by hand. It also dumps candidate properties for data the CSVs don't hold yet (retention, encryption, chain format, tier settings, backup copy settings, plug-in backups), so they can be confirmed before they become columns. |
+| `Probe_*.txt` | Diagnostic samples: raw dumps of a few objects behind each output file's rows (sample restore points and storages, one backup, child backup and job per type with the job's option tree, one repository per type, a few SOBRs with their extents, NAS backups, refused and locked backups, hidden jobs, external repositories and the backup server's host), so rows that look wrong can be checked by hand without a second run. It also holds one open investigation, the Application Backup Repository (ABR) dump ([#75](https://github.com/comnam90/vbr-backup-inventory/issues/75)). |
 | `Log_*.txt` | Progress and warnings, including any backup or hypervisor plug-in child backup that couldn't be read. |
 
 > The output contains server, job, workload and repository names. Treat it as customer data.

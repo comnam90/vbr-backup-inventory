@@ -1,7 +1,7 @@
 # Probe_*.txt repository sample (S2, #79): the raw objects behind the Repositories rows. One
 # repository per Type (cap 12) across standalone repositories, extents' repositories and archive
-# repositories, each with its container, cached sizes and immutability settings; up to 4 SOBRs,
-# each with its extents and their repositories, and the standalone encryption flag only.
+# repositories, each with its container, cached sizes, immutability settings and Options; up to 4
+# SOBRs, each with its extents and their repositories, and the standalone encryption flag only.
 # Checks the shape, not the mock's values. Runs inside tests/Test-Collector.ps1 with $run.
 
 $s2Text = [regex]::Match($run.Probe, '(?s)==== Repository samples: .*?(?=\r?\n==== (?!Repository sample |SOBR sample)|\z)').Value
@@ -30,6 +30,18 @@ foreach ($b in $sampleBlocks) {
     }
     Assert-True ($text -match '(?m)^-- .*GetImmutabilitySettings\(\)') "sample $t has a GetImmutabilitySettings() line"
 }
+# The repository's Options (Uncompress, the storage tier, the Vault edition) under its
+# own heading where the object has the property, and no heading where it doesn't.
+$withOptions = @($sampleBlocks | Where-Object { $_.Value -match ('(?m)^-- ' + [regex]::Escape($_.Groups[2].Value) + '\.Options\r?\n\s*\r?\nOneBackupFilePerVm\s*:') })
+Assert-True ($withOptions.Count -gt 0) 'a repository''s Options are dumped under their own heading'
+Assert-True (@($sampleBlocks | Where-Object { $_.Value -notmatch '(?m)^-- \S+\.Options\r?$' }).Count -gt 0) 'a repository without Options has no Options heading'
+# Object storage identifiers in a repository's Options are left out of every dump (13.2.0.193),
+# while its other settings, such as Uncompress, stay.
+foreach ($name in 'ClientId', 'ServicePoint', 'IamEndpoint', 'StsEndpoint', 'BucketName', 'ContainerName', 'FolderName', 'VaultId', 'VaultName') {
+    Assert-True ($run.Probe -notmatch "(?m)^\s*$name\s*:") "no $name property is dumped"
+}
+Assert-True (@($withOptions | Where-Object { $_.Value -match '(?m)^Uncompress\s*:' }).Count -gt 0) 'a repository''s Options keep Uncompress'
+
 # The shapes the mock world holds: a readable container, a container read through
 # CBackupRepository.Get (a capacity extent's repository has no GetContainer()), a dumped
 # GetImmutabilitySettings(), an object with no such method, and reads that throw.
