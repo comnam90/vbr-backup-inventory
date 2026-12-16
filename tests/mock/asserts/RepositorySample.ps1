@@ -6,7 +6,7 @@
 
 $s2Text = [regex]::Match($run.Probe, '(?s)==== Repository samples: .*?(?=\r?\n==== (?!Repository sample |SOBR sample)|\z)').Value
 Assert-True ($s2Text -ne '') 'the probe has a repository samples part'
-Assert-True ($run.Probe -notmatch "Probe section 'Repository sample \(S2\)' failed") 'the repository sample section did not fail'
+Assert-True ($run.Probe -notmatch "Probe section 'Repository samples' failed") 'the repository sample section did not fail'
 
 # One sample per repository Type: the Types of the Repositories rows that come from a repository
 # (not a SOBR or an external repository), each sampled once.

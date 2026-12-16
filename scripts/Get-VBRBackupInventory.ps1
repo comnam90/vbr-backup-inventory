@@ -2894,44 +2894,45 @@ Invoke-ProbeSection 'NAS samples' {
 # GetImmutabilitySettings() where the object has it. Then up to 4 SOBRs, each with its performance,
 # capacity and archive extents and their repositories, and Get-VBREPPermission's
 # IsEncryptionEnabled only: never the permission's users, type or key.
-Invoke-ProbeSection 'Repository sample (S2)' {
+Invoke-ProbeSection 'Repository samples' {
     # Both repository lists are read without Get-Safe, so a read that throws fails this section
-    # rather than reading as no repositories.
+    # rather than reading as no repositories. Each candidate: the SDK path it was read from, the
+    # repository, and the property its Type is read from.
     $repoCandidates = [System.Collections.Generic.List[object]]::new()
-    foreach ($r in @(Get-VBRBackupRepository -WarningAction SilentlyContinue -ErrorAction Stop)) {
-        if ($null -ne $r) { $repoCandidates.Add(@('Get-VBRBackupRepository', $r, 'Type')) }
+    $addCandidate = {
+        param([string]$Path, $Repository, [string]$TypeProperty)
+        if ($null -ne $Repository) { $repoCandidates.Add([pscustomobject]@{ Path = $Path; Repository = $Repository; TypeProperty = $TypeProperty }) }
     }
-    $s2Sobrs = @(Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue -ErrorAction Stop | Where-Object { $null -ne $_ })
-    foreach ($so in $s2Sobrs) {
-        foreach ($e in @(Get-Safe { $so.Extent })) {
-            $er = Get-Safe { $e.Repository }
-            if ($null -ne $er) { $repoCandidates.Add(@('VBRScaleOutBackupRepository.Extent.Repository', $er, 'Type')) }
-        }
+    foreach ($r in @(Get-VBRBackupRepository -WarningAction SilentlyContinue -ErrorAction Stop)) {
+        & $addCandidate 'Get-VBRBackupRepository' $r 'Type'
+    }
+    $allSobrs = @(Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue -ErrorAction Stop | Where-Object { $null -ne $_ })
+    foreach ($so in $allSobrs) {
+        foreach ($e in @(Get-Safe { $so.Extent })) { & $addCandidate 'VBRScaleOutBackupRepository.Extent.Repository' (Get-Safe { $e.Repository }) 'Type' }
     }
     foreach ($list in @($capacityExtentsBySobr.Values)) {
-        foreach ($e in @($list)) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $repoCandidates.Add(@('Get-VBRCapacityExtent.Repository', $er, 'Type')) } }
+        foreach ($e in @($list)) { & $addCandidate 'Get-VBRCapacityExtent.Repository' (Get-Safe { $e.Repository }) 'Type' }
     }
     foreach ($list in @($archiveExtentsBySobr.Values)) {
-        foreach ($e in @($list)) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $repoCandidates.Add(@('Get-VBRArchiveExtent.Repository', $er, 'ArchiveType')) } }
+        foreach ($e in @($list)) { & $addCandidate 'Get-VBRArchiveExtent.Repository' (Get-Safe { $e.Repository }) 'ArchiveType' }
     }
     foreach ($row in @($repoRows | Where-Object { $_.Kind -eq 'ArchiveRepository' })) {
-        $ar = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$row.Id) }
-        if ($null -ne $ar) { $repoCandidates.Add(@('CBackupRepository.Get(Id)', $ar, 'Type')) }
+        & $addCandidate 'CBackupRepository.Get(Id)' (Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$row.Id) }) 'Type'
     }
 
     # One per Type, as the Repositories rows read it (an archive extent's from ArchiveType).
     $repoSamples = [ordered]@{}
     foreach ($cand in $repoCandidates) {
         if ($repoSamples.Count -ge 12) { break }
-        $t = [string](Get-Safe { $cand[1].($cand[2]) })
-        if (-not $t) { $t = [string](Get-Safe { $cand[1].Type }) }
+        $t = [string](Get-Safe { $cand.Repository.($cand.TypeProperty) })
+        if (-not $t) { $t = [string](Get-Safe { $cand.Repository.Type }) }
         if (-not $t) { $t = '(unreadable)' }
         if (-not $repoSamples.Contains($t)) { $repoSamples[$t] = $cand }
     }
     [void]$probe.AppendLine("==== Repository samples: $($repoSamples.Count) repository Types (cap 12), from $($repoCandidates.Count) repositories")
     foreach ($t in $repoSamples.Keys) {
-        $path = $repoSamples[$t][0]
-        $r = $repoSamples[$t][1]
+        $path = $repoSamples[$t].Path
+        $r = $repoSamples[$t].Repository
         [void]$probe.AppendLine("==== Repository sample [Type] = $t  ($path, repository '$(Get-Safe { $r.Name })')")
         [void]$probe.AppendLine("-- $path")
         [void]$probe.AppendLine(($r | Format-ProbeDump))
@@ -2973,8 +2974,8 @@ Invoke-ProbeSection 'Repository sample (S2)' {
         }
     }
 
-    $sobrSamples = @($s2Sobrs | Select-Object -First 4)
-    [void]$probe.AppendLine("==== SOBR samples: $($sobrSamples.Count) of $($s2Sobrs.Count) SOBRs (cap 4)")
+    $sobrSamples = @($allSobrs | Select-Object -First 4)
+    [void]$probe.AppendLine("==== SOBR samples: $($sobrSamples.Count) of $($allSobrs.Count) SOBRs (cap 4)")
     foreach ($so in $sobrSamples) {
         $soId = [string](Get-Safe { $so.Id })
         [void]$probe.AppendLine("==== SOBR sample '$(Get-Safe { $so.Name })'")
@@ -2990,17 +2991,17 @@ Invoke-ProbeSection 'Repository sample (S2)' {
         else { [void]$probe.AppendLine("-- Get-VBREPPermission -Repository <SOBR>: IsEncryptionEnabled = $permFlag") }
 
         $extentLists = @(
-            @('VBRScaleOutBackupRepository.Extent', @(Get-Safe { $so.Extent } | Where-Object { $null -ne $_ })),
-            @('Get-VBRCapacityExtent', @($capacityExtentsBySobr[$soId] | Where-Object { $null -ne $_ })),
-            @('Get-VBRArchiveExtent', @($archiveExtentsBySobr[$soId] | Where-Object { $null -ne $_ }))
+            [pscustomobject]@{ Path = 'VBRScaleOutBackupRepository.Extent'; Extents = @(Get-Safe { $so.Extent } | Where-Object { $null -ne $_ }) }
+            [pscustomobject]@{ Path = 'Get-VBRCapacityExtent'; Extents = @($capacityExtentsBySobr[$soId] | Where-Object { $null -ne $_ }) }
+            [pscustomobject]@{ Path = 'Get-VBRArchiveExtent'; Extents = @($archiveExtentsBySobr[$soId] | Where-Object { $null -ne $_ }) }
         )
         foreach ($el in $extentLists) {
-            $exts = @($el[1])
-            [void]$probe.AppendLine("-- $($el[0]): $($exts.Count)")
+            $exts = @($el.Extents)
+            [void]$probe.AppendLine("-- $($el.Path): $($exts.Count)")
             for ($i = 0; $i -lt $exts.Count; $i++) {
-                [void]$probe.AppendLine("-- $($el[0])[$($i + 1)]")
+                [void]$probe.AppendLine("-- $($el.Path)[$($i + 1)]")
                 [void]$probe.AppendLine(($exts[$i] | Format-ProbeDump))
-                [void]$probe.AppendLine("-- $($el[0])[$($i + 1)].Repository")
+                [void]$probe.AppendLine("-- $($el.Path)[$($i + 1)].Repository")
                 [void]$probe.AppendLine((Get-Safe { $exts[$i].Repository | Format-ProbeDump }))
             }
         }

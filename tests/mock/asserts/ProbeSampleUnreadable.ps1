@@ -5,8 +5,8 @@
 
 $failingSection = @{
     'JobSample-Unreadable'                = 'Job samples'
-    'RepositorySample-Unreadable'         = 'Repository sample (S2)'
-    'RepositorySample-ScaleOutUnreadable' = 'Repository sample (S2)'
+    'RepositorySample-Unreadable'         = 'Repository samples'
+    'RepositorySample-ScaleOutUnreadable' = 'Repository samples'
 }[$sc.Name]
 Assert-True ([bool]$failingSection) "scenario $($sc.Name) names the probe section it fails"
 $escaped = [regex]::Escape($failingSection)

@@ -55,7 +55,7 @@ Assert-True ($failedSections.Count -eq 0) "no probe section failed (failed: $($f
 $expectedProbeSections = @(
     'Job samples'
     'NAS samples'
-    'Repository sample (S2)'
+    'Repository samples'
     'Retention: job options (#5)'
     'Retention: typed jobs (#5)'
     'Move settings: jobs (#32)'
