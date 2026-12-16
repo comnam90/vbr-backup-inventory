@@ -2777,10 +2777,12 @@ foreach ($tier in @('Capacity', 'Archive') + @($osPointSamples.Keys | Where-Obje
     }
 }
 # Raw backup objects, one per job type and link state: shows whether an explicit
-# imported/orphaned flag exists on this build.
+# imported/orphaned flag exists on this build. Then its GetPerVmState() object, which the dump
+# doesn't show and PerVmStateRaw holds only as text; Write-ProbeRead names a read that throws.
 foreach ($key in $backupSamples.Keys) {
     [void]$probe.AppendLine("==== Backup sample [JobType|JobLinkState] = $key")
     [void]$probe.AppendLine(($backupSamples[$key] | Format-ProbeDump))
+    $null = Write-ProbeRead 'CBackup.GetPerVmState()' { $backupSamples[$key].GetPerVmState() }
 }
 # One job per source, to confirm which property holds the enabled state.
 foreach ($src in $jobSamples.Keys) {
@@ -2801,13 +2803,21 @@ foreach ($src in $jobSamples.Keys) {
             [void]$probe.AppendLine(($gfsPartValue | Format-ProbeDump))
         }
     }
+    # The other nested options the Jobs columns read from typed jobs, where the object has them:
+    # a copy job's StorageOptions (EncryptionEnabled), an agent job's SyntheticFullOptions and
+    # CompactFullOptions (SyntheticFullEnabled, CompactFullEnabled). A blank one reads none.
+    foreach ($optName in 'StorageOptions', 'SyntheticFullOptions', 'CompactFullOptions') {
+        if (-not (Get-Safe { [bool]$jobSamples[$src].PSObject.Properties[$optName] })) { continue }
+        $null = Write-ProbeRead "$src.$optName" { $jobSamples[$src].$optName }
+    }
 }
 # Job samples (S1, #78): one raw CBackupJob per JobType (cap 25), so a Jobs row's retention, GFS,
 # backup method or copy mode can be checked against what VBR returned. The dump prints nested
 # objects as type names, so the option tree the columns read follows under its own headings: one
 # BackupStorageOptions path (the other two hold identical values, docs/vbr-sdk-notes.md), the GFS
-# policy and its periods, BackupTargetOptions raw (an Algorithm no lab has shown), Info, and on
-# copy jobs ScheduleOptions.OptionsContinuous. GetOptions().GenerationPolicy is default filler.
+# policy and its periods, BackupTargetOptions raw (an Algorithm no lab has shown), GenerationPolicy
+# (EnableCompactFull feeds CompactFullEnabled), Info, and on copy jobs
+# ScheduleOptions.OptionsContinuous. GetOptions().GenerationPolicy is default filler, left out.
 Invoke-ProbeSection 'Job samples' {
     # Read without Get-Safe, so a GetAll() that throws fails this section rather than reading as
     # no jobs.
@@ -2831,6 +2841,7 @@ Invoke-ProbeSection 'Job samples' {
             'CBackupJob.Options.GfsPolicy.Monthly'    = { $sj.Options.GfsPolicy.Monthly }
             'CBackupJob.Options.GfsPolicy.Yearly'     = { $sj.Options.GfsPolicy.Yearly }
             'CBackupJob.Options.BackupTargetOptions'  = { $sj.Options.BackupTargetOptions }
+            'CBackupJob.Options.GenerationPolicy'     = { $sj.Options.GenerationPolicy }
             'CBackupJob.Info'                         = { $sj.Info }
         }
         if ($jobCopyTypes -contains $sjType) {
@@ -2898,8 +2909,8 @@ Invoke-ProbeSection 'NAS samples' {
 # The raw objects behind the Repositories rows (S2, #79), so a run whose space, immutability, tier
 # policy, extent status or size limit columns look wrong can be read without a second run. One
 # repository per Type (cap 12), from standalone repositories, extents' repositories and archive
-# repositories: the repository, its GetContainer() with CachedTotalSpace and CachedFreeSpace, and
-# GetImmutabilitySettings() where the object has it. Then up to 4 SOBRs, each with its performance,
+# repositories: the repository, its Options (OneBackupFilePerVm) and GetImmutabilitySettings() where
+# the object has them, and its GetContainer() with CachedTotalSpace and CachedFreeSpace. Then up to 4 SOBRs, each with its performance,
 # capacity and archive extents and their repositories, and Get-VBREPPermission's
 # IsEncryptionEnabled only: never the permission's users, type or key.
 Invoke-ProbeSection 'Repository samples' {
@@ -2944,6 +2955,8 @@ Invoke-ProbeSection 'Repository samples' {
         [void]$probe.AppendLine("==== Repository sample [Type] = $t  ($path, repository '$(Get-Safe { $r.Name })')")
         [void]$probe.AppendLine("-- $path")
         [void]$probe.AppendLine(($r | Format-ProbeDump))
+        # Options holds OneBackupFilePerVm, the per-machine setting for new chains (Chain Format).
+        if (Get-Safe { [bool]$r.PSObject.Properties['Options'] }) { $null = Write-ProbeRead "$path.Options" { $r.Options } }
 
         # Get-VBRCapacityExtent's Repository has no GetContainer() (13.1.2.57): read the core
         # object CBackupRepository.Get returns for its Id, as the Repositories rows do.

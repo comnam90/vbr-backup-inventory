@@ -136,6 +136,8 @@ $null = Add-MockTypedJob 'Get-VBRPluginJob' ([pscustomobject][ordered]@{ Id = [g
 $null = Add-MockTypedJob 'Get-VBRBackupCopyJob' (New-MockObject ([ordered]@{
     Id = [guid]$ids.JobCopy; Name = 'Job-Copy-01'; Type = 'SimpleBackupCopyPolicy'; JobEnabled = $false; Mode = 'Periodic'
     TargetRepository = [pscustomobject]@{ Id = [guid]$ids.RepoCopy; Name = 'Repo-Copy-01' }
+    # The Jobs columns use it when a copy job has no option tree; this one has, so only the probe dumps it.
+    StorageOptions = [pscustomobject]@{ EncryptionEnabled = $false }
 }))
 # Worker job only GetAll lists (Get-VBRBackupCopyJob never returns workers): mode from the
 # continuous flag (Immediate). No LinkedRepositoryIds: the repository lists can't be read.
