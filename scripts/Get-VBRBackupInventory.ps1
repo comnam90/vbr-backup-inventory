@@ -3025,9 +3025,9 @@ Invoke-ProbeSection 'Repository samples' {
             $exts = @($el.Extents)
             [void]$probe.AppendLine("-- $($el.Path): $($exts.Count)")
             for ($i = 0; $i -lt $exts.Count; $i++) {
-                [void]$probe.AppendLine("-- $($el.Path)[$($i + 1)]")
+                [void]$probe.AppendLine("-- $($el.Path)[$i]")
                 [void]$probe.AppendLine(($exts[$i] | Format-ProbeDump))
-                [void]$probe.AppendLine("-- $($el.Path)[$($i + 1)].Repository")
+                [void]$probe.AppendLine("-- $($el.Path)[$i].Repository")
                 [void]$probe.AppendLine((Get-Safe { $exts[$i].Repository | Format-ProbeDump }))
             }
         }
