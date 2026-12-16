@@ -33,11 +33,10 @@
                                                               there are no NAS backups)
       <OutputFolder>\ObjectStorageRestorePoints_<server>_<timestamp>.csv
                                                               capacity/archive tier points
-      <OutputFolder>\Probe_<server>_<timestamp>.txt           raw object dumps of a few
-                                                              sample points and of candidate
-                                                              retention, encryption, chain
-                                                              format, tier, copy job and
-                                                              plug-in properties (for review)
+      <OutputFolder>\Probe_<server>_<timestamp>.txt           diagnostic samples: raw dumps of
+                                                              a few objects behind each output
+                                                              file's rows, for checking the
+                                                              export by hand
       <OutputFolder>\Log_<server>_<timestamp>.txt             warnings and progress
 
     Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME), which VBR refuses to list
@@ -2778,11 +2777,15 @@ foreach ($tier in @('Capacity', 'Archive') + @($osPointSamples.Keys | Where-Obje
 }
 # Raw backup objects, one per job type and link state: shows whether an explicit
 # imported/orphaned flag exists on this build. Then its GetPerVmState() object, which the dump
-# doesn't show and PerVmStateRaw holds only as text; Write-ProbeRead names a read that throws.
+# doesn't show and PerVmStateRaw holds only as text, and its BackupPlatform, whose
+# IsVmbAPIPlatform the parent's JobLinkState and ChainFormat read (the dump prints it as a type
+# name; a child can read differently, so the child sample's doesn't stand in). Write-ProbeRead
+# names a read that throws.
 foreach ($key in $backupSamples.Keys) {
     [void]$probe.AppendLine("==== Backup sample [JobType|JobLinkState] = $key")
     [void]$probe.AppendLine(($backupSamples[$key] | Format-ProbeDump))
     $null = Write-ProbeRead 'CBackup.GetPerVmState()' { $backupSamples[$key].GetPerVmState() }
+    $null = Write-ProbeRead 'CBackup.BackupPlatform' { $backupSamples[$key].BackupPlatform }
 }
 # One job per source, to confirm which property holds the enabled state.
 foreach ($src in $jobSamples.Keys) {
@@ -3021,82 +3024,6 @@ $osBackups = @(Get-Safe { Get-VBRSOBRObjectStorageBackup -WarningAction Silently
 [void]$probe.AppendLine("==== Get-VBRSOBRObjectStorageBackup : $($osBackups.Count) backups")
 if ($osBackups.Count -gt 0) {
     [void]$probe.AppendLine(($osBackups | Select-Object -First 2 | Format-ProbeDump))
-}
-# ---- Collection-gap probes (wayfinder map, issue #3). Candidates from the research docs on
-# the research/* branches; each section is guarded, so one failure leaves the rest intact.
-# Probe file only: none of this becomes a CSV column until a lab run confirms it.
-Invoke-ProbeSection 'Vault move and copy facts (#11)' {
-    # ---- Vault move/copy eligibility probe (ticket #11). Read-only. ----
-    $vaultPattern = 'Encrypt|Crypt|KeySet|PwdKey|Kms|PerVm|Meta|Vbm|Format|Compact|Synthe|Algorithm|Transform|Reverse|Mode|Periodic|Legacy|Policy|Import|Export|Zip|Rotat|Immutab|Status|Seal|Mainten|Platform|OsType|Linux|Appliance'
-    $vaultDump = {
-        param($Title, $Object)
-        if ($null -eq $Object) { [void]$probe.AppendLine("==== Vault probe: $Title : <null>"); return }
-        $typeName = Get-Safe { $Object.GetType().FullName }
-        [void]$probe.AppendLine("==== Vault probe: $Title [$typeName]")
-        foreach ($p in @(Get-Safe { $Object.PSObject.Properties })) {
-            if ($null -eq $p -or $p.Name -notmatch $vaultPattern) { continue }
-            $v = Get-Safe { $p.Value }
-            $text = if ($v -is [string] -or $v -is [System.ValueType]) { [string]$v } else { Get-Safe { ($v | Out-String -Width 250).Trim() } }
-            [void]$probe.AppendLine(('  {0} = {1}' -f $p.Name, $text))
-        }
-    }
-
-    # X2: backup server host, for OS / appliance detection.
-    $localHost = @(Get-Safe { Get-VBRServer -Type Local -WarningAction SilentlyContinue }) | Select-Object -First 1
-    if ($localHost) {
-        [void]$probe.AppendLine('==== Vault probe: Get-VBRServer -Type Local')
-        [void]$probe.AppendLine(($localHost | Format-ProbeDump))
-        [void]$probe.AppendLine("-- .Info ($(Get-Safe { $localHost.Info.GetType().FullName }))")
-        [void]$probe.AppendLine((Get-Safe { $localHost.Info | Format-ProbeDump }))
-    }
-
-    # X3, X4, X7, X8: backup objects, their first child, and one storage per sample.
-    foreach ($key in $backupSamples.Keys) {
-        $b = $backupSamples[$key]
-        & $vaultDump "Backup [$key]" $b
-        $child = @(Get-Safe { $b.FindChildBackups() }) | Select-Object -First 1
-        if ($child) { & $vaultDump "Child of backup [$key]" $child }
-        $stg = @(Get-Safe { $b.GetAllStorages() }) | Select-Object -First 1
-        if ($stg) { & $vaultDump "First storage of backup [$key]" $stg }
-    }
-    foreach ($key in $probeSamples.Keys) {
-        & $vaultDump "Storage [$key]" $probeSamples[$key].Storage
-    }
-
-    # X5, X6, X12: job objects and their nested option blocks.
-    foreach ($src in $jobSamples.Keys) {
-        $j = $jobSamples[$src]
-        & $vaultDump "Job from $src" $j
-        foreach ($path in 'Options.BackupTargetOptions', 'Options.BackupStorageOptions', 'Options.GenerationPolicy', 'BackupStorageOptions', 'Info') {
-            $o = $j
-            foreach ($part in $path.Split('.')) { $o = Get-Safe { $o.$part }; if ($null -eq $o) { break } }
-            if ($o) {
-                [void]$probe.AppendLine("==== Vault probe: Job from $src .$path")
-                [void]$probe.AppendLine(($o | Format-ProbeDump))
-            }
-        }
-    }
-    # X5: one CBackupJob of each JobType, so BackupSync (legacy copy) shows up if present.
-    $seenTypes = @{}
-    foreach ($j in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() })) {
-        $t = Get-Safe { [string]$j.JobType }
-        if (-not $t -or $seenTypes.ContainsKey($t)) { continue }
-        $seenTypes[$t] = $true
-        & $vaultDump "CBackupJob type $t" $j
-    }
-
-    # X10, X11: extent status and repository flags.
-    foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
-        foreach ($ext in @(Get-Safe { $sobr.Extent })) {
-            [void]$probe.AppendLine(('==== Vault probe: perf extent {0} Status={1} RepoType={2}' -f (Get-Safe { $ext.Repository.Name }), (Get-Safe { [string]$ext.Status }), (Get-Safe { [string]$ext.Repository.Type })))
-        }
-        foreach ($c in @(Get-Safe { Get-VBRCapacityExtent -Repository $sobr -WarningAction SilentlyContinue })) {
-            & $vaultDump ("Capacity extent " + (Get-Safe { $c.Repository.Name })) $c
-        }
-    }
-    foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue }) | Select-Object -First 10) {
-        & $vaultDump ("Repository " + $r.Name) $r
-    }
 }
 Invoke-ProbeSection 'Application Backup Repository (ABR)' {
     # An ABR (a ZFS store VBR snapshots) shows as a backup with JobType ABRRescan and no job, on a

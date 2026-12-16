@@ -56,7 +56,6 @@ $expectedProbeSections = @(
     'Job samples'
     'NAS samples'
     'Repository samples'
-    'Vault move and copy facts (#11)'
     'Application Backup Repository (ABR)'
     'External repositories and unresolved repository Ids'
     'Hidden jobs (OwnJobId not in Jobs)'
