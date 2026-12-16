@@ -3138,56 +3138,6 @@ Invoke-ProbeSection 'Move settings: jobs (#32)' {
         }
     }
 }
-Invoke-ProbeSection 'Retention: orphaned and imported backups (#5)' {
-    # Retention research (#5): for each orphaned/imported backup sample (JobLinkState NoJob or
-    # JobNotFound), list every member whose name looks retention-related (methods listed, not
-    # called), try the job named by BackupPolicyTag, and do the same search on one GFS storage.
-    $retMemberPattern = 'Retain|Retention|Gfs|GFS|Option|Policy|Expir|Keep|Deleted|Job'
-    # Every backup with no live job (up to 10), not $backupSamples: an orphaned and an imported
-    # backup can share a JobType|JobLinkState key (both NoJob), and one would hide the other.
-    $retOrphans = [ordered]@{}
-    foreach ($b in $backups) {
-        if ($retOrphans.Count -ge 10) { break }
-        $rop = Get-Safe { $b.GetParentOrThis() }
-        if ($null -eq $rop) { $rop = $b }
-        $ropId = Get-Safe { [string]$rop.Id }
-        if (-not $ropId -or $retOrphans.Contains($ropId)) { continue }
-        $ropJob = Get-Safe { [string]$rop.JobId }
-        $ropState = if (-not $ropJob -or $ropJob -eq [string][guid]::Empty) { 'NoJob' } elseif (-not $jobById.ContainsKey($ropJob)) { 'JobNotFound' } else { $null }
-        if ($ropState) { $retOrphans[$ropId] = @{ Key = ('{0}|{1}' -f (Get-Safe { [string]$rop.JobType }), $ropState); Backup = $rop } }
-    }
-    foreach ($ropId in $retOrphans.Keys) {
-        $bkey = $retOrphans[$ropId].Key
-        $ob = $retOrphans[$ropId].Backup
-        [void]$probe.AppendLine("==== Retention: orphan/imported backup [$bkey] '$($ob.Name)' IsImported=$(Get-Safe { $ob.IsImported })")
-        [void]$probe.AppendLine('-- CBackup members matching pattern')
-        [void]$probe.AppendLine((Get-Safe { $ob | Get-Member -Force | Where-Object { $_.Name -match $retMemberPattern } | Format-Table Name, MemberType, Definition -AutoSize -Wrap | Out-String -Width 250 }))
-        $otag = Get-Safe { [string]$ob.BackupPolicyTag }
-        [void]$probe.AppendLine("-- BackupPolicyTag = $otag")
-        if ($otag -and $otag -ne [string][guid]::Empty) {
-            $ojob = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$otag) }
-            [void]$probe.AppendLine("-- CBackupJob::Get(BackupPolicyTag) returned: $(if ($ojob) { $ojob.Name } else { '(null or threw)' })")
-            if ($ojob) { [void]$probe.AppendLine((Get-Safe { $ojob.Options.BackupStorageOptions } | Format-ProbeDump)) }
-        }
-        $ogj = Get-Safe { $ob.GetJob() }
-        [void]$probe.AppendLine("-- CBackup.GetJob() returned: $(if ($ogj) { $ogj.Name } else { '(null or threw)' })")
-        # One GFS-flagged storage, if any: does a GFS point carry its own expiry? (Get-VBRRestorePoint
-        # -Backup can return other backups' points; the dump shows the storage's own BackupId.)
-        $opts2 = @(Get-Safe { Get-VBRRestorePoint -Backup $ob -WarningAction SilentlyContinue } | Select-Object -First 300)
-        $ogfs = $null
-        foreach ($orp in $opts2) {
-            $ost = Get-Safe { $orp.GetStorage() }
-            if ($ost -and (Get-Safe { [string]$ost.GfsPeriod }) -and [string]$ost.GfsPeriod -ne 'None') { $ogfs = $ost; break }
-        }
-        if ($ogfs) {
-            [void]$probe.AppendLine("-- GFS storage members matching pattern (GfsPeriod = $($ogfs.GfsPeriod))")
-            [void]$probe.AppendLine((Get-Safe { $ogfs | Get-Member -Force | Where-Object { $_.Name -match $retMemberPattern } | Format-Table Name, MemberType, Definition -AutoSize -Wrap | Out-String -Width 250 }))
-            [void]$probe.AppendLine(($ogfs | Format-ProbeDump))
-        } else {
-            [void]$probe.AppendLine('-- no GFS-flagged storage found in the first 300 points')
-        }
-    }
-}
 Invoke-ProbeSection 'Encryption (#6)' {
     # ---- Encryption probe (#6): list every member whose name suggests encryption, on the
     # objects that could carry it. Property values are read; methods are only named.
@@ -3272,52 +3222,6 @@ Invoke-ProbeSection 'Encryption (#6)' {
         foreach ($m in @(Get-Safe { $x | Get-Member })) {
             [void]$probe.AppendLine(('   {0} {1}' -f $m.MemberType, $m.Definition))
         }
-    }
-}
-Invoke-ProbeSection 'Chain format (#7)' {
-    # Chain format candidates (ticket #7). One sample per JobType, IsTruePerVmContainer value
-    # and child-count bucket (0, 1, 2+), so each format seen in the lab shows up once. Dumps the
-    # parent and one child, the values of chain-format members, and the members themselves.
-    $chainPattern = 'TruePerVm|PerVm|Split|Single|Container|Meta|Child|Parent|Vbm'
-    $chainKeys = @{}
-    foreach ($b in $backups) {
-        if ($chainKeys.Count -ge 12) { break }
-        if (Get-Safe { [bool]$b.IsTapeBackup }) { continue }
-        $parent = Get-Safe { $b.GetParentOrThis() }
-        if ($null -eq $parent) { $parent = $b }
-        $children = @(Get-Safe { $parent.FindChildBackups() } | Where-Object { $null -ne $_ })
-        $childBucket = [math]::Min($children.Count, 2)
-        $parentFlag = Get-Safe { $parent.IsTruePerVmContainer }
-        $key = '{0}|TruePerVm={1}|Children={2}' -f (Get-Safe { [string]$parent.JobType }), $parentFlag, $childBucket
-        if ($chainKeys.ContainsKey($key)) { continue }
-        $chainKeys[$key] = $true
-
-        [void]$probe.AppendLine("==== Chain format sample [JobType|TruePerVm|Children] = $key  (child count $($children.Count))")
-        $pair = [System.Collections.Generic.List[object]]::new()
-        $pair.Add(@('Parent', $parent))
-        if ($children.Count -gt 0) { $pair.Add(@('Child', $children[0])) }
-        foreach ($p in $pair) {
-            $label = $p[0]
-            $obj = $p[1]
-            [void]$probe.AppendLine("-- $label backup Id=$(Get-Safe { $obj.Id }) RepositoryId=$(Get-Safe { $obj.RepositoryId })")
-            foreach ($prop in @(Get-Safe { $obj.PSObject.Properties } | Where-Object { $_.Name -match $chainPattern })) {
-                $val = Get-Safe { $prop.Value }
-                [void]$probe.AppendLine(('   {0} = {1}' -f $prop.Name, $val))
-            }
-            $members = @(Get-Safe { $obj | Get-Member } | Where-Object { $_.Name -match $chainPattern })
-            if ($members.Count -gt 0) {
-                [void]$probe.AppendLine(($members | Format-Table Name, MemberType, Definition -AutoSize | Out-String -Width 250))
-            }
-        }
-    }
-
-    # Repository-level per-machine flags. These describe new chains only, not existing ones.
-    foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) {
-        [void]$probe.AppendLine(('==== Repo chain flags: Id={0} SplitStoragesPerVm={1} Options.OneBackupFilePerVm={2} VersionOfCreation={3}' -f
-            (Get-Safe { $r.Id }), (Get-Safe { $r.SplitStoragesPerVm }), (Get-Safe { $r.Options.OneBackupFilePerVm }), (Get-Safe { $r.VersionOfCreation })))
-    }
-    foreach ($s in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
-        [void]$probe.AppendLine(('==== SOBR chain flags: Id={0} UsePerVMBackupFiles={1}' -f (Get-Safe { $s.Id }), (Get-Safe { $s.UsePerVMBackupFiles })))
     }
 }
 Invoke-ProbeSection 'Scale-out tier settings (#8)' {
@@ -3608,45 +3512,6 @@ Invoke-ProbeSection 'Vault move and copy facts (#11)' {
         & $vaultDump ("Repository " + $r.Name) $r
     }
 }
-Invoke-ProbeSection 'Backup nesting (#4)' {
-    # Backup nesting (ticket #4): which parent and child levels VBR returns for each job type,
-    # and how a child links to its parent. Backups_*.csv will hold one row per backup object.
-    $nestListed = @{}
-    foreach ($b in $backups) { $nid = Get-Safe { [string]$b.Id }; if ($nid) { $nestListed[$nid] = $true } }
-    $nestSeen = [ordered]@{}
-    foreach ($b in $backups) {
-        $np = Get-Safe { $b.GetParentOrThis() }
-        if ($null -eq $np) { $np = $b }
-        $nkey = '{0}|IsChildBackup={1}' -f (Get-Safe { [string]$np.JobType }), (Get-Safe { [string]$b.IsChildBackup })
-        if ($nestSeen.Contains($nkey)) { $nestSeen[$nkey].N++; continue }
-        $nestSeen[$nkey] = @{ N = 1; Backup = $b; Parent = $np }
-    }
-    [void]$probe.AppendLine("==== Backup nesting: $($backups.Count) backups listed by Get-VBRBackup, $($nestSeen.Count) JobType|IsChildBackup groups")
-    foreach ($nkey in $nestSeen.Keys) {
-        $ne = $nestSeen[$nkey]
-        $nb = $ne.Backup
-        $np = $ne.Parent
-        $nkids = @(Get-Safe { $np.FindChildBackups() } | Where-Object { $null -ne $_ })
-        $nkidsListed = @($nkids | Where-Object { $nestListed.ContainsKey([string](Get-Safe { $_.Id })) }).Count
-        [void]$probe.AppendLine(('== [{0}] listed={1} | sample Id={2} ParentBackupId={3} parent Id={4} SameAsParent={5} | parent JobId={6} JobName={7} | parent FindChildBackups={8} ({9} also listed by Get-VBRBackup)' -f
-            $nkey, $ne.N, (Get-Safe { [string]$nb.Id }), (Get-Safe { [string]$nb.ParentBackupId }), (Get-Safe { [string]$np.Id }),
-            ((Get-Safe { [string]$nb.Id }) -eq (Get-Safe { [string]$np.Id })), (Get-Safe { [string]$np.JobId }), (Get-Safe { [string]$np.JobName }),
-            $nkids.Count, $nkidsListed))
-        foreach ($nk in @($nkids | Select-Object -First 3)) {
-            $nkj = Get-Safe { $nk.GetJob() }
-            [void]$probe.AppendLine(('   child Id={0} Name={1} ParentBackupId={2} IsChildBackup={3} JobId={4} JobName={5} JobType={6} | GetJob: Name={7} JobType={8} | BackupPolicyTag={9} RepositoryId={10}' -f
-                (Get-Safe { [string]$nk.Id }), (Get-Safe { [string]$nk.Name }), (Get-Safe { [string]$nk.ParentBackupId }), (Get-Safe { [string]$nk.IsChildBackup }),
-                (Get-Safe { [string]$nk.JobId }), (Get-Safe { [string]$nk.JobName }), (Get-Safe { [string]$nk.JobType }),
-                (Get-Safe { [string]$nkj.Name }), (Get-Safe { [string]$nkj.JobType }), (Get-Safe { [string]$nk.BackupPolicyTag }), (Get-Safe { [string]$nk.RepositoryId })))
-        }
-        # Members that look like parent/child links, on the sample and on one child.
-        foreach ($nobj in @($nb, ($nkids | Select-Object -First 1))) {
-            if ($null -eq $nobj) { continue }
-            $nm = @(Get-Safe { $nobj | Get-Member -Force } | Where-Object { $_.Name -match 'Parent|Child|Owner|Source|Policy|Worker' } | ForEach-Object { $_.Name } | Select-Object -Unique)
-            [void]$probe.AppendLine("   link members on [$(Get-Safe { [string]$nobj.Id })]: $($nm -join ', ')")
-        }
-    }
-}
 # ---- Second-round probes (issue #22): read-only getters the first lab run found but
 # didn't call. $probeCall calls a method only when its name reads as a query (Is/Get/Find/Has)
 # and it has a no-argument overload; anything else is listed with its signature, not called.
@@ -3665,11 +3530,6 @@ $probeCall = {
     $items = @($r)
     return ('[{0}] count={1}' -f (Get-Safe { $r.GetType().FullName }), $items.Count)
 }
-$probeObjectDump = {
-    param($Value)
-    if ($null -eq $Value -or $Value -is [string] -or $Value -is [System.ValueType]) { return }
-    [void]$probe.AppendLine((Get-Safe { @($Value) | Select-Object -First 3 | Format-ProbeDump }))
-}
 
 Invoke-ProbeSection 'Encryption methods (#22)' {
     [void]$probe.AppendLine("==== Encryption methods on $($encSamples.Count) sampled backups")
@@ -3682,56 +3542,6 @@ Invoke-ProbeSection 'Encryption methods (#22)' {
     }
 }
 
-Invoke-ProbeSection 'Chain format methods (#22)' {
-    $cfSeen = @{}
-    foreach ($b in $backups) {
-        $cp = Get-Safe { $b.GetParentOrThis() }
-        if ($null -eq $cp) { $cp = $b }
-        $cfKey = '{0}|TruePerVm={1}' -f (Get-Safe { [string]$cp.JobType }), (Get-Safe { [string]$cp.IsTruePerVmContainer })
-        if ($cfSeen.ContainsKey($cfKey) -or $cfSeen.Count -ge 12) { continue }
-        $cfSeen[$cfKey] = $true
-        [void]$probe.AppendLine(('==== Chain format methods [{0}] backup {1}: IsMixedSplitVmSingleStorageBackup={2} | GetPerVmState={3}' -f
-            $cfKey, (Get-Safe { [string]$cp.Id }), (& $probeCall $cp 'IsMixedSplitVmSingleStorageBackup'), (& $probeCall $cp 'GetPerVmState')))
-        & $probeObjectDump (Get-Safe { $cp.GetPerVmState() })
-    }
-}
-
-Invoke-ProbeSection 'Retention methods (#22)' {
-    # Backups with no live job first (where retention is the open question), then others, up to 12.
-    $rmList = [System.Collections.Generic.List[object]]::new()
-    foreach ($pass in 'NoLiveJob', 'Other') {
-        foreach ($b in $backups) {
-            if ($rmList.Count -ge 12) { break }
-            $jid = Get-Safe { [string]$b.JobId }
-            $noJob = (-not $jid) -or $jid -eq [string][guid]::Empty -or -not $jobById.ContainsKey($jid)
-            if (($pass -eq 'NoLiveJob') -ne $noJob) { continue }
-            if (-not $rmList.Contains($b)) { $rmList.Add($b) }
-        }
-    }
-    foreach ($b in $rmList) {
-        [void]$probe.AppendLine(('==== Retention methods: backup {0} JobType={1} | FindVeeamZipRetention={2} | IsJobExists={3} | FindJob={4} | FindParentJob={5}' -f
-            (Get-Safe { [string]$b.Id }), (Get-Safe { [string]$b.JobType }), (& $probeCall $b 'FindVeeamZipRetention'), (& $probeCall $b 'IsJobExists'),
-            (Get-Safe { [string]$b.FindJob().JobType }), (Get-Safe { [string]$b.FindParentJob().JobType })))
-        # One GFS storage of this backup or its first child: does it carry its own dates or hold?
-        $rmOwners = @($b) + @(Get-Safe { $b.FindChildBackups() } | Where-Object { $null -ne $_ } | Select-Object -First 1)
-        $rmGfs = $null
-        foreach ($o in $rmOwners) {
-            foreach ($st in @(Get-Safe { $o.GetAllStorages() })) {
-                $gp = Get-Safe { [string]$st.GfsPeriod }
-                if ($gp -and $gp -ne 'None') { $rmGfs = $st; break }
-            }
-            if ($rmGfs) { break }
-        }
-        if ($rmGfs) {
-            [void]$probe.AppendLine(('   GFS storage {0} GfsPeriod={1} | FindRetentionHold={2} | FindStorageGfsDates={3}' -f
-                (Get-Safe { [string]$rmGfs.Id }), (Get-Safe { [string]$rmGfs.GfsPeriod }), (& $probeCall $rmGfs 'FindRetentionHold'), (& $probeCall $rmGfs 'FindStorageGfsDates')))
-            & $probeObjectDump (Get-Safe { $rmGfs.FindStorageGfsDates() })
-        } else {
-            [void]$probe.AppendLine('   no GFS storage found on the backup or its first child')
-        }
-    }
-}
-
 Invoke-ProbeSection 'Backup copy links (#22)' {
     $lcTypes = @('SimpleBackupCopyPolicy', 'SimpleBackupCopyParentWorker', 'BackupSync')
     foreach ($j in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() } | Where-Object { $null -ne $_ -and $lcTypes -contains [string]$_.JobType } | Select-Object -First 20)) {
@@ -3739,22 +3549,6 @@ Invoke-ProbeSection 'Backup copy links (#22)' {
         [void]$probe.AppendLine(('==== Copy links: job {0} JobType={1} Enabled={2} | LinkedJobs={3} | LinkedJobIds={4} | LinkedRepositoryIds={5} | LinkedBackupIds={6}' -f
             (Get-Safe { [string]$j.Id }), (Get-Safe { [string]$j.JobType }), (Get-Safe { [string]$j.IsScheduleEnabled }),
             (& $fmt (Get-Safe { $j.LinkedJobs })), (& $fmt (Get-Safe { $j.LinkedJobIds })), (& $fmt (Get-Safe { $j.LinkedRepositoryIds })), (& $fmt (Get-Safe { $j.LinkedBackupIds }))))
-    }
-}
-
-Invoke-ProbeSection 'Child backup parent links (#22)' {
-    $plSeen = @{}
-    foreach ($b in $backups) {
-        $pj = Get-Safe { [string]$b.JobType }
-        if ($plSeen.ContainsKey($pj) -or $plSeen.Count -ge 12) { continue }
-        $plKids = @(Get-Safe { $b.FindChildBackups() } | Where-Object { $null -ne $_ } | Select-Object -First 3)
-        if ($plKids.Count -eq 0) { continue }
-        $plSeen[$pj] = $true
-        foreach ($c in $plKids) {
-            [void]$probe.AppendLine(('==== Parent links: parent JobType={0} parent {1} | child {2} JobType={3} ParentBackupId={4} AnyParentId={5} HasTwoParents={6} SecondParentId={7}' -f
-                $pj, (Get-Safe { [string]$b.Id }), (Get-Safe { [string]$c.Id }), (Get-Safe { [string]$c.JobType }), (Get-Safe { [string]$c.ParentBackupId }),
-                (Get-Safe { [string]$c.AnyParentId }), (Get-Safe { [string]$c.HasTwoParents }), (Get-Safe { [string]$c.SecondParentId })))
-        }
     }
 }
 
