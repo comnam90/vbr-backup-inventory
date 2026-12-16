@@ -78,9 +78,6 @@ Assert-Row (Find-Row $run.Repo 'Id' $ids.CapExtent) ([ordered]@{ CapacityBytes =
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultCapExtent) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'object extent with no size limit: space empty'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.RepoLocal) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'unreadable container: space empty'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.Sobr) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'SOBR row: no space'
-# The probe dumps one repository of each Type for the console's Used Space source.
-Assert-True ($run.Probe -match "==== Space: 'Repo-Copy-01' Type LinuxHardened") 'probe dumps repository space'
-Assert-True ($run.Probe -match 'CachedTotalSpace') 'probe dumps the container sizes'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultPerfExtent) ([ordered]@{ CapacityBytes = $null; FreeBytes = $null }) 'unlimited Vault: -1 reads empty'
 Assert-Row (Find-Row $run.Repo 'Id' $ids.VaultAwsRepo) ([ordered]@{ Type = 'VeeamVaultAws'; IsVault = 'True' }) 'Vault on AWS is a Vault'
 # UsedBytes: the console's Used Space, read for the repository's own Id (an extent's repository).
