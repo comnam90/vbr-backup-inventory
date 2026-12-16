@@ -10,17 +10,26 @@ Assert-True ($bsText -match '(?m)^-- Get-VBRBackupServerInfo\s+\S') 'the sample 
 
 switch ($sc.Name) {
     'BackupServer-NoHost13' {
-        Assert-True ($bsText.Contains('-- Backup server host record: not found (fixed host Id, Get-VBRLocalhost, name match on Get-VBRBackupServerInfo.Name)')) 'a host that was not found is named'
+        Assert-True ($bsText.Contains('-- Get-VBRServer, Get-VBRLocalhost: no backup server host found (fixed host Id, Get-VBRLocalhost, name match on Get-VBRBackupServerInfo.Name)')) 'a host that was not found is named'
         Assert-True (-not $bsText.Contains('GetPhysicalHost()')) 'no physical host is read without a host'
     }
     'BackupServer-Unreadable' {
-        Assert-True ($bsText -match '(?m)^-- Backup server host record \(as chosen for BackupServer_\*\.csv\)\s+\S') 'the chosen host is dumped'
-        Assert-True ($bsText -match '(?m)^-- Backup server host record \.GetPhysicalHost\(\) threw: .*Mock: GetPhysicalHost failed') 'a GetPhysicalHost() that throws is named, with its message'
+        Assert-True ($bsText -match '(?m)^-- Get-VBRServer\[Id = [0-9a-f-]+\]\s+\S') 'the chosen host is dumped under the SDK path it was read from'
+        Assert-True ($bsText -match '(?m)^-- Get-VBRServer\[Id = [0-9a-f-]+\]\.GetPhysicalHost\(\) threw: .*Mock: GetPhysicalHost failed') 'a GetPhysicalHost() that throws is named, with its message'
+    }
+    # The heading names the lookup that found the host: Get-VBRLocalhost, or the name match.
+    'BackupServer-LocalhostCmd' {
+        Assert-True ($bsText -match '(?m)^-- Get-VBRLocalhost\s+\S') 'a host from Get-VBRLocalhost is dumped under that path'
+        Assert-True ($bsText -match '(?m)^-- Get-VBRLocalhost\.GetPhysicalHost\(\)\s+\S') 'its physical host is dumped under that path'
+    }
+    'BackupServer-ApplianceByName' {
+        Assert-True ($bsText -match '(?m)^-- Get-VBRServer\[Name = Get-VBRBackupServerInfo\.Name\]\s+\S') 'a host found by name is dumped under that path'
+        Assert-True ($bsText -match '(?m)^-- Get-VBRServer\[Name = Get-VBRBackupServerInfo\.Name\]\.GetPhysicalHost\(\)\.UnixBasedOsInfo\s+\S') 'its UnixBasedOsInfo is dumped under that path'
     }
     default {
-        Assert-True ($bsText -match '(?m)^-- Backup server host record \(as chosen for BackupServer_\*\.csv\)\s+\S') 'the chosen host is dumped'
+        Assert-True ($bsText -match '(?m)^-- Get-VBRServer\[Id = [0-9a-f-]+\]\s+\S') 'the chosen host is dumped under the SDK path it was read from'
         Assert-True ($bsText -match [regex]::Escape([string]$ids.HostBackupServer)) 'the host dumped is the one the collector chose'
-        Assert-True ($bsText -match '(?m)^-- Backup server host record \.GetPhysicalHost\(\)\s+\S') 'its physical host is dumped'
-        Assert-True ($bsText -match '(?m)^-- Backup server host record \.GetPhysicalHost\(\)\.UnixBasedOsInfo\s+\S') 'the physical host''s UnixBasedOsInfo is dumped'
+        Assert-True ($bsText -match '(?m)^-- Get-VBRServer\[Id = [0-9a-f-]+\]\.GetPhysicalHost\(\)\s+\S') 'its physical host is dumped'
+        Assert-True ($bsText -match '(?m)^-- Get-VBRServer\[Id = [0-9a-f-]+\]\.GetPhysicalHost\(\)\.UnixBasedOsInfo\s+\S') 'the physical host''s UnixBasedOsInfo is dumped'
     }
 }

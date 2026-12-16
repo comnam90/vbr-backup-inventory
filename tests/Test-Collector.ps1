@@ -79,8 +79,8 @@ $scenarios = @(
     # An unreadable per-file encryption flag (#38, tests/mock/scenarios/Encryption-Unreadable.ps1).
     @{ Name = 'Encryption-Unreadable'; Asserts = @('EncryptionUnreadable', 'Log') }
     # Backup server host lookup and platform (#30): one world per case.
-    @{ Name = 'BackupServer-ApplianceByName'; Asserts = @('BackupServer') }
-    @{ Name = 'BackupServer-LocalhostCmd'; Asserts = @('BackupServer') }
+    @{ Name = 'BackupServer-ApplianceByName'; Asserts = @('BackupServer', 'BackupServerProbeSample') }
+    @{ Name = 'BackupServer-LocalhostCmd'; Asserts = @('BackupServer', 'BackupServerProbeSample') }
     @{ Name = 'BackupServer-NoHost12'; Asserts = @('BackupServer') }
     @{ Name = 'BackupServer-NoHost13'; Asserts = @('BackupServer', 'BackupServerProbeSample') }
     @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer', 'BackupServerProbeSample') }

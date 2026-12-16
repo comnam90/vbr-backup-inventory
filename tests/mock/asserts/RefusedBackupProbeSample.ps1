@@ -22,11 +22,11 @@ Assert-Equal 2 ([regex]::Matches($refusedText, '(?m)^==== Refused backup sample 
 Assert-True ($refusedText -notmatch '\[JobType\] = (VmbApiPolicyTempJob|OracleRMANBackupCopyWorker) ') 'only refused top-level backups are samples'
 
 foreach ($s in @($sql, $copy)) {
-    Assert-True ($s.Contains('-- CBackup (refused by Get-VBRRestorePoint)')) 'each sample dumps the backup'
-    Assert-True ($s.Contains('-- CBackup.GetAllStorages() first')) 'each sample dumps its first storage file'
-    Assert-True ($s -match '(?m)^-- CBackup\.GetAllStorages\(\) first \(of \d+\)\r?\n\s*\r?\n\w+\s*:') 'the storage file dump is not empty'
+    Assert-True ($s -match '(?m)^-- CBackup\r?$') 'each sample dumps the backup'
+    Assert-True ($s.Contains('-- CBackup.GetAllStorages()[0]')) 'each sample dumps its first storage file'
+    Assert-True ($s -match '(?m)^-- CBackup\.GetAllStorages\(\)\[0\]  \(of \d+\)\r?\n\s*\r?\n\w+\s*:') 'the storage file dump is not empty'
 }
 Assert-True ($sql -match [regex]::Escape([string]$ids.StorageSqlFull)) 'the SQL sample''s storage file is its first'
-Assert-True ($sql.Contains('-- CBackup child backup: none')) 'a backup with no child says so'
-Assert-True ($copy.Contains('-- CBackup child backup (first)')) 'the plug-in copy dumps its first child'
+Assert-True ($sql.Contains('-- CBackup.{GetAllChildBackupsIncludingThis(), FindChildBackups()}: none')) 'a backup with no child says so, naming both child calls'
+Assert-True ($copy.Contains('-- CBackup.{GetAllChildBackupsIncludingThis(), FindChildBackups()}[0]')) 'the plug-in copy dumps its first child, naming both child calls'
 Assert-True ($copy -match [regex]::Escape([string]$ids.BackupPlugCopyWk)) 'the child dumped is the copy worker'

@@ -1,5 +1,5 @@
 # Probe_*.txt child backup samples (S3, #80): for each backup sample key [JobType|JobLinkState],
-# the first child backup of that sample's backup, dumped whole, with CBackup.BackupPlatform under
+# the first child backup of that sample's backup, dumped whole, with the child's BackupPlatform under
 # its own heading. A sample with no child says so. Checks the shape and counts, not the values,
 # which the mock only echoes back. Runs inside tests/Test-Collector.ps1 with $run.
 
@@ -26,16 +26,16 @@ Assert-True ($childText -match '(?m)^==== Child backup sample \[JobType\|JobLink
 $ahvHeader = [regex]::Escape("==== Child backup sample [JobType|JobLinkState] = VmbApiPolicyTempJob|Linked  (parent 'Job-AHV-01', 2 child backups)")
 $ahv = [regex]::Match($childText, "(?s)$ahvHeader.*?(?=\r?\n==== |\z)").Value
 Assert-True ($ahv -ne '') 'the AHV backup sample names its parent and child count'
-Assert-True ($ahv -match '(?m)^-- CBackup \(first child backup\)\r?$') 'the AHV sample has the child heading'
-Assert-True ($ahv -match '(?m)^-- CBackup\.BackupPlatform\r?$') 'the AHV sample has the BackupPlatform heading'
+Assert-True ($ahv -match '(?m)^-- CBackup\.\{GetAllChildBackupsIncludingThis\(\), FindChildBackups\(\)\}\[0\]\r?$') 'the AHV sample has the child heading, naming both child calls'
+Assert-True ($ahv -match '(?m)^-- CBackup\.\{GetAllChildBackupsIncludingThis\(\), FindChildBackups\(\)\}\[0\]\.BackupPlatform\r?$') 'the AHV sample has the BackupPlatform heading'
 Assert-True ($ahv -match '(?m)^ParentBackupId\s*:') 'the child is dumped whole'
 Assert-True ($ahv -match '(?m)^IsVmbAPIPlatform\s*:') 'BackupPlatform is dumped under its heading'
-Assert-Equal 1 @([regex]::Matches($ahv, '(?m)^-- CBackup \(first child backup\)')).Count 'only the first child is dumped'
+Assert-Equal 1 @([regex]::Matches($ahv, '(?m)^-- CBackup\.\{GetAllChildBackupsIncludingThis\(\), FindChildBackups\(\)\}\[\d+\]\r?$')).Count 'only the first child is dumped'
 
 # A child with no BackupPlatform property (the VM children in the mock) says so.
 $vm = [regex]::Match($childText, '(?s)==== Child backup sample \[JobType\|JobLinkState\] = PerVmParentBackup\|Linked  .*?(?=\r?\n==== |\z)').Value
-Assert-True ($vm -match '(?m)^-- CBackup \(first child backup\)\r?$') 'the VM sample dumps its child'
-Assert-True ($vm -match '(?m)^-- CBackup\.BackupPlatform: none\r?$') 'a child with no BackupPlatform says none'
+Assert-True ($vm -match '(?m)^-- CBackup\.\{GetAllChildBackupsIncludingThis\(\), FindChildBackups\(\)\}\[0\]\r?$') 'the VM sample dumps its child'
+Assert-True ($vm -match '(?m)^-- CBackup\.\{GetAllChildBackupsIncludingThis\(\), FindChildBackups\(\)\}\[0\]\.BackupPlatform: none\r?$') 'a child with no BackupPlatform says none'
 
 # A sample with no child dumps nothing under it.
 $orphan = [regex]::Match($childText, '(?s)==== Child backup sample \[JobType\|JobLinkState\] = Backup\|JobNotFound: no child backup.*?(?=\r?\n==== |\z)').Value

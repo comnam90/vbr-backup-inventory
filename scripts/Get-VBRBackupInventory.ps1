@@ -280,12 +280,16 @@ Write-Log "Connected to $($session.Server) (files named '$safeServer'). VBR buil
 $bsHostId  = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'
 $bsInfoName = Get-Safe { [string]$serverInfo.Name }
 $bsHosts   = @(Get-Safe { Get-VBRServer -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+# $bsHostSource is the SDK path the host record was read from, for the probe's backup server sample.
 $bsHost    = @($bsHosts | Where-Object { (Get-Safe { [string]$_.Id }) -ieq $bsHostId }) | Select-Object -First 1
+$bsHostSource = "Get-VBRServer[Id = $bsHostId]"
 if ($null -eq $bsHost) {
     $bsHost = @(Get-Safe { Get-VBRLocalhost -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ }) | Select-Object -First 1
+    $bsHostSource = 'Get-VBRLocalhost'
 }
 if ($null -eq $bsHost -and $bsInfoName -and $bsInfoName -ine 'localhost') {
     $bsHost = @($bsHosts | Where-Object { (Get-Safe { [string]$_.Name }) -ieq $bsInfoName }) | Select-Object -First 1
+    $bsHostSource = 'Get-VBRServer[Name = Get-VBRBackupServerInfo.Name]'
 }
 $bsPlatform = $null; $bsOsName = $null; $bsOsVersion = $null; $bsSource = $null
 if ($null -ne $bsHost) {
@@ -1220,6 +1224,8 @@ function Resolve-BackupContext {
 # de-duplicated by Id. An ordered map of child Id -> child. IsChildBackup can
 # read False on a real child, so it isn't used as a filter. Used for restore points and for
 # Backups_*.csv rows alike.
+# The SDK path of what Get-ChildBackupMap returns, for probe dump headings.
+$childBackupsPath = 'CBackup.{GetAllChildBackupsIncludingThis(), FindChildBackups()}'
 function Get-ChildBackupMap {
     param($Backup)
     $selfId = Get-Safe { [string]$Backup.Id }
@@ -3810,14 +3816,14 @@ Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
     }
     if ($hiddenMissing.Count -gt 0) {
         [void]$probe.AppendLine("-- CBackupJob.Get returned nothing for $($hiddenMissing.Count) hidden jobs")
-        [void]$probe.AppendLine("-- job $($hiddenMissing[0]): CBackupJob.Get returned nothing")
+        [void]$probe.AppendLine("-- CBackupJob.Get($($hiddenMissing[0])): none")
     }
     foreach ($htype in $hiddenByType.Keys) {
         $first = $hiddenByType[$htype]
         [void]$probe.AppendLine("-- JobType ${htype}: $($first.N) hidden jobs")
         $hparent = $ownParentJobIdCache[$first.Id]
         $hjob = $first.Job
-        [void]$probe.AppendLine("-- job $($first.Id) -> OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }) ($(Get-Safe { $hjob.GetType().FullName }))")
+        [void]$probe.AppendLine("-- CBackupJob.Get($($first.Id))  (OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }), $(Get-Safe { $hjob.GetType().FullName }))")
         [void]$probe.AppendLine((Get-Safe { $hjob | Format-ProbeDump }))
     }
 }
@@ -3903,12 +3909,12 @@ Invoke-ProbeSection 'Child backup samples' {
         $noun = if ($kids.Count -eq 1) { 'child backup' } else { 'child backups' }
         [void]$probe.AppendLine("==== Child backup sample [JobType|JobLinkState] = $key  (parent '$parentName', $($kids.Count) $noun)")
         $child = $kids[0]
-        [void]$probe.AppendLine('-- CBackup (first child backup)')
+        [void]$probe.AppendLine("-- $childBackupsPath[0]")
         [void]$probe.AppendLine(($child | Format-ProbeDump))
         $platform = Get-Safe { $child.BackupPlatform }
-        if ($null -eq $platform) { [void]$probe.AppendLine('-- CBackup.BackupPlatform: none') }
+        if ($null -eq $platform) { [void]$probe.AppendLine("-- $childBackupsPath[0].BackupPlatform: none") }
         else {
-            [void]$probe.AppendLine('-- CBackup.BackupPlatform')
+            [void]$probe.AppendLine("-- $childBackupsPath[0].BackupPlatform")
             [void]$probe.AppendLine(($platform | Format-ProbeDump))
         }
     }
@@ -3924,7 +3930,7 @@ Invoke-ProbeSection 'Locked backup sample' {
     } else {
         $lockedNoun = if ($lockedAll.Count -eq 1) { 'locked backup' } else { 'locked backups' }
         [void]$probe.AppendLine("==== Locked backup sample: Get-VBREncryptedBackup returned $($lockedAll.Count) $lockedNoun")
-        [void]$probe.AppendLine('-- Get-VBREncryptedBackup (first locked backup)')
+        [void]$probe.AppendLine('-- Get-VBREncryptedBackup[0]')
         [void]$probe.AppendLine(($lockedAll[0] | Format-ProbeDump))
     }
 }
@@ -3981,20 +3987,20 @@ Invoke-ProbeSection 'Refused backup samples' {
     foreach ($rtype in $refusedByType.Keys) {
         $rb = $refusedByType[$rtype]
         [void]$probe.AppendLine("==== Refused backup sample [JobType] = $rtype  (backup '$(Get-Safe { [string]$rb.Name })')")
-        [void]$probe.AppendLine('-- CBackup (refused by Get-VBRRestorePoint)')
+        [void]$probe.AppendLine('-- CBackup')
         [void]$probe.AppendLine(($rb | Format-ProbeDump))
         $rbStorages = $null; $rbStorageError = $null
         try { $rbStorages = @($rb.GetAllStorages() | Where-Object { $null -ne $_ }) } catch { $rbStorageError = $_.Exception.Message }
         if ($rbStorageError) { [void]$probe.AppendLine("-- CBackup.GetAllStorages() threw: $rbStorageError") }
         elseif ($rbStorages.Count -eq 0) { [void]$probe.AppendLine('-- CBackup.GetAllStorages(): none') }
         else {
-            [void]$probe.AppendLine("-- CBackup.GetAllStorages() first (of $($rbStorages.Count))")
+            [void]$probe.AppendLine("-- CBackup.GetAllStorages()[0]  (of $($rbStorages.Count))")
             [void]$probe.AppendLine(($rbStorages[0] | Format-ProbeDump))
         }
         $rbChild = @((Get-ChildBackupMap $rb).Values) | Select-Object -First 1
-        if ($null -eq $rbChild) { [void]$probe.AppendLine('-- CBackup child backup: none') }
+        if ($null -eq $rbChild) { [void]$probe.AppendLine("-- ${childBackupsPath}: none") }
         else {
-            [void]$probe.AppendLine('-- CBackup child backup (first)')
+            [void]$probe.AppendLine("-- $childBackupsPath[0]")
             [void]$probe.AppendLine(($rbChild | Format-ProbeDump))
         }
     }
@@ -4008,19 +4014,19 @@ Invoke-ProbeSection 'Backup server sample' {
     [void]$probe.AppendLine('-- Get-VBRBackupServerInfo')
     [void]$probe.AppendLine((Get-Safe { $serverInfo | Format-ProbeDump }))
     if ($null -eq $bsHost) {
-        [void]$probe.AppendLine('-- Backup server host record: not found (fixed host Id, Get-VBRLocalhost, name match on Get-VBRBackupServerInfo.Name)')
+        [void]$probe.AppendLine('-- Get-VBRServer, Get-VBRLocalhost: no backup server host found (fixed host Id, Get-VBRLocalhost, name match on Get-VBRBackupServerInfo.Name)')
         return
     }
-    [void]$probe.AppendLine('-- Backup server host record (as chosen for BackupServer_*.csv)')
+    [void]$probe.AppendLine("-- $bsHostSource")
     [void]$probe.AppendLine(($bsHost | Format-ProbeDump))
     $bsSamplePhys = $null; $bsSamplePhysError = $null
     try { $bsSamplePhys = @($bsHost.GetPhysicalHost())[0] } catch { $bsSamplePhysError = $_.Exception.Message }
-    if ($bsSamplePhysError) { [void]$probe.AppendLine("-- Backup server host record .GetPhysicalHost() threw: $bsSamplePhysError") }
-    elseif ($null -eq $bsSamplePhys) { [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost(): none') }
+    if ($bsSamplePhysError) { [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost() threw: $bsSamplePhysError") }
+    elseif ($null -eq $bsSamplePhys) { [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost(): none") }
     else {
-        [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost()')
+        [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost()")
         [void]$probe.AppendLine(($bsSamplePhys | Format-ProbeDump))
-        [void]$probe.AppendLine('-- Backup server host record .GetPhysicalHost().UnixBasedOsInfo')
+        [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost().UnixBasedOsInfo")
         [void]$probe.AppendLine((Get-Safe { $bsSamplePhys.UnixBasedOsInfo | Format-ProbeDump }))
     }
 }
