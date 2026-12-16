@@ -30,11 +30,17 @@ foreach ($b in $sampleBlocks) {
     }
     Assert-True ($text -match '(?m)^-- .*GetImmutabilitySettings\(\)') "sample $t has a GetImmutabilitySettings() line"
 }
-# The repository's Options (OneBackupFilePerVm, the per-machine setting for new chains) under its
+# The repository's Options (Uncompress, the storage tier, the Vault edition) under its
 # own heading where the object has the property, and no heading where it doesn't.
 $withOptions = @($sampleBlocks | Where-Object { $_.Value -match ('(?m)^-- ' + [regex]::Escape($_.Groups[2].Value) + '\.Options\r?\n\s*\r?\nOneBackupFilePerVm\s*:') })
 Assert-True ($withOptions.Count -gt 0) 'a repository''s Options are dumped under their own heading'
 Assert-True (@($sampleBlocks | Where-Object { $_.Value -notmatch '(?m)^-- \S+\.Options\r?$' }).Count -gt 0) 'a repository without Options has no Options heading'
+# Object storage identifiers in a repository's Options are left out of every dump (13.2.0.193),
+# while its other settings, such as Uncompress, stay.
+foreach ($name in 'ClientId', 'ServicePoint', 'IamEndpoint', 'StsEndpoint', 'BucketName', 'ContainerName', 'FolderName', 'VaultId', 'VaultName') {
+    Assert-True ($run.Probe -notmatch "(?m)^\s*$name\s*:") "no $name property is dumped"
+}
+Assert-True (@($withOptions | Where-Object { $_.Value -match '(?m)^Uncompress\s*:' }).Count -gt 0) 'a repository''s Options keep Uncompress'
 
 # The shapes the mock world holds: a readable container, a container read through
 # CBackupRepository.Get (a capacity extent's repository has no GetContainer()), a dumped

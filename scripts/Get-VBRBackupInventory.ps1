@@ -183,15 +183,19 @@ function Get-Safe {
 
 # Lists every property of the piped objects for the probe file, minus properties that can
 # hold credentials or key material (a CNasBackup's Salt, 13.2.0.193), hardware or network
-# identifiers, or hypervisor detail (AuxData), so a probe file can be shared without them. Every probe dump goes through here; the rules check
-# rejects Format-List anywhere else in the collector.
+# identifiers, object storage identifiers (a repository's Options: its bucket, container,
+# folder, endpoints, Azure client Id and Vault Id and name, 13.2.0.193), or hypervisor detail
+# (AuxData), so a probe file can be shared without them. Every probe dump goes through here;
+# the rules check rejects Format-List anywhere else in the collector.
 function Format-ProbeDump {
     param([Parameter(ValueFromPipeline = $true)]$InputObject)
     begin { $items = New-Object System.Collections.Generic.List[object] }
     process { if ($null -ne $InputObject) { $items.Add($InputObject) } }
     end {
         $exclude = @('AuxData*', 'BiosUuid', 'Users', '*Password*', '*Cred*', '*Secret*', '*PrivateKey*',
-            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*', '*Sensitive*', '*Salt*')
+            '*Thumbprint*', '*Fingerprint*', '*Certificate*', '*SshKey*', '*MacAddress*', '*Sensitive*', '*Salt*',
+            'ClientId', 'ServicePoint', 'IamEndpoint', 'StsEndpoint', 'BucketName', 'ContainerName', 'FolderName',
+            'VaultId', 'VaultName')
         $items | Select-Object -Property * -ExcludeProperty $exclude -ErrorAction SilentlyContinue |
             Format-List | Out-String -Width 250
     }
@@ -2922,8 +2926,9 @@ Invoke-ProbeSection 'NAS samples' {
 # The raw objects behind the Repositories rows (S2, #79), so a run whose space, immutability, tier
 # policy, extent status or size limit columns look wrong can be read without a second run. One
 # repository per Type (cap 12), from standalone repositories, extents' repositories and archive
-# repositories: the repository, its Options (OneBackupFilePerVm) and GetImmutabilitySettings()
-# where the object has them, and its GetContainer() with CachedTotalSpace and CachedFreeSpace.
+# repositories: the repository, its Options (Uncompress, storage tier, Vault edition) and
+# GetImmutabilitySettings() where the object has them, and its GetContainer() with
+# CachedTotalSpace and CachedFreeSpace.
 # Then up to 4 SOBRs, each with its performance, capacity and archive extents and their
 # repositories, and Get-VBREPPermission's IsEncryptionEnabled only: never the permission's users,
 # type or key.
@@ -2969,7 +2974,7 @@ Invoke-ProbeSection 'Repository samples' {
         [void]$probe.AppendLine("==== Repository sample [Type] = $t  ($path, repository '$(Get-Safe { $r.Name })')")
         [void]$probe.AppendLine("-- $path")
         [void]$probe.AppendLine(($r | Format-ProbeDump))
-        # Options holds OneBackupFilePerVm, the per-machine setting for new chains (Chain Format).
+        # Options holds Uncompress, the storage tier and the Vault edition (Repository Space notes).
         Write-ProbeProperty "$path.Options" $r 'Options'
 
         # Get-VBRCapacityExtent's Repository has no GetContainer() (13.1.2.57): read the core
