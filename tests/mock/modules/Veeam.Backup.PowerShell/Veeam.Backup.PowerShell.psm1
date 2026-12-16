@@ -51,6 +51,8 @@ function Get-VBRLocalhost {
 function Get-VBRBackupRepository {
     [CmdletBinding()] param([switch]$ScaleOut, [string[]]$Name)
     Add-MockCall 'Get-VBRBackupRepository'
+    $form = if ($ScaleOut) { 'ScaleOut' } else { 'Plain' }
+    if ($global:MockVbr.RepositoriesThrow -eq $form) { throw "Mock: repositories ($form) could not be listed." }
     if ($ScaleOut) { Get-MockList 'ScaleOut' } else { Get-MockList 'Repositories' }
 }
 

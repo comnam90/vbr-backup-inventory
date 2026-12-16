@@ -86,6 +86,10 @@ $scenarios = @(
     @{ Name = 'BackupServer-Unreadable'; Asserts = @('BackupServer', 'BackupServerProbeSample') }
     # Job settings that block a Move (#32): values outside the BackupMethod mapping.
     @{ Name = 'Jobs-MoveUnmapped'; Asserts = @('JobsMoveUnmapped', 'Log') }
+    # A sample's top-level read throws (S1 #78, S2 #79): its probe section fails, the rest is written.
+    @{ Name = 'JobSample-Unreadable'; Asserts = @('ProbeSampleUnreadable') }
+    @{ Name = 'RepositorySample-Unreadable'; Asserts = @('ProbeSampleUnreadable') }
+    @{ Name = 'RepositorySample-ScaleOutUnreadable'; Asserts = @('ProbeSampleUnreadable') }
     # Job samples (S1, #78): the cap of 25 JobTypes. Adds jobs, so the Log job count doesn't apply.
     @{ Name = 'JobSampleCap'; Asserts = @('JobSample') }
     # Chain format edge cases (#39): mixed, format 2, unrecognised state, unreadable state.

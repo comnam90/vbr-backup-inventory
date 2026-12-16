@@ -2797,7 +2797,9 @@ foreach ($src in $jobSamples.Keys) {
 # policy and its periods, BackupTargetOptions raw (an Algorithm no lab has shown), Info, and on
 # copy jobs ScheduleOptions.OptionsContinuous. GetOptions().GenerationPolicy is default filler.
 Invoke-ProbeSection 'Job samples' {
-    $sjAll = @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() } | Where-Object { $null -ne $_ })
+    # Read without Get-Safe, so a GetAll() that throws fails this section rather than reading as
+    # no jobs.
+    $sjAll = @([Veeam.Backup.Core.CBackupJob]::GetAll() | Where-Object { $null -ne $_ })
     $sjByType = [ordered]@{}
     foreach ($sj in $sjAll) {
         $sjType = [string](Get-Safe { $sj.JobType })
@@ -2893,11 +2895,13 @@ Invoke-ProbeSection 'NAS samples' {
 # capacity and archive extents and their repositories, and Get-VBREPPermission's
 # IsEncryptionEnabled only: never the permission's users, type or key.
 Invoke-ProbeSection 'Repository sample (S2)' {
+    # Both repository lists are read without Get-Safe, so a read that throws fails this section
+    # rather than reading as no repositories.
     $repoCandidates = [System.Collections.Generic.List[object]]::new()
-    foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) {
+    foreach ($r in @(Get-VBRBackupRepository -WarningAction SilentlyContinue -ErrorAction Stop)) {
         if ($null -ne $r) { $repoCandidates.Add(@('Get-VBRBackupRepository', $r, 'Type')) }
     }
-    $s2Sobrs = @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+    $s2Sobrs = @(Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue -ErrorAction Stop | Where-Object { $null -ne $_ })
     foreach ($so in $s2Sobrs) {
         foreach ($e in @(Get-Safe { $so.Extent })) {
             $er = Get-Safe { $e.Repository }
