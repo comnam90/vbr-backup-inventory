@@ -36,7 +36,9 @@
       <OutputFolder>\Probe_<server>_<timestamp>.txt           diagnostic samples: raw dumps of
                                                               a few objects behind each output
                                                               file's rows, for checking the
-                                                              export by hand
+                                                              export by hand; also the open
+                                                              Application Backup Repository
+                                                              (ABR) investigation (#75)
       <OutputFolder>\Log_<server>_<timestamp>.txt             warnings and progress
 
     Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME), which VBR refuses to list
@@ -238,6 +240,15 @@ function Write-ProbeRead {
     [void]$probe.AppendLine($readHeading)
     [void]$probe.AppendLine((Get-Safe { $readValue | Format-ProbeDump }))
     return , $readValue
+}
+
+# Write-ProbeRead for one property, only where the object has it: a class without the property
+# writes nothing, while one that has it blank reads '<path>: none'. The parameter names are
+# unusual so they don't hide the caller's variables from the script block.
+function Write-ProbeProperty {
+    param([string]$PropertyPath, $PropertyOwner, [string]$PropertyName)
+    if (-not (Get-Safe { [bool]$PropertyOwner.PSObject.Properties[$PropertyName] })) { return }
+    $null = Write-ProbeRead $PropertyPath { $PropertyOwner.$PropertyName }
 }
 
 #region Connect
@@ -2775,8 +2786,8 @@ foreach ($tier in @('Capacity', 'Archive') + @($osPointSamples.Keys | Where-Obje
         [void]$probe.AppendLine(($tierSample.Points | Format-ProbeDump))
     }
 }
-# Raw backup objects, one per job type and link state: shows whether an explicit
-# imported/orphaned flag exists on this build. Then its GetPerVmState() object, which the dump
+# Raw backup objects, one per job type and link state, for reading a customer's Backups rows
+# against what VBR returned. Then its GetPerVmState() object, which the dump
 # doesn't show and PerVmStateRaw holds only as text, and its BackupPlatform, whose
 # IsVmbAPIPlatform the parent's JobLinkState and ChainFormat read (the dump prints it as a type
 # name; a child can read differently, so the child sample's doesn't stand in). Write-ProbeRead
@@ -2787,7 +2798,7 @@ foreach ($key in $backupSamples.Keys) {
     $null = Write-ProbeRead 'CBackup.GetPerVmState()' { $backupSamples[$key].GetPerVmState() }
     $null = Write-ProbeRead 'CBackup.BackupPlatform' { $backupSamples[$key].BackupPlatform }
 }
-# One job per source, to confirm which property holds the enabled state.
+# One raw job per source cmdlet, for reading a customer's Jobs rows against what VBR returned.
 foreach ($src in $jobSamples.Keys) {
     [void]$probe.AppendLine("==== Job sample from $src")
     [void]$probe.AppendLine(($jobSamples[$src] | Format-ProbeDump))
@@ -2810,8 +2821,7 @@ foreach ($src in $jobSamples.Keys) {
     # a copy job's StorageOptions (EncryptionEnabled), an agent job's SyntheticFullOptions and
     # CompactFullOptions (SyntheticFullEnabled, CompactFullEnabled). A blank one reads none.
     foreach ($optName in 'StorageOptions', 'SyntheticFullOptions', 'CompactFullOptions') {
-        if (-not (Get-Safe { [bool]$jobSamples[$src].PSObject.Properties[$optName] })) { continue }
-        $null = Write-ProbeRead "$src.$optName" { $jobSamples[$src].$optName }
+        Write-ProbeProperty "$src.$optName" $jobSamples[$src] $optName
     }
 }
 # Job samples (S1, #78): one raw CBackupJob per JobType (cap 25), so a Jobs row's retention, GFS,
@@ -2912,10 +2922,11 @@ Invoke-ProbeSection 'NAS samples' {
 # The raw objects behind the Repositories rows (S2, #79), so a run whose space, immutability, tier
 # policy, extent status or size limit columns look wrong can be read without a second run. One
 # repository per Type (cap 12), from standalone repositories, extents' repositories and archive
-# repositories: the repository, its Options (OneBackupFilePerVm) and GetImmutabilitySettings() where
-# the object has them, and its GetContainer() with CachedTotalSpace and CachedFreeSpace. Then up to 4 SOBRs, each with its performance,
-# capacity and archive extents and their repositories, and Get-VBREPPermission's
-# IsEncryptionEnabled only: never the permission's users, type or key.
+# repositories: the repository, its Options (OneBackupFilePerVm) and GetImmutabilitySettings()
+# where the object has them, and its GetContainer() with CachedTotalSpace and CachedFreeSpace.
+# Then up to 4 SOBRs, each with its performance, capacity and archive extents and their
+# repositories, and Get-VBREPPermission's IsEncryptionEnabled only: never the permission's users,
+# type or key.
 Invoke-ProbeSection 'Repository samples' {
     # Both repository lists are read without Get-Safe, so a read that throws fails this section
     # rather than reading as no repositories. Each candidate: the SDK path it was read from, the
@@ -2959,7 +2970,7 @@ Invoke-ProbeSection 'Repository samples' {
         [void]$probe.AppendLine("-- $path")
         [void]$probe.AppendLine(($r | Format-ProbeDump))
         # Options holds OneBackupFilePerVm, the per-machine setting for new chains (Chain Format).
-        if (Get-Safe { [bool]$r.PSObject.Properties['Options'] }) { $null = Write-ProbeRead "$path.Options" { $r.Options } }
+        Write-ProbeProperty "$path.Options" $r 'Options'
 
         # Get-VBRCapacityExtent's Repository has no GetContainer() (13.1.2.57): read the core
         # object CBackupRepository.Get returns for its Id, as the Repositories rows do.

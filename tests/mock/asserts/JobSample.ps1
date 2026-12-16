@@ -2,7 +2,8 @@
 # capped at 25, each with its option tree dumped under '-- <path>' headings, so a Jobs row's
 # retention, GFS, backup method or copy mode can be checked against what VBR returned. Shape
 # only: the mock echoes its own values back. Also the typed "Job sample from <cmdlet>" dumps,
-# which expand GFSOptions, StorageOptions, SyntheticFullOptions and CompactFullOptions. Runs inside tests/Test-Collector.ps1 with $run and $sc.
+# which expand GFSOptions, StorageOptions, SyntheticFullOptions and CompactFullOptions. Runs
+# inside tests/Test-Collector.ps1 with $run and $sc.
 
 $jobSampleText = [regex]::Match($run.Probe, '(?s)==== Job samples: .*?(?=\r?\n==== (?!Job sample \[)|\z)').Value
 Assert-True ($jobSampleText -ne '') 'the probe has a job samples part'
