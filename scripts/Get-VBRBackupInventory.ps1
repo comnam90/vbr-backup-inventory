@@ -209,6 +209,12 @@ function Invoke-ProbeSection {
     Write-Log ("Probe section '{0}' took {1:N1}s." -f $Name, ((Get-Date) - $started).TotalSeconds)
 }
 
+# A count with its noun, plural unless the count is 1: '1 hidden job', '2 hidden jobs'.
+function Format-Count {
+    param([int]$Count, [string]$Noun)
+    if ($Count -eq 1) { "$Count $Noun" } else { "$Count ${Noun}s" }
+}
+
 # Reads one SDK value for the probe file and writes it under its own '-- <path>' heading: the
 # value dumped, '<path>: none', or '<path> threw: <message>', so a read that fails or finds
 # nothing is named rather than left out. -FirstOfList dumps the first item of a list read, under
@@ -2064,6 +2070,9 @@ $backupHeader = @(
 )
 # OwnJobId -> its job's ParentJobId ($null when unreadable), read once per Id (OwnParentJobId).
 $ownParentJobIdCache = @{}
+# OwnJobId -> the hidden job CBackupJob.Get returned for it ($null when it returned nothing or
+# threw), from the same read, so the probe's hidden jobs section doesn't read each one again.
+$hiddenJobById = @{}
 foreach ($bkId in @($bkById.Keys)) {
     $bk = $bkById[$bkId]
     if (-not $contextByBackupId.ContainsKey($bkId) -or $null -eq $contextByBackupId[$bkId]) { $contextByBackupId[$bkId] = Resolve-BackupContext $bk }
@@ -2200,6 +2209,7 @@ foreach ($bkId in @($bkById.Keys)) {
     if ($bkRow.OwnJobId -and -not $jobById.ContainsKey($bkRow.OwnJobId)) {
         if (-not $ownParentJobIdCache.ContainsKey($bkRow.OwnJobId)) {
             $ownWorker = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$bkRow.OwnJobId) }
+            $hiddenJobById[$bkRow.OwnJobId] = $ownWorker
             $ownParent = if ($null -ne $ownWorker) { Get-Safe { $v = $ownWorker.ParentJobId; if ($null -ne $v) { [string]$v } else { $null } } } else { $null }
             # Only a listed job: a ParentJobId that names no Jobs_*.csv row joins nothing.
             $ownParentJobIdCache[$bkRow.OwnJobId] = if ($ownParent -and $jobById.ContainsKey($ownParent)) { $ownParent } else { $null }
@@ -3811,26 +3821,26 @@ Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
     # Every one is counted, and the jobs CBackupJob.Get returns are counted by JobType; the first of
     # each JobType, by Id, is dumped with the OwnParentJobId it gave, so a new kind of hidden job can
     # be read from the zip without many dumps of one kind. Ids Get finds nothing for are counted, and
-    # the first is named.
-    $hiddenIds = @($ownParentJobIdCache.Keys | Sort-Object)
+    # the first is named. The jobs are the ones the OwnParentJobId fill read ($hiddenJobById).
+    $hiddenIds = @($hiddenJobById.Keys | Sort-Object)
     [void]$probe.AppendLine("==== Hidden jobs (OwnJobId not in Jobs): $($hiddenIds.Count)")
     $hiddenByType = [ordered]@{}
     $hiddenMissing = [System.Collections.Generic.List[string]]::new()
     foreach ($hid in $hiddenIds) {
-        $hjob = Get-Safe { [Veeam.Backup.Core.CBackupJob]::Get([guid]$hid) }
+        $hjob = $hiddenJobById[$hid]
         if ($null -eq $hjob) { $hiddenMissing.Add([string]$hid); continue }
         $htype = Get-Safe { [string]$hjob.JobType }
         if (-not $htype) { $htype = '(unreadable)' }
-        if (-not $hiddenByType.Contains($htype)) { $hiddenByType[$htype] = @{ Id = $hid; Job = $hjob; N = 0 } }
-        $hiddenByType[$htype].N++
+        if (-not $hiddenByType.Contains($htype)) { $hiddenByType[$htype] = [pscustomobject]@{ Id = $hid; Job = $hjob; Count = 0 } }
+        $hiddenByType[$htype].Count++
     }
     if ($hiddenMissing.Count -gt 0) {
-        [void]$probe.AppendLine("-- CBackupJob.Get returned nothing for $($hiddenMissing.Count) hidden jobs")
+        [void]$probe.AppendLine("-- CBackupJob.Get returned nothing for $(Format-Count $hiddenMissing.Count 'hidden job')")
         [void]$probe.AppendLine("-- CBackupJob.Get($($hiddenMissing[0])): none")
     }
     foreach ($htype in $hiddenByType.Keys) {
         $first = $hiddenByType[$htype]
-        [void]$probe.AppendLine("-- JobType ${htype}: $($first.N) hidden jobs")
+        [void]$probe.AppendLine("-- JobType ${htype}: $(Format-Count $first.Count 'hidden job')")
         $hparent = $ownParentJobIdCache[$first.Id]
         $hjob = $first.Job
         [void]$probe.AppendLine("-- CBackupJob.Get($($first.Id))  (OwnParentJobId $(if ($hparent) { $hparent } else { '(empty)' }), $(Get-Safe { $hjob.GetType().FullName }))")
@@ -3916,8 +3926,7 @@ Invoke-ProbeSection 'Child backup samples' {
             }
             continue
         }
-        $noun = if ($kids.Count -eq 1) { 'child backup' } else { 'child backups' }
-        [void]$probe.AppendLine("==== Child backup sample [JobType|JobLinkState] = $key  (parent '$parentName', $($kids.Count) $noun)")
+        [void]$probe.AppendLine("==== Child backup sample [JobType|JobLinkState] = $key  (parent '$parentName', $(Format-Count $kids.Count 'child backup'))")
         $child = $kids[0]
         [void]$probe.AppendLine("-- $childBackupsPath[0]")
         [void]$probe.AppendLine(($child | Format-ProbeDump))
@@ -3933,8 +3942,7 @@ Invoke-ProbeSection 'Locked backup sample' {
     if ($lockedAll.Count -eq 0) {
         [void]$probe.AppendLine('==== Locked backup sample: Get-VBREncryptedBackup returned 0 locked backups, none to dump')
     } else {
-        $lockedNoun = if ($lockedAll.Count -eq 1) { 'locked backup' } else { 'locked backups' }
-        [void]$probe.AppendLine("==== Locked backup sample: Get-VBREncryptedBackup returned $($lockedAll.Count) $lockedNoun")
+        [void]$probe.AppendLine("==== Locked backup sample: Get-VBREncryptedBackup returned $(Format-Count $lockedAll.Count 'locked backup')")
         [void]$probe.AppendLine('-- Get-VBREncryptedBackup[0]')
         [void]$probe.AppendLine(($lockedAll[0] | Format-ProbeDump))
     }

@@ -77,7 +77,7 @@ namespace Veeam.Backup.Core
         // Returns null when no job has this Id, like the SDK does for a deleted job.
         public static object Get(Guid id)
         {
-            MockVbr.Store.Calls.Add("CBackupJob::Get");
+            MockVbr.Store.Calls.Add("CBackupJob::Get " + id.ToString().ToLowerInvariant());
             if (MockVbr.Store.JobGetThrows.Contains(id.ToString().ToLowerInvariant())) { throw new InvalidOperationException("mock: job could not be read " + id.ToString()); }
             object job;
             return MockVbr.Store.JobById.TryGetValue(id.ToString().ToLowerInvariant(), out job) ? job : null;

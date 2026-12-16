@@ -116,3 +116,10 @@ Assert-True ($run.Probe -match 'IsChildWorkerJob') 'probe dumps the hidden job o
 Assert-True ($run.Probe -match "-- CBackupJob\.Get\($($ids.JobHiddenOther)\)  \(OwnParentJobId ") 'probe dumps the first hidden job of a JobType'
 Assert-True ($run.Probe -notmatch "-- CBackupJob\.Get\($($ids.JobHiddenAgent)\)") 'probe skips a second hidden job of the same JobType'
 Assert-True ($run.Probe -match '-- JobType EndpointBackup: 2 hidden jobs') 'probe counts the hidden jobs of a JobType'
+Assert-True ($run.Probe -match '(?m)^-- JobType SimpleBackupCopyWorker: 1 hidden job\r?$') 'probe counts a lone hidden job of a JobType in the singular'
+# The section reuses the job the OwnParentJobId fill fetched: each hidden job is read once by Id.
+# (The default world's deleted job is left out: other probe sections read its Id too.)
+foreach ($hiddenId in @($ids.JobPxCopyVm1, $ids.JobPxCopyVm2, $ids.JobHiddenOther, $ids.JobHiddenAgent)) {
+    $gets = @($run.Calls | Where-Object { $_ -eq "CBackupJob::Get $($hiddenId.ToLowerInvariant())" }).Count
+    Assert-Equal 1 $gets "hidden job $hiddenId is read by CBackupJob.Get once"
+}
