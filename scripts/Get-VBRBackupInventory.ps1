@@ -1276,8 +1276,7 @@ function Get-ChildBackupMap {
 # or the content is held externally (even when the SOBR or its capacity extent couldn't be
 # resolved). Stats.BackupSize is the size of the file, Stats.DataSize the data read before
 # compression and dedupe. A flag or size that can't be read is $null, never False or 0.
-# Shadow is the last shadow storage tried (for the encryption probe); CapacityExtent the name
-# of the capacity extent holding the shadow copy.
+# CapacityExtent is the name of the capacity extent holding the shadow copy.
 function Get-StorageFileFacts {
     param($Storage, $CapExtents)
     $f = @{
@@ -1285,15 +1284,14 @@ function Get-StorageFileFacts {
         OnCapacityTier    = $false
         OnArchiveTier     = Get-SafeBool $Storage 'IsContentFrozen'
         CapacityExtent    = $null
-        Shadow            = $null
         BackupSizeBytes   = Get-Safe { ConvertTo-NullableInt64 $Storage.Stats.BackupSize }
         DataSizeBytes     = Get-Safe { ConvertTo-NullableInt64 $Storage.Stats.DataSize }
     }
     if ($null -ne $Storage) {
         foreach ($ct in @($CapExtents)) {
             if ($null -eq $ct) { continue }
-            $f.Shadow = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($Storage.Id, $ct.Id) }
-            if ($f.Shadow -and (Get-Safe { $f.Shadow.IsContentExternal })) {
+            $shadow = Get-Safe { [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($Storage.Id, $ct.Id) }
+            if ($shadow -and (Get-Safe { $shadow.IsContentExternal })) {
                 $f.OnCapacityTier = $true
                 $f.CapacityExtent = Get-Safe { $ct.Repository.Name }
                 break
@@ -1384,9 +1382,6 @@ $pointBackupsById = [ordered]@{}
 # their own value, and their parent reads Yes when at least one child was read, else Error.
 $pointsReadById = @{}
 $backupSamples = @{}   # JobType|JobLinkState -> backup object, dumped to the probe file
-# Collection-gap probes (wayfinder map, issue #3). Probe file only, no CSV columns yet.
-$pluginBackups = [System.Collections.Generic.List[object]]::new()   # backups whose points the cmdlet refuses (#10)
-$encSamples = @{}   # BackupId -> oldest/newest point and storage, for the encryption probe (#6)
 
 # Restore points of tape-held backups and the tape exclusion count (logged below).
 $tapePointsSkipped = 0
@@ -1416,7 +1411,6 @@ function Read-BackupPoints {
         $refusedMessage = [string]$_.Exception.Message
     }
     if ($null -ne $refusedMessage) {
-        if ($refusedMessage -match 'enterprise application plug-in') { $pluginBackups.Add($backup) }
 
         # Hypervisor plug-in backups (AHV, Proxmox, HPE Morpheus VME; JobType VmbApiPolicyTempJob)
         # are refused like application plug-ins, with the same message, but each per-VM child
@@ -1606,7 +1600,6 @@ foreach ($pair in $pointPairs) {
     $onArchive  = if ($null -ne $facts.OnArchiveTier) { $facts.OnArchiveTier } else { Get-Safe { [bool]$storage.IsContentFrozen } }
     $onCapacity = $facts.OnCapacityTier
     $capName    = $facts.CapacityExtent
-    $shadow     = $facts.Shadow   # fresh per point, so the encryption probe never sees a stale shadow
     $sizeBytes  = if ($null -ne $facts.BackupSizeBytes) { $facts.BackupSizeBytes } else { Get-Safe { [int64]$storage.Stats.BackupSize } }
     $dataBytes  = if ($null -ne $facts.DataSizeBytes) { $facts.DataSizeBytes } else { Get-Safe { [int64]$storage.Stats.DataSize } }
 
@@ -1699,29 +1692,6 @@ foreach ($pair in $pointPairs) {
     if (-not $probeSamples.ContainsKey($probeKey) -and $probeSamples.Count -lt 16) {
         $probeSamples[$probeKey] = @{ Rp = $rp; Storage = $storage; Backup = $ctx.BackupName }
     }
-
-    # Encryption probe (#6): oldest and newest point of up to 60 backups, with the
-    # capacity-tier shadow storage if found, so a backup encrypted partway shows both states.
-    # Guarded: probe capture must never stop the restore-point collection.
-    try {
-        # Keyed on the point's own backup: Get-VBRRestorePoint -Backup can return other
-        # backups' points, which made one backup look partly encrypted in a lab run.
-        $encKey = if ($pointBackupId) { $pointBackupId } else { $ctx.BackupId }
-        $encWhen = Get-Safe { $rp.CreationTimeUtc }
-        $encShadow = if ($onCapacity) { $shadow } else { $null }
-        $encItem = @{ Rp = $rp; Storage = $storage; Shadow = $encShadow; When = $encWhen }
-        if (-not $encKey -or $null -eq $own) {
-            # No own backup to sample.
-        } elseif (-not $encSamples.ContainsKey($encKey)) {
-            if ($encSamples.Count -lt 60) {
-                $encSamples[$encKey] = @{ Backup = $own; Oldest = $encItem; Newest = $encItem }
-            }
-        } else {
-            $e = $encSamples[$encKey]
-            if ($encWhen -and $e.Oldest.When -and $encWhen -lt $e.Oldest.When) { $e.Oldest = $encItem }
-            if ($encWhen -and $e.Newest.When -and $encWhen -gt $e.Newest.When) { $e.Newest = $encItem }
-        }
-    } catch {}
 }
 
 Write-Progress -Activity 'Collecting restore points' -Completed
@@ -3092,92 +3062,6 @@ Invoke-ProbeSection 'Retention: orphaned and imported backups (#5)' {
         }
     }
 }
-Invoke-ProbeSection 'Encryption (#6)' {
-    # ---- Encryption probe (#6): list every member whose name suggests encryption, on the
-    # objects that could carry it. Property values are read; methods are only named.
-    $encPattern = 'Encrypt|Crypt|KeySet|Kms|Key'
-    $encNested  = @('Info', 'Options', 'Stats', 'BackupStorageOptions', 'StorageOptions', 'EncryptionOptions')
-    $encDump = {
-        param($Object, [string]$Label, [int]$Depth)
-        if ($null -eq $Object) { [void]$probe.AppendLine("  $Label = <null>"); return }
-        $typeName = Get-Safe { $Object.GetType().FullName }
-        [void]$probe.AppendLine("  $Label [$typeName]")
-        $members = @(Get-Safe { Get-Member -InputObject $Object -MemberType Properties })
-        foreach ($m in $members) {
-            $n = $m.Name
-            if ($n -match $encPattern) {
-                $v = Get-Safe { $Object.$n }
-                [void]$probe.AppendLine("    $n = $v")
-            }
-        }
-        $methods = @(Get-Safe { Get-Member -InputObject $Object -MemberType Method } |
-            Where-Object { $_.Name -match $encPattern } | ForEach-Object { $_.Name } | Select-Object -Unique)
-        if ($methods.Count -gt 0) { [void]$probe.AppendLine("    methods (not called): $($methods -join ', ')") }
-        if ($Depth -gt 0) {
-            foreach ($m in $members) {
-                if ($encNested -contains $m.Name) {
-                    $n = $m.Name
-                    & $encDump (Get-Safe { $Object.$n }) "$Label.$n" ($Depth - 1)
-                }
-            }
-        }
-    }
-
-    [void]$probe.AppendLine("==== Encryption probe: $($encSamples.Count) backups sampled")
-    foreach ($k in $encSamples.Keys) {
-        $e = $encSamples[$k]
-        [void]$probe.AppendLine("== Backup '$($e.Backup.Name)' [$k] JobId=$(Get-Safe { $e.Backup.JobId })")
-        & $encDump $e.Backup 'Backup' 1
-        foreach ($which in 'Oldest', 'Newest') {
-            $it = $e[$which]
-            [void]$probe.AppendLine("  -- $which point $(ConvertTo-UtcString $it.When)")
-            & $encDump $it.Rp "$which.Rp" 1
-            & $encDump $it.Storage "$which.Storage" 1
-            if ($it.Shadow) { & $encDump $it.Shadow "$which.ShadowStorage" 1 }
-        }
-    }
-
-    # Job-level settings (hint only): one entry per sampled job source.
-    foreach ($src in $jobSamples.Keys) {
-        [void]$probe.AppendLine("== Encryption on job sample from $src")
-        & $encDump $jobSamples[$src] 'Job' 1
-    }
-    # Every CBackupJob's storage encryption flags, so lab jobs can be told apart.
-    foreach ($j in @(Get-Safe { [Veeam.Backup.Core.CBackupJob]::GetAll() })) {
-        $o = Get-Safe { $j.BackupStorageOptions }
-        [void]$probe.AppendLine(("  JOB {0} [{1}] StorageEncryptionEnabled={2} UseSpecificStorageEncryption={3}" -f
-            $j.Name, $j.Id, (Get-Safe { $o.StorageEncryptionEnabled }), (Get-Safe { $o.UseSpecificStorageEncryption })))
-    }
-
-    # Unstructured backups carry a documented IsEncrypted.
-    foreach ($ub in @(Get-Safe { Get-VBRUnstructuredBackup -WarningAction SilentlyContinue } | Select-Object -First 10)) {
-        [void]$probe.AppendLine(("  UNSTRUCTURED {0} [{1}] IsEncrypted={2}" -f $ub.Name, $ub.Id, (Get-Safe { $ub.IsEncrypted })))
-    }
-
-    # SOBR tier encryption and repository options.
-    foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
-        [void]$probe.AppendLine(("  SOBR {0} EncryptionEnabled={1} ArchiveTierEncryptionEnabled={2}" -f
-            $sobr.Name, (Get-Safe { $sobr.EncryptionEnabled }), (Get-Safe { $sobr.ArchiveTierEncryptionEnabled })))
-        & $encDump $sobr 'Sobr' 0
-    }
-    foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue } | Select-Object -First 5)) {
-        [void]$probe.AppendLine("  REPO $($r.Name) Options.EpEncryptionEnabled=$(Get-Safe { $r.Options.EpEncryptionEnabled })")
-    }
-
-    # What Get-VBREncryptedBackup returns on a normal server (expected: imported, locked backups only).
-    $encImported = @(Get-Safe { Get-VBREncryptedBackup -WarningAction SilentlyContinue })
-    [void]$probe.AppendLine("==== Get-VBREncryptedBackup : $($encImported.Count) backups")
-    foreach ($x in ($encImported | Select-Object -First 5)) { [void]$probe.AppendLine("  $(Get-Safe { $x.Path })") }
-    # Which fields a locked backup gives (#22, #43): type, every property, and every member, of the
-    # first two. Backups_*.csv fills only PointsRead/BackupIsImported/RetentionSource until known.
-    foreach ($x in ($encImported | Select-Object -First 2)) {
-        [void]$probe.AppendLine("-- Locked backup type $(Get-Safe { $x.GetType().FullName })")
-        [void]$probe.AppendLine((Get-Safe { $x | Format-ProbeDump }))
-        foreach ($m in @(Get-Safe { $x | Get-Member })) {
-            [void]$probe.AppendLine(('   {0} {1}' -f $m.MemberType, $m.Definition))
-        }
-    }
-}
 Invoke-ProbeSection 'Chain format (#7)' {
     # Chain format candidates (ticket #7). One sample per JobType, IsTruePerVmContainer value
     # and child-count bucket (0, 1, 2+), so each format seen in the lab shows up once. Dumps the
@@ -3223,173 +3107,6 @@ Invoke-ProbeSection 'Chain format (#7)' {
     foreach ($s in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
         [void]$probe.AppendLine(('==== SOBR chain flags: Id={0} UsePerVMBackupFiles={1}' -f (Get-Safe { $s.Id }), (Get-Safe { $s.UsePerVMBackupFiles })))
     }
-}
-Invoke-ProbeSection 'Scale-out tier settings (#8)' {
-    # --- SOBR tier settings (issue #8). Paste inside #region Probe dump. ---
-    # Raw SOBR objects, plus a presence check per candidate name. A missing property and a
-    # null value look the same under Select-Object, and that difference matters on v12.
-    $sobrTierNames = @(
-        'PolicyType', 'EnableCapacityTier', 'CapacityExtent', 'CapacityTierCopyPolicyEnabled',
-        'CapacityTierMovePolicyEnabled', 'OperationalRestorePeriod', 'OverridePolicyEnabled',
-        'OverrideSpaceThreshold', 'OffloadWindowOptions', 'EncryptionEnabled',
-        'PluginBackupsOffloadEnabled', 'CopyAllPluginBackupsEnabled', 'CopyAllMachineBackupsEnabled',
-        'ArchiveTierEnabled', 'ArchiveExtent', 'ArchivePeriod', 'CostOptimizedArchiveEnabled',
-        'ArchiveFullBackupModeEnabled', 'ArchiveTierEncryptionEnabled',
-        'ArchiveTierCopyPolicyEnabled', 'ArchiveTierMovePolicyEnabled'   # last two: inferred names
-    )
-    foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
-        if ($null -eq $sobr) { continue }
-        [void]$probe.AppendLine("==== SOBR '$($sobr.Name)' ($($sobr.GetType().FullName))")
-        [void]$probe.AppendLine(($sobr | Format-ProbeDump))
-        foreach ($n in $sobrTierNames) {
-            $p = $sobr.PSObject.Properties[$n]
-            if ($null -eq $p) { [void]$probe.AppendLine("  [absent] $n"); continue }
-            $v = Get-Safe { $p.Value }
-            $t = if ($null -ne $v) { $v.GetType().FullName } else { 'null' }
-            [void]$probe.AppendLine(("  [present] {0} = {1}  ({2})" -f $n, $v, $t))
-        }
-        # Every property whose name mentions a tier, archive, offload or immutability, so names
-        # neither source knows still show up.
-        $extra = @($sobr.PSObject.Properties | Where-Object { $_.Name -match 'Archive|Capacity|Offload|Immut|Tier|Period|Window' } | ForEach-Object { $_.Name })
-        [void]$probe.AppendLine('  Tier-related property names: ' + ($extra -join ', '))
-        # Nested objects only show their type name in a probe dump, so expand them.
-        foreach ($n in 'CapacityExtent', 'ArchiveExtent', 'OffloadWindowOptions') {
-            $nested = Get-Safe { $sobr.$n }
-            if ($null -ne $nested) {
-                [void]$probe.AppendLine("  -- $n")
-                [void]$probe.AppendLine((@($nested) | Format-ProbeDump))
-            }
-        }
-    }
-}
-Invoke-ProbeSection 'Tier immutability and extent types (#8)' {
-    # --- Tier immutability and extent types (issue #8). Paste inside #region Probe dump. ---
-    $immutNames = @('Type', 'ArchiveType', 'BackupImmutabilityEnabled', 'EnableBackupImmutability',
-                    'ImmutabilityPeriod', 'ImmutabilityMode', 'ImmutabilityEnabled')
-    function Add-ProbePresence {
-        param($Object, [string[]]$Names)
-        foreach ($n in $Names) {
-            $p = $Object.PSObject.Properties[$n]
-            if ($null -eq $p) { [void]$probe.AppendLine("  [absent] $n"); continue }
-            $v = Get-Safe { $p.Value }
-            [void]$probe.AppendLine(("  [present] {0} = {1}" -f $n, $v))
-        }
-    }
-    foreach ($sobr in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
-        if ($null -eq $sobr) { continue }
-        $sobrId = [string]$sobr.Id
-        # Does standalone encryption read on a SOBR (#35)? Only IsEncryptionEnabled is printed:
-        # never the permission's users, type or key.
-        $sobrPermErr = $null
-        $sobrPerm = try { @(Get-VBREPPermission -Repository $sobr -WarningAction SilentlyContinue)[0] } catch { $sobrPermErr = $_.Exception.Message; $null }
-        [void]$probe.AppendLine(("==== SOBR '{0}': Get-VBREPPermission IsEncryptionEnabled={1} error={2}" -f (Get-Safe { $sobr.Name }), (Get-Safe { $sobrPerm.IsEncryptionEnabled }), $sobrPermErr))
-        foreach ($ext in @(Get-Safe { $sobr.Extent })) {
-            if ($null -eq $ext) { continue }
-            $r = Get-Safe { $ext.Repository }
-            [void]$probe.AppendLine("==== Performance extent of '$($sobr.Name)': repository type $(Get-Safe { $r.GetType().FullName })")
-            [void]$probe.AppendLine(($ext | Format-ProbeDump))
-            Add-ProbePresence $r $immutNames
-            # Getter only; dumps every field, so the period's property name shows up.
-            $imm = Get-Safe { $r.GetImmutabilitySettings() }
-            [void]$probe.AppendLine('  -- GetImmutabilitySettings()')
-            [void]$probe.AppendLine(($imm | Format-ProbeDump))
-        }
-        foreach ($c in @($capacityExtentsBySobr[$sobrId])) {
-            if ($null -eq $c) { continue }
-            [void]$probe.AppendLine("==== Capacity extent of '$($sobr.Name)': Status=$(Get-Safe { $c.Status }) repository type $(Get-Safe { $c.Repository.GetType().FullName })")
-            [void]$probe.AppendLine(($c.Repository | Format-ProbeDump))
-            Add-ProbePresence $c.Repository $immutNames
-        }
-        foreach ($a in @($archiveExtentsBySobr[$sobrId])) {
-            if ($null -eq $a) { continue }
-            [void]$probe.AppendLine("==== Archive extent of '$($sobr.Name)': Status=$(Get-Safe { $a.Status }) repository type $(Get-Safe { $a.Repository.GetType().FullName })")
-            [void]$probe.AppendLine(($a.Repository | Format-ProbeDump))
-            Add-ProbePresence $a.Repository $immutNames
-        }
-    }
-}
-Invoke-ProbeSection 'Plug-in backups (#10)' {
-    # Plug-in backups (AHV, Proxmox, Morpheus): what can be read when Get-VBRRestorePoint
-    # refuses the backup. Research: docs/research/plugin-backups.md (ticket #10).
-    $listedBackupIds = @{}
-    foreach ($b in $backups) { $bid = Get-Safe { [string]$b.Id }; if ($bid) { $listedBackupIds[$bid] = $true } }
-    [void]$probe.AppendLine("==== Plug-in backups refused by Get-VBRRestorePoint: $($pluginBackups.Count)")
-    # One sample per backup type, so a plug-in copy isn't crowded out by several SQL backups.
-    $pluginByType = [ordered]@{}
-    foreach ($x in $pluginBackups) { $ptype = [string](Get-Safe { [string]$x.JobType }); if (-not $pluginByType.Contains($ptype)) { $pluginByType[$ptype] = $x } }
-    foreach ($pb in @($pluginByType.Values | Select-Object -First 8)) {
-        [void]$probe.AppendLine("==== Plug-in backup [$(Get-Safe { [string]$pb.Id })]")
-        [void]$probe.AppendLine(('TypeToString={0} | JobType={1} | IsChildBackup={2} | JobId={3} | RepositoryId={4}' -f `
-            (Get-Safe { [string]$pb.TypeToString }), (Get-Safe { [string]$pb.JobType }), (Get-Safe { [string]$pb.IsChildBackup }),
-            (Get-Safe { [string]$pb.JobId }), (Get-Safe { [string]$pb.RepositoryId })))
-        [void]$probe.AppendLine(($pb | Format-ProbeDump))
-
-        # 1. Child backups (forum workaround, F1), and whether Get-VBRBackup already lists them.
-        $all = @()
-        try { $all = @($pb.GetAllChildBackupsIncludingThis() | Where-Object { $null -ne $_ }) }
-        catch { [void]$probe.AppendLine("GetAllChildBackupsIncludingThis threw: $($_.Exception.Message)") }
-        $found = @(Get-Safe { $pb.FindChildBackups() } | Where-Object { $null -ne $_ })
-        # IsChildBackup can read False on a real child, so take everything but the backup itself.
-        $pbId = Get-Safe { [string]$pb.Id }
-        $children = @(@($all) + @($found) | Where-Object { (Get-Safe { [string]$_.Id }) -ne $pbId } | Sort-Object -Property Id -Unique)
-        [void]$probe.AppendLine(('-- GetAllChildBackupsIncludingThis={0} Children={1} FindChildBackups={2}' -f $all.Count, $children.Count, $found.Count))
-        foreach ($c in @($children | Select-Object -First 2)) {
-            $cid = Get-Safe { [string]$c.Id }
-            [void]$probe.AppendLine(('-- Child [{0}] listed by Get-VBRBackup={1} RepositoryId={2}' -f $cid, $listedBackupIds.ContainsKey([string]$cid), (Get-Safe { [string]$c.RepositoryId })))
-            try {
-                $cp = @(Get-VBRRestorePoint -Backup $c -WarningAction SilentlyContinue | Where-Object { $null -ne $_ })
-                [void]$probe.AppendLine("   Get-VBRRestorePoint -Backup <child>: $($cp.Count) points")
-                if ($cp.Count -gt 0) {
-                    [void]$probe.AppendLine((Get-Safe { $cp[0] | Format-ProbeDump }))
-                    $cs = Get-Safe { $cp[0].GetStorage() }
-                    [void]$probe.AppendLine('   -- Storage of first child point')
-                    [void]$probe.AppendLine(($cs | Format-ProbeDump))
-                    [void]$probe.AppendLine(('   Stats: BackupSize={0} DataSize={1}' -f (Get-Safe { [string]$cs.Stats.BackupSize }), (Get-Safe { [string]$cs.Stats.DataSize })))
-                }
-            } catch {
-                [void]$probe.AppendLine("   Get-VBRRestorePoint -Backup <child> threw: $($_.Exception.Message)")
-            }
-        }
-
-        # 2. Storages without restore points (F2): counts, size and tier flags.
-        $storageSets = [ordered]@{
-            'GetAllChildrenStorages' = @(Get-Safe { $pb.GetAllChildrenStorages() } | Where-Object { $null -ne $_ })
-            'GetAllStorages'         = @(Get-Safe { $pb.GetAllStorages() } | Where-Object { $null -ne $_ })
-        }
-        foreach ($name in $storageSets.Keys) {
-            $set = $storageSets[$name]
-            $ids = @($set | ForEach-Object { Get-Safe { [string]$_.Id } } | Where-Object { $_ } | Select-Object -Unique)
-            $sum = ($set | ForEach-Object { Get-Safe { [int64]$_.Stats.BackupSize } } | Measure-Object -Sum).Sum
-            [void]$probe.AppendLine(('-- {0}: {1} storages, {2} distinct Id, BackupSize sum={3}, Internal={4} External={5} Frozen={6}' -f $name, $set.Count, $ids.Count, $sum,
-                @($set | Where-Object { Get-Safe { $_.IsContentInternal } }).Count,
-                @($set | Where-Object { Get-Safe { $_.IsContentExternal } }).Count,
-                @($set | Where-Object { Get-Safe { $_.IsContentFrozen } }).Count))
-            if ($set.Count -gt 0) { [void]$probe.AppendLine(($set[0] | Format-ProbeDump)) }
-        }
-
-        # 3. Latest point per workload (V4), if the plug-in check doesn't apply here.
-        $oibs = $null
-        try { $oibs = @($pb.GetLastOibs($true)) } catch {
-            try { $oibs = @($pb.GetLastOibs()) } catch { [void]$probe.AppendLine("GetLastOibs threw: $($_.Exception.Message)") }
-        }
-        $oibs = @($oibs | Where-Object { $null -ne $_ })
-        [void]$probe.AppendLine(('-- GetLastOibs: {0} points, {1} distinct ObjectId' -f $oibs.Count, @($oibs | ForEach-Object { Get-Safe { [string]$_.ObjectId } } | Select-Object -Unique).Count))
-        if ($oibs.Count -gt 0) { [void]$probe.AppendLine((Get-Safe { $oibs[0] | Format-ProbeDump })) }
-
-        # 4. Job and retention (V3, V5). GetJob throws on an orphaned backup.
-        try {
-            $pj = $pb.GetJob()
-            [void]$probe.AppendLine(('-- GetJob: Id={0} JobType={1} TypeToString={2}' -f (Get-Safe { [string]$pj.Id }), (Get-Safe { [string]$pj.JobType }), (Get-Safe { [string]$pj.TypeToString })))
-            [void]$probe.AppendLine('   -- BackupStorageOptions')
-            [void]$probe.AppendLine((Get-Safe { $pj.BackupStorageOptions | Format-ProbeDump }))
-            [void]$probe.AppendLine('   -- Options')
-            [void]$probe.AppendLine((Get-Safe { $pj.Options | Format-ProbeDump }))
-        } catch {
-            [void]$probe.AppendLine("-- GetJob threw: $($_.Exception.Message)")
-        }
-    }
-    # Capacity/archive points that matched no main-CSV row: plug-in points may show up here.
-    [void]$probe.AppendLine(('==== ObjectStorageRestorePoints with no matched row: {0} of {1}' -f @($osRows | Where-Object { -not $_.MatchedRestorePointId }).Count, $osRows.Count))
 }
 Invoke-ProbeSection 'Vault move and copy facts (#11)' {
     # ---- Vault move/copy eligibility probe (ticket #11). Read-only. ----
@@ -3525,17 +3242,6 @@ $probeObjectDump = {
     param($Value)
     if ($null -eq $Value -or $Value -is [string] -or $Value -is [System.ValueType]) { return }
     [void]$probe.AppendLine((Get-Safe { @($Value) | Select-Object -First 3 | Format-ProbeDump }))
-}
-
-Invoke-ProbeSection 'Encryption methods (#22)' {
-    [void]$probe.AppendLine("==== Encryption methods on $($encSamples.Count) sampled backups")
-    foreach ($k in $encSamples.Keys) {
-        $eb = $encSamples[$k].Backup
-        $line = 'EncryptionState={0} | IsBackupWithEncryption={1} | IsExistsNonEncryptedObject={2} | GetUnencryptedObjects={3} | GetAllStorageAndMetaCryptoKeyIds={4}' -f
-            (Get-Safe { [string]$eb.EncryptionState }), (& $probeCall $eb 'IsBackupWithEncryption'), (& $probeCall $eb 'IsExistsNonEncryptedObject'),
-            (& $probeCall $eb 'GetUnencryptedObjects'), (& $probeCall $eb 'GetAllStorageAndMetaCryptoKeyIds')
-        [void]$probe.AppendLine(('== [{0}] JobType={1} | {2}' -f $k, (Get-Safe { [string]$eb.JobType }), $line))
-    }
 }
 
 Invoke-ProbeSection 'Chain format methods (#22)' {
@@ -3694,57 +3400,6 @@ Invoke-ProbeSection 'Hidden jobs (OwnJobId not in Jobs)' {
     }
 }
 
-Invoke-ProbeSection 'Repository space and used space' {
-    # CapacityBytes and FreeBytes come from GetContainer().CachedTotalSpace/CachedFreeSpace. The
-    # console's Used Space column has no known source yet: it is not capacity minus free (a dedupe
-    # appliance shows far more used than its disk holds, and an object repository with no size limit
-    # shows N/A capacity but still a used figure). Dumped for one repository of each Type: its
-    # container, both sizes, and every property or method whose name holds Used, Space, Size or
-    # Capacity on the repository, its Info and its container.
-    $spaceRepos = [System.Collections.Generic.List[object]]::new()
-    foreach ($r in @(Get-Safe { Get-VBRBackupRepository -WarningAction SilentlyContinue })) { if ($null -ne $r) { $spaceRepos.Add($r) } }
-    foreach ($so in @(Get-Safe { Get-VBRBackupRepository -ScaleOut -WarningAction SilentlyContinue })) {
-        foreach ($e in @(Get-Safe { $so.Extent })) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $spaceRepos.Add($er) } }
-    }
-    foreach ($list in @($capacityExtentsBySobr.Values) + @($archiveExtentsBySobr.Values)) {
-        foreach ($e in @($list)) { $er = Get-Safe { $e.Repository }; if ($null -ne $er) { $spaceRepos.Add($er) } }
-    }
-    foreach ($row in @($repoRows | Where-Object { $_.Kind -eq 'ArchiveRepository' })) {
-        $ar = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$row.Id) }
-        if ($null -ne $ar) { $spaceRepos.Add($ar) }
-    }
-    $seenTypes = @{}
-    $pattern = 'Used|Space|Size|Capacity'
-    foreach ($sr in $spaceRepos) {
-        $t = [string](Get-Safe { $sr.Type })
-        if ($seenTypes.ContainsKey($t) -or $seenTypes.Count -ge 10) { continue }
-        $seenTypes[$t] = $true
-        [void]$probe.AppendLine("==== Space: '$(Get-Safe { $sr.Name })' Type $t ($(Get-Safe { $sr.GetType().FullName }))")
-        foreach ($src in @(@('repository', $sr), @('Info', (Get-Safe { $sr.Info })))) {
-            if ($null -eq $src[1]) { continue }
-            foreach ($p in @(Get-Safe { $src[1].PSObject.Properties } | Where-Object { $_.Name -match $pattern })) {
-                [void]$probe.AppendLine(("  {0}.{1} = {2}" -f $src[0], $p.Name, (Get-Safe { [string]$p.Value })))
-            }
-            # Signatures, not calls: UpdateUsedSpace and UpdateSpaceInfo change state.
-            $methods = @(Get-Safe { $src[1].GetType().GetMethods() } | Where-Object { $_.Name -match $pattern -and $_.Name -notlike 'get_*' } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
-            if ($methods.Count) { [void]$probe.AppendLine("  $($src[0]) methods: $($methods -join ', ')") }
-        }
-        $container = Get-Safe { $sr.GetContainer() }
-        [void]$probe.AppendLine("-- GetContainer() ($(Get-Safe { $container.GetType().FullName }))")
-        if ($null -ne $container) {
-            [void]$probe.AppendLine((Get-Safe { $container | Format-ProbeDump }))
-            foreach ($sz in 'CachedTotalSpace', 'CachedFreeSpace') {
-                [void]$probe.AppendLine("-- $sz")
-                [void]$probe.AppendLine((Get-Safe { $container.$sz | Format-ProbeDump }))
-            }
-            [void]$probe.AppendLine("-- container Info ($(Get-Safe { $container.Info.GetType().FullName }))")
-            [void]$probe.AppendLine((Get-Safe { $container.Info | Format-ProbeDump }))
-            $cMethods = @(Get-Safe { $container.GetType().GetMethods() } | Where-Object { $_.Name -match $pattern } | ForEach-Object { $_.Name } | Sort-Object -Unique)
-            if ($cMethods.Count) { [void]$probe.AppendLine("  container methods: $($cMethods -join ', ')") }
-        }
-    }
-}
-
 # The raw child backups behind the Backups rows (S3, #80): for each backup sample above
 # ([JobType|JobLinkState]), the first child of that sample's backup, from the same child calls as
 # the rows (Get-ChildBackupMap), with CBackup.BackupPlatform under its own heading, which tells
@@ -3791,42 +3446,6 @@ Invoke-ProbeSection 'Locked backup sample' {
         [void]$probe.AppendLine("==== Locked backup sample: Get-VBREncryptedBackup returned $(Format-Count $lockedAll.Count 'locked backup')")
         [void]$probe.AppendLine('-- Get-VBREncryptedBackup[0]')
         [void]$probe.AppendLine(($lockedAll[0] | Format-ProbeDump))
-    }
-}
-
-Invoke-ProbeSection 'Backup server OS (#24)' {
-    # Find the backup server's own host record and read its OS through GetPhysicalHost().
-    # Its Type is Local on Windows but Linux on the appliance, so try every lookup and compare.
-    # Research: docs/research/backup-server-os.md on branch research/backup-server-os (#24).
-    $bsHostId = '6745a759-2205-4cd2-b172-8ec8f7e60ef8'
-    [void]$probe.AppendLine('==== Backup server: Get-VBRBackupServerInfo')
-    [void]$probe.AppendLine((Get-Safe { $serverInfo | Format-ProbeDump }))
-    $bsAll = @(Get-Safe { Get-VBRServer -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
-    [void]$probe.AppendLine("==== Backup server: Get-VBRServer returned $($bsAll.Count) servers; types: " + ((@($bsAll | ForEach-Object { Get-Safe { [string]$_.Type } }) | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', '))
-    [void]$probe.AppendLine("-- fixed host Id present in the list: $(@($bsAll | Where-Object { (Get-Safe { [string]$_.Id }) -eq $bsHostId }).Count -gt 0)")
-    $bsCandidates = [ordered]@{
-        'ById'          = Get-Safe { $bsAll | Where-Object { [string]$_.Id -eq $bsHostId } | Select-Object -First 1 }
-        'ByName'        = Get-Safe { $bsAll | Where-Object { [string]$_.Name -eq [string]$serverInfo.Name } | Select-Object -First 1 }
-        'LocalhostCmd'  = Get-Safe { Get-VBRLocalhost -WarningAction SilentlyContinue }
-        'TypeBackupSrv' = Get-Safe { Get-VBRServer -Type BackupServer -WarningAction SilentlyContinue }
-    }
-    foreach ($k in $bsCandidates.Keys) {
-        $h = @($bsCandidates[$k]) | Where-Object { $null -ne $_ } | Select-Object -First 1
-        [void]$probe.AppendLine(("==== Backup server host [{0}]: type {1} | Id {2} | Type {3} | same Id as ById: {4}" -f $k,
-            (Get-Safe { $h.GetType().FullName }), (Get-Safe { [string]$h.Id }), (Get-Safe { [string]$h.Type }),
-            (Get-Safe { [string]$h.Id -eq [string](@($bsCandidates['ById'])[0]).Id })))
-        if ($null -eq $h) { continue }
-        [void]$probe.AppendLine((Get-Safe { $h | Format-ProbeDump }))
-        $ph = Get-Safe { @($h.GetPhysicalHost())[0] }
-        [void]$probe.AppendLine("-- GetPhysicalHost(): type $(Get-Safe { $ph.GetType().FullName }), OsType type $(Get-Safe { $ph.OsType.GetType().FullName })")
-        if ($null -ne $ph) {
-            # BiosUuid is a hardware identifier: keep it out of the file, like AuxData* on points.
-            [void]$probe.AppendLine((Get-Safe { $ph | Format-ProbeDump }))
-            [void]$probe.AppendLine('-- UnixBasedOsInfo')
-            [void]$probe.AppendLine((Get-Safe { $ph.UnixBasedOsInfo | Format-ProbeDump }))
-            [void]$probe.AppendLine('-- OsWindowsVersion')
-            [void]$probe.AppendLine((Get-Safe { $ph.OsWindowsVersion | Format-ProbeDump }))
-        }
     }
 }
 # The raw objects behind the StorageFiles rows (S4, #81): one refused backup per JobType (PointsRead
