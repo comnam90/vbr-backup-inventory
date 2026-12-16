@@ -209,6 +209,32 @@ function Invoke-ProbeSection {
     Write-Log ("Probe section '{0}' took {1:N1}s." -f $Name, ((Get-Date) - $started).TotalSeconds)
 }
 
+# Reads one SDK value for the probe file and writes it under its own '-- <path>' heading: the
+# value dumped, '<path>: none', or '<path> threw: <message>', so a read that fails or finds
+# nothing is named rather than left out. -FirstOfList dumps the first item of a list read, under
+# '<path>[0]  (of N)'. Returns the value dumped, for the dumps nested under it, or $null.
+# The parameter and variable names are unusual so they don't hide the caller's variables from
+# the script block.
+function Write-ProbeRead {
+    param([string]$ReadPath, [scriptblock]$ReadScript, [switch]$FirstOfList)
+    $readValue = $null
+    try { $readValue = & $ReadScript } catch {
+        [void]$probe.AppendLine("-- $ReadPath threw: $($_.Exception.Message)")
+        return
+    }
+    $readHeading = "-- $ReadPath"
+    if ($FirstOfList) {
+        $readItems = @($readValue | Where-Object { $null -ne $_ })
+        $readValue = $null
+        if ($readItems.Count -gt 0) { $readValue = $readItems[0] }
+        $readHeading = "-- $ReadPath[0]  (of $($readItems.Count))"
+    }
+    if ($null -eq $readValue) { [void]$probe.AppendLine("-- ${ReadPath}: none"); return }
+    [void]$probe.AppendLine($readHeading)
+    [void]$probe.AppendLine((Get-Safe { $readValue | Format-ProbeDump }))
+    return , $readValue
+}
+
 #region Connect
 # The collector's fingerprint (#53): the first 12 hex digits of the SHA-256 of its own text, line
 # endings as LF and outer whitespace trimmed, so tools/Read-ProbeRun.ps1 can tell which version
@@ -2819,22 +2845,18 @@ Invoke-ProbeSection 'Job samples' {
         [void]$probe.AppendLine('-- CBackupJob')
         [void]$probe.AppendLine(($sj | Format-ProbeDump))
         $sjParts = [ordered]@{
-            'CBackupJob.Options.BackupStorageOptions' = Get-Safe { $sj.Options.BackupStorageOptions }
-            'CBackupJob.Options.GfsPolicy'            = Get-Safe { $sj.Options.GfsPolicy }
-            'CBackupJob.Options.GfsPolicy.Weekly'     = Get-Safe { $sj.Options.GfsPolicy.Weekly }
-            'CBackupJob.Options.GfsPolicy.Monthly'    = Get-Safe { $sj.Options.GfsPolicy.Monthly }
-            'CBackupJob.Options.GfsPolicy.Yearly'     = Get-Safe { $sj.Options.GfsPolicy.Yearly }
-            'CBackupJob.Options.BackupTargetOptions'  = Get-Safe { $sj.Options.BackupTargetOptions }
-            'CBackupJob.Info'                         = Get-Safe { $sj.Info }
+            'CBackupJob.Options.BackupStorageOptions' = { $sj.Options.BackupStorageOptions }
+            'CBackupJob.Options.GfsPolicy'            = { $sj.Options.GfsPolicy }
+            'CBackupJob.Options.GfsPolicy.Weekly'     = { $sj.Options.GfsPolicy.Weekly }
+            'CBackupJob.Options.GfsPolicy.Monthly'    = { $sj.Options.GfsPolicy.Monthly }
+            'CBackupJob.Options.GfsPolicy.Yearly'     = { $sj.Options.GfsPolicy.Yearly }
+            'CBackupJob.Options.BackupTargetOptions'  = { $sj.Options.BackupTargetOptions }
+            'CBackupJob.Info'                         = { $sj.Info }
         }
         if ($jobCopyTypes -contains $sjType) {
-            $sjParts['CBackupJob.ScheduleOptions.OptionsContinuous'] = Get-Safe { $sj.ScheduleOptions.OptionsContinuous }
+            $sjParts['CBackupJob.ScheduleOptions.OptionsContinuous'] = { $sj.ScheduleOptions.OptionsContinuous }
         }
-        foreach ($sjPath in $sjParts.Keys) {
-            if ($null -eq $sjParts[$sjPath]) { [void]$probe.AppendLine("-- ${sjPath}: none"); continue }
-            [void]$probe.AppendLine("-- $sjPath")
-            [void]$probe.AppendLine(($sjParts[$sjPath] | Format-ProbeDump))
-        }
+        foreach ($sjPath in $sjParts.Keys) { $null = Write-ProbeRead $sjPath $sjParts[$sjPath] }
     }
 }
 # The raw objects behind the NAS rows (#57), one NAS backup per [JobType|JobLinkState], so a run
@@ -2951,13 +2973,8 @@ Invoke-ProbeSection 'Repository samples' {
             $cPath = "CBackupRepository.Get($path.Id).GetContainer()"
             $cSource = Get-Safe { [Veeam.Backup.Core.CBackupRepository]::Get([guid][string]$r.Id) }
         }
-        $container = $null; $cError = $null
-        if ($null -ne $cSource) { try { $container = $cSource.GetContainer() } catch { $cError = $_.Exception.Message } }
-        if ($cError) { [void]$probe.AppendLine("-- $cPath threw: $cError") }
-        elseif ($null -eq $container) { [void]$probe.AppendLine("-- ${cPath}: none") }
-        else {
-            [void]$probe.AppendLine("-- $cPath")
-            [void]$probe.AppendLine((Get-Safe { $container | Format-ProbeDump }))
+        $container = Write-ProbeRead $cPath { if ($null -ne $cSource) { $cSource.GetContainer() } }
+        if ($null -ne $container) {
             [void]$probe.AppendLine("-- $cPath.CachedTotalSpace")
             [void]$probe.AppendLine((Get-Safe { $container.CachedTotalSpace | Format-ProbeDump }))
             [void]$probe.AppendLine("-- $cPath.CachedFreeSpace")
@@ -2969,14 +2986,7 @@ Invoke-ProbeSection 'Repository samples' {
         if (-not (Get-Safe { [bool]$r.PSObject.Methods['GetImmutabilitySettings'] })) {
             [void]$probe.AppendLine("-- $path.GetImmutabilitySettings(): not on this object")
         } else {
-            $imm = $null; $immError = $null
-            try { $imm = $r.GetImmutabilitySettings() } catch { $immError = $_.Exception.Message }
-            if ($immError) { [void]$probe.AppendLine("-- $path.GetImmutabilitySettings() threw: $immError") }
-            elseif ($null -eq $imm) { [void]$probe.AppendLine("-- $path.GetImmutabilitySettings(): none") }
-            else {
-                [void]$probe.AppendLine("-- $path.GetImmutabilitySettings()")
-                [void]$probe.AppendLine(($imm | Format-ProbeDump))
-            }
+            $null = Write-ProbeRead "$path.GetImmutabilitySettings()" { $r.GetImmutabilitySettings() }
         }
     }
 
@@ -3911,12 +3921,7 @@ Invoke-ProbeSection 'Child backup samples' {
         $child = $kids[0]
         [void]$probe.AppendLine("-- $childBackupsPath[0]")
         [void]$probe.AppendLine(($child | Format-ProbeDump))
-        $platform = Get-Safe { $child.BackupPlatform }
-        if ($null -eq $platform) { [void]$probe.AppendLine("-- $childBackupsPath[0].BackupPlatform: none") }
-        else {
-            [void]$probe.AppendLine("-- $childBackupsPath[0].BackupPlatform")
-            [void]$probe.AppendLine(($platform | Format-ProbeDump))
-        }
+        $null = Write-ProbeRead "$childBackupsPath[0].BackupPlatform" { $child.BackupPlatform }
     }
 }
 
@@ -3989,14 +3994,7 @@ Invoke-ProbeSection 'Refused backup samples' {
         [void]$probe.AppendLine("==== Refused backup sample [JobType] = $rtype  (backup '$(Get-Safe { [string]$rb.Name })')")
         [void]$probe.AppendLine('-- CBackup')
         [void]$probe.AppendLine(($rb | Format-ProbeDump))
-        $rbStorages = $null; $rbStorageError = $null
-        try { $rbStorages = @($rb.GetAllStorages() | Where-Object { $null -ne $_ }) } catch { $rbStorageError = $_.Exception.Message }
-        if ($rbStorageError) { [void]$probe.AppendLine("-- CBackup.GetAllStorages() threw: $rbStorageError") }
-        elseif ($rbStorages.Count -eq 0) { [void]$probe.AppendLine('-- CBackup.GetAllStorages(): none') }
-        else {
-            [void]$probe.AppendLine("-- CBackup.GetAllStorages()[0]  (of $($rbStorages.Count))")
-            [void]$probe.AppendLine(($rbStorages[0] | Format-ProbeDump))
-        }
+        $null = Write-ProbeRead 'CBackup.GetAllStorages()' { $rb.GetAllStorages() } -FirstOfList
         $rbChild = @((Get-ChildBackupMap $rb).Values) | Select-Object -First 1
         if ($null -eq $rbChild) { [void]$probe.AppendLine("-- ${childBackupsPath}: none") }
         else {
@@ -4019,13 +4017,8 @@ Invoke-ProbeSection 'Backup server sample' {
     }
     [void]$probe.AppendLine("-- $bsHostSource")
     [void]$probe.AppendLine(($bsHost | Format-ProbeDump))
-    $bsSamplePhys = $null; $bsSamplePhysError = $null
-    try { $bsSamplePhys = @($bsHost.GetPhysicalHost())[0] } catch { $bsSamplePhysError = $_.Exception.Message }
-    if ($bsSamplePhysError) { [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost() threw: $bsSamplePhysError") }
-    elseif ($null -eq $bsSamplePhys) { [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost(): none") }
-    else {
-        [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost()")
-        [void]$probe.AppendLine(($bsSamplePhys | Format-ProbeDump))
+    $bsSamplePhys = Write-ProbeRead "$bsHostSource.GetPhysicalHost()" { @($bsHost.GetPhysicalHost())[0] }
+    if ($null -ne $bsSamplePhys) {
         [void]$probe.AppendLine("-- $bsHostSource.GetPhysicalHost().UnixBasedOsInfo")
         [void]$probe.AppendLine((Get-Safe { $bsSamplePhys.UnixBasedOsInfo | Format-ProbeDump }))
     }
