@@ -157,6 +157,7 @@ NAS (file share and object storage) backups have `Backups_*.csv` rows (#53), eac
   - `TransformFullToSyntethic` (sic), `TransformToSyntheticFull`, `TransformIncrementsToSyntethic` and `TransformToRollbacks`.
   - `GenerationPolicy.EnableCompactFull`.
   - Agent jobs use `SyntheticFullOptions.Enabled` and `CompactFullOptions.Enabled` instead.
+- **The job investigations that found these facts are gone** (#83): `Retention: job options (#5)`, `Retention: typed jobs (#5)`, `Move settings: jobs (#32)`, `Backup copy jobs (#9)` and `Backup copy links (#22)`. A run of the collector with `Job samples` on 13.2.0.193 showed the raw `CBackupJob` per JobType with its storage options, GFS policy, `BackupTargetOptions`, `Info`, the `Linked*` Ids and a copy job's `ScheduleOptions.OptionsContinuous`, and the typed job objects with their `GFSOptions` under `Job sample from <cmdlet>`. Those samples print the typed objects' other nested options (`StorageOptions`, `SyntheticFullOptions`, `CompactFullOptions`) as type names only, and `Job samples` leaves out `Options.GenerationPolicy`, so no sample dumps those values raw.
 
 ## Encryption
 

@@ -15,8 +15,8 @@
 
     The collector (Get-VBRBackupInventory.ps1) only:
       - calls VBR cmdlets with the Get- verb, plus Connect-VBRServer
-      - calls no method whose name reads as a write (Set..., Update..., Delete..., ...);
-        a method named at run time is allowed only inside the $probeCall query helper
+      - calls no method whose name reads as a write (Set..., Update..., Delete..., ...),
+        and calls no method named at run time, since such a call can't be checked
       - formats objects with Format-List only inside Format-ProbeDump, which drops
         sensitive properties (credentials, hardware ids, AuxData) from probe dumps
       - writes a heading line before each probe dump, so two dumps never run together:
@@ -50,7 +50,6 @@ $allowedModules = @('Veeam.Backup.PowerShell')
 $writeVerbPattern = '^(Set|Update|Delete|Remove|Start|Stop|Save|Create|Add|Clear|Import|Export|Rescan|Sync|Resync|Enable|Disable|Reset|Retry|Run|Move|Copy|Apply|Commit|Write|Mark|Rename|Attach|Detach|Mount|Unmount|Upgrade|Install|Uninstall|Cancel|Abort|Purge|Clean|Change|Register|Unregister|Lock|Unlock|Encrypt|Decrypt|Restore|Repair|Rebuild|Insert|Execute|Invoke|Send|Edit|Modify|Assign|Release|Truncate|Compact|Merge|Transform|Offload|Evacuate|Seal|Unseal|Rotate|Upload|Download)([A-Z_]|$)'
 # Housekeeping on the collector's own List, Hashtable, StringBuilder and array objects.
 $collectionMethods = @('Add', 'Clear', 'Remove', 'CopyTo')
-$dynamicCallHelper = 'probeCall'
 $dumpHelper = 'Format-ProbeDump'
 
 # The probe write nearest before a statement, walking back through its block and out through
@@ -243,10 +242,7 @@ foreach ($file in $files) {
                 $violations.Add("${rel}:${ln}: method '$mName' may change VBR state; the collector may only read")
             }
         } else {
-            $inHelper = Test-AstAncestor $m { param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and $a.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $a.Left.VariablePath.UserPath -eq $dynamicCallHelper }
-            if (-not $inHelper) {
-                $violations.Add("${rel}:${ln}: method named at run time ($($m.Member.Extent.Text)); call it through `$$dynamicCallHelper, which only calls Is/Get/Find/Has methods")
-            }
+            $violations.Add("${rel}:${ln}: method named at run time ($($m.Member.Extent.Text)); name the method literally so the read-only check can see it")
         }
     }
 
