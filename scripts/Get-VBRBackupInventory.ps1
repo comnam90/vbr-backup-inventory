@@ -3719,6 +3719,18 @@ Write-Log ("Probe dump written in {0:N1}s." -f ((Get-Date) - $probeStarted).Tota
 #endregion
 
 $summary = $rows | Group-Object RepositoryName | ForEach-Object {
+    # BackupSizeBytes is the whole file's size, repeated on every point in that file: add each
+    # file once, keyed as the offline scripts key it (StorageId, else BackupId + StorageFile,
+    # else the point itself, so no size is dropped). Per repository: a file whose points sit
+    # under two repositories counts in each.
+    $fileBytes = @{}
+    foreach ($point in $_.Group) {
+        $fileKey = if ($point.StorageId) { $point.StorageId }
+                   elseif ($point.StorageFile) { '{0}|{1}' -f $point.BackupId, $point.StorageFile }
+                   else { $point.RestorePointId }
+        if ($null -ne $point.BackupSizeBytes -or -not $fileBytes.ContainsKey($fileKey)) { $fileBytes[$fileKey] = $point.BackupSizeBytes }
+    }
+    $sizeBytes = [int64](($fileBytes.Values | Measure-Object -Sum).Sum)
     [pscustomobject]@{
         Repository   = $_.Name
         Points       = $_.Count
@@ -3727,7 +3739,7 @@ $summary = $rows | Group-Object RepositoryName | ForEach-Object {
         OnArchive    = @($_.Group | Where-Object OnArchiveTier).Count
         Unavailable  = @($_.Group | Where-Object { $_.IsAvailable -eq $false }).Count
         Corrupted    = @($_.Group | Where-Object { $_.IsCorrupted -eq $true }).Count
-        BackupSizeGB = [math]::Round((($_.Group | Measure-Object BackupSizeBytes -Sum).Sum) / 1GB, 1)
+        BackupSizeGB = [math]::Round($sizeBytes / 1GB, 1)
     }
 }
 $summary | Format-Table -AutoSize | Out-String | Write-Host

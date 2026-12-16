@@ -145,6 +145,9 @@ $scenarios = @(
     @{ Name = 'ExternalRepository-Unreadable'; Asserts = @('ExternalRepositoryUnreadable') }
     # CExternalRepository.GetAll throws: Get-VBRExternalRepository's list is used.
     @{ Name = 'ExternalRepository-CmdletFallback'; Asserts = @('ExternalRepositoryCmdletFallback') }
+    # Restore points that share a backup file, and files whose Id can't be read (#19): the console
+    # summary's BackupSizeGB counts each file once. Adds a backup, so the default counts don't apply.
+    @{ Name = 'SharedStorage'; Asserts = @('SummaryBackupSize') }
 )
 
 if ($Scenario) {
