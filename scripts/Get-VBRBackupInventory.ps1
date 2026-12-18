@@ -1134,6 +1134,10 @@ Write-Log "Found $($backups.Count) backups to process."
 $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $rows = [System.Collections.Generic.List[object]]::new()
 $probeSamples = @{}   # one sample per tier combination, dumped to the probe file
+# RestorePointId -> its point and extents, for rows on a SOBR with an archive extent: the probe's
+# archive tier sample is picked from these by an archive tier point, not the storage flag (#99).
+# No storage kept: there can be thousands, and the sample reads its one again.
+$archiveCandidates = @{}
 $i = 0
 
 # CBackup.BackupPlatform.IsVmbAPIPlatform as a bool; $null when it can't be read. True on
@@ -1706,6 +1710,9 @@ foreach ($pair in $pointPairs) {
     $probeKey = '{0}|{1}|{2}|{3}|{4}' -f $onPerf, $onCapacity, $onArchive, $ctx.JobType, $ctx.Resolved
     if (-not $probeSamples.ContainsKey($probeKey) -and $probeSamples.Count -lt 16) {
         $probeSamples[$probeKey] = @{ Rp = $rp; Storage = $storage; Backup = $ctx.BackupName }
+    }
+    if ($archExtents.Count -gt 0 -and $rpId) {
+        $archiveCandidates[[string]$rpId] = @{ Rp = $rp; Backup = $ctx.BackupName; CapExtents = $capExtents; ArchExtents = $archExtents }
     }
 }
 
@@ -2763,6 +2770,8 @@ $osRows = [System.Collections.Generic.List[object]]::new()
 # Per tier, the point count and the first two raw points, for the probe dump: it used to read
 # every point again with -CapacityTier and -ArchiveTier, which gave the same counts (13.1.2.57, 13.2.0.193).
 $osPointSamples = [ordered]@{}
+# RestorePointId -> the RestorePoints row and the tiers (and archive extent) of the points matched to it (#99).
+$osTiersByRow = @{}
 $osUnmatched = [ordered]@{ 'no RestorePoints row at its ObjectId and time' = 0; 'no row on its SOBR' = 0; 'several rows on its SOBR' = 0; 'several SOBR rows and its SOBR unknown' = 0 }
 try {
     foreach ($p in $osAllPoints) {
@@ -2805,6 +2814,10 @@ try {
             else { $osUnmatched['several SOBR rows and its SOBR unknown']++ }
         } else { $osUnmatched['no RestorePoints row at its ObjectId and time']++ }
         if ($matched) {
+            $mk = [string]$matched.RestorePointId
+            if (-not $osTiersByRow.ContainsKey($mk)) { $osTiersByRow[$mk] = @{ Row = $matched; Tiers = @{}; ArchiveExtent = $null } }
+            $osTiersByRow[$mk].Tiers[$tier] = $true
+            if ($tier -eq 'Archive' -and $rinfo -and $rinfo.Kind -eq 'ArchiveExtent') { $osTiersByRow[$mk].ArchiveExtent = $rinfo.Name }
             if (-not $jname) { $jname = $matched.JobName }
             if (-not $jid)   { $jid   = $matched.JobId }
             if (-not $sobrN) { $sobrN = $matched.RepositoryName }
@@ -2831,6 +2844,39 @@ try {
 } catch {
     $osPointsError = $_.Exception.Message
     Write-Log "Capacity/archive tier points could not be matched: $($_.Exception.Message)" 'WARNING'
+}
+# An archive tier point places its RestorePoints row on the archive tier (#99). The storage flag
+# alone misses it: with a Vault Archive extent (13.1.2.57) IsContentFrozen read False on every
+# file, and archived files read IsContentExternal True, so they came out on the capacity tier.
+# The row leaves the capacity tier only when that flag came from IsContentExternal alone (no
+# CapacityExtent, so no shadow copy was found on a capacity extent) and no capacity tier point
+# matched it. ArchiveExtent is the point's extent, else the SOBR's archive extents as for a
+# frozen file. Applied after the matching above, which prefers rows whose own flag agrees, so
+# the change doesn't feed back. A failure here leaves the flags as read and RestorePoints written.
+$osArchiveFixed = 0
+try {
+    foreach ($mk in @($osTiersByRow.Keys)) {
+        $m = $osTiersByRow[$mk]
+        if (-not $m.Tiers.ContainsKey('Archive')) { continue }
+        $r = $m.Row
+        $leaveCapacity = $r.OnCapacityTier -and -not $r.CapacityExtent -and -not $m.Tiers.ContainsKey('Capacity')
+        if (-not $r.OnArchiveTier -or $leaveCapacity) { $osArchiveFixed++ }
+        $r.OnArchiveTier = $true
+        if (-not $r.ArchiveExtent) {
+            $r.ArchiveExtent = if ($m.ArchiveExtent) { $m.ArchiveExtent }
+                elseif ($archiveCandidates.ContainsKey($mk)) { (@($archiveCandidates[$mk].ArchExtents) | ForEach-Object { Get-Safe { $_.Repository.Name } }) -join '; ' }
+                else { $null }
+        }
+        if ($leaveCapacity) { $r.OnCapacityTier = $false }
+    }
+} catch {
+    Write-Log "Archive tier points could not correct the RestorePoints tier flags: $($_.Exception.Message)" 'WARNING'
+}
+# RestorePoints_*.csv was written above, so a failure in between still leaves it: written again here.
+if ($osArchiveFixed) {
+    Write-Log "$(Format-Count $osArchiveFixed 'restore point') placed on the archive tier by its archive tier point: its file didn't read IsContentFrozen (#99)." 'WARNING'
+    Export-InventoryCsv $rows $rpCsv $rpHeader
+    Write-Log "Exported $($rows.Count) restore points to $rpCsv again with their archive tier placement."
 }
 Export-InventoryCsv $osRows $osCsv @('VbrServer', 'Tier', 'JobName', 'JobId', 'RepositoryName', 'SobrName', 'MatchedRestorePointId', 'RepositoryId', 'BackupId', 'WorkloadName', 'ObjectId', 'Id', 'CreationTimeUtc', 'PointType', 'IsCorrupted')
 Write-Log ("Exported {0} capacity/archive tier points ({1} archive) to {2}" -f $osRows.Count, @($osRows | Where-Object { $_.Tier -eq 'Archive' }).Count, $osCsv)
@@ -2879,6 +2925,27 @@ foreach ($tier in @('Capacity', 'Archive') + @($osPointSamples.Keys | Where-Obje
     if ($tierCount -gt 0) {
         [void]$probe.AppendLine('-- Get-VBRSOBRObjectStorageRestorePoint')
         [void]$probe.AppendLine(($tierSample.Points | Format-ProbeDump))
+    }
+}
+# One restore point that an archive tier point matched, picked by that point rather than the
+# storage's own flag (#99: IsContentFrozen read False on archived files with a Vault Archive
+# extent, 13.1.2.57). Its storage, then the shadow storage FindShadowStorageByOriginalStorageId
+# returns on each of the SOBR's archive and capacity extents, to find what marks the archived copy.
+$archSampleId = @($osTiersByRow.Keys | Where-Object { $osTiersByRow[$_].Tiers.ContainsKey('Archive') -and $archiveCandidates.ContainsKey($_) } | Sort-Object | Select-Object -First 1)
+if ($archSampleId.Count -eq 0) { [void]$probe.AppendLine('==== Archive tier sample: no restore point matched an archive tier point') }
+else {
+    $as = $archiveCandidates[$archSampleId[0]]
+    $asRow = $osTiersByRow[$archSampleId[0]].Row
+    [void]$probe.AppendLine("==== Archive tier sample [Perf|Cap|Arch] = $($asRow.OnPerformanceTier)|$($asRow.OnCapacityTier)|$($asRow.OnArchiveTier)  (backup '$($as.Backup)')")
+    [void]$probe.AppendLine('-- Restore point')
+    [void]$probe.AppendLine((Get-Safe { $as.Rp | Format-ProbeDump }))
+    $asStorage = Write-ProbeRead 'COib.GetStorage()' { $as.Rp.GetStorage() }
+    $asStorageId = Get-Safe { $asStorage.Id }
+    foreach ($ext in @(@($as.ArchExtents | ForEach-Object { @{ Kind = 'archive'; Ext = $_ } }) + @($as.CapExtents | ForEach-Object { @{ Kind = 'capacity'; Ext = $_ } }))) {
+        if ($null -eq $ext.Ext) { continue }
+        $asExtId = Get-Safe { $ext.Ext.Id }
+        $null = Write-ProbeRead "CStorage.FindShadowStorageByOriginalStorageId(Storage.Id, $($ext.Kind) extent $asExtId)" {
+            [Veeam.Backup.Core.CStorage]::FindShadowStorageByOriginalStorageId($asStorageId, $asExtId) }
     }
 }
 # Raw backup objects, one per job type and link state, for reading a customer's Backups rows

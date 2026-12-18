@@ -166,6 +166,9 @@ $scenarios = @(
     # backup (13.1.2.57): next to a correct read, and as the only readable one. It is set aside.
     @{ Name = 'ObjectStorage-BackupReturnsAll'; Asserts = @('ObjectStorageBackupReturnsAll') }
     @{ Name = 'ObjectStorage-OnlyReadReturnsAll'; Asserts = @('ObjectStorageOnlyReadReturnsAll') }
+    # An archived file that reads External, not Frozen, as on a Vault Archive extent (#99,
+    # 13.1.2.57): its archive tier object storage point puts it on the archive tier.
+    @{ Name = 'ArchiveFlagUnset'; Asserts = @('ArchiveFlagUnset') }
 )
 
 if ($Scenario) {
