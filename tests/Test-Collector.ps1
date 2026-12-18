@@ -158,6 +158,14 @@ $scenarios = @(
     # Restore points that share a backup file, and files whose Id can't be read (#19): the console
     # summary's BackupSizeGB counts each file once. Adds a backup, so the default counts don't apply.
     @{ Name = 'SharedStorage'; Asserts = @('SummaryBackupSize') }
+    # Object storage points ObjectId + time alone can't place (#100): a point and its backup copy
+    # both offloaded on two SOBRs, and a point held only on object storage. Adds a backup, so the
+    # default counts don't apply.
+    @{ Name = 'ObjectStorageCrossSite'; Asserts = @('ObjectStorageCrossSite') }
+    # A -Backup read that returns every point, as Get-VBRRestorePoint -Backup does for an empty
+    # backup (13.1.2.57): next to a correct read, and as the only readable one. It is set aside.
+    @{ Name = 'ObjectStorage-BackupReturnsAll'; Asserts = @('ObjectStorageBackupReturnsAll') }
+    @{ Name = 'ObjectStorage-OnlyReadReturnsAll'; Asserts = @('ObjectStorageOnlyReadReturnsAll') }
 )
 
 if ($Scenario) {

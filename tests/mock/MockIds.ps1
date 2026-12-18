@@ -80,6 +80,7 @@ $ids = @{
     PointOrphan     = 'd1000000-0000-0000-0000-00000000000a'   # immutable until 2099
     OsPointCap      = 'd1000000-0000-0000-0000-0000000000c1'   # object storage copy of PointAppFull
     OsPointArch     = 'd1000000-0000-0000-0000-0000000000a1'   # object storage copy of PointAppYearly
+    OsPointBackup   = 'b1000000-0000-0000-0000-0000000000c9'   # the BackupId those points carry: no listed backup has it
 
     # Storages (one per restore point, same suffix), plus the shadow copy and SQL files
     StorageShadow   = 'e1000000-0000-0000-0000-0000000000c2'   # capacity-tier shadow of the app full
@@ -203,4 +204,14 @@ $ids = @{
     StorageShared     = 'e1000000-0000-0000-0000-000000000901'  # the file both shared points live in
     StorageNoIdA      = 'e1000000-0000-0000-0000-000000000903'  # reading its Id throws
     StorageNoIdB      = 'e1000000-0000-0000-0000-000000000904'  # reading its Id throws
+
+    # Object storage points on two SOBRs (#100; scenario ObjectStorageCrossSite)
+    BackupCrossCopy   = 'b1000000-0000-0000-0000-000000000a01'  # Job-Copy-Cross on SOBR-Vault: copies vm-app-01
+    BackupObjStoreVault = 'b1000000-0000-0000-0000-000000000a02' # Get-VBRSOBRObjectStorageBackup entry on SOBR-Vault
+    PointCrossCopy    = 'd1000000-0000-0000-0000-000000000a01'  # copy of PointAppFull on SOBR-Vault, offloaded too
+    StorageCrossShadow = 'e1000000-0000-0000-0000-000000000a11' # its shadow on Vault-Cap-01
+    OsPointCross      = 'd1000000-0000-0000-0000-000000000ac1'  # object storage copy of PointCrossCopy
+    OsPointOnly       = 'd1000000-0000-0000-0000-000000000ac2'  # object storage point with no RestorePoints row
+    BackupObjStoreAll = 'b1000000-0000-0000-0000-000000000a03'  # object storage backup on SOBR-Main whose -Backup read returns other backups' points
+    OsPointVaultOnly  = 'd1000000-0000-0000-0000-000000000ac3'  # object storage point on SOBR-Vault with no RestorePoints row
 }

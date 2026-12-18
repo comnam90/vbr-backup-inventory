@@ -33,7 +33,7 @@ erDiagram
 | `Backups` | `Jobs` | `OwnJobId` = `JobId`, `OwnParentJobId` = `JobId` | The row's own backup's job: per-VM child jobs, and the copy worker jobs whose per-VM workers `Jobs` doesn't list. With `JobId`, every job with backups joins. |
 | `Backups` | `Jobs` | `LinkedJobId` = `JobId` | Public cloud backups (Azure IaaS), which carry no job Id, matched to their job by policy tag or name (`JobLinkState` `LinkedByPolicyTag` or `LinkedByName`). |
 | `Backups` | `Jobs` | `PolicyId` = `JobId` | Application plug-in backups matched to their application policy by name (`RetentionSource` `PolicyByName`). |
-| `ObjectStorageRestorePoints` | `RestorePoints` | `MatchedRestorePointId` = `RestorePointId` | Matched on `ObjectId` + `CreationTimeUtc`. A cross-check for capacity and archive tier placement. |
+| `ObjectStorageRestorePoints` | `RestorePoints` | `MatchedRestorePointId` = `RestorePointId` | Matched on `ObjectId` + `CreationTimeUtc` among the rows on the point's SOBR (`SobrName`). A cross-check for capacity and archive tier placement. Empty for a point held only on object storage. `RepositoryName` is the capacity or archive extent, or the SOBR when it has more than one extent on that tier. The log counts the unmatched rows by reason. |
 | `RestorePoints` | `RestorePoints` | `ObjectId` + `CreationTimeUtc` | The same point in time of the same workload, on different repositories: a backup copy keeps its source point's `CreationTimeUtc`. |
 
 `BackupServer_*.csv` has one row and joins to nothing; `VbrServer` on every other file names the same server.

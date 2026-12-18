@@ -67,13 +67,15 @@ $null = New-MockStorage -Id (Get-MockStorageId $ids.PointOrphan) -BackupId $ids.
 $null = New-MockPoint -Id $ids.PointOrphan -BackupId $ids.BackupOrphan -StorageId (Get-MockStorageId $ids.PointOrphan) `
     -Name 'vm-old-01' -ObjectId $ids.WlOld -CreationUtc '2025-03-01T20:00:00Z' -Type 'Full' -ImmutableTillUtc '2099-01-01T00:00:00Z' -ApproxSize (30 * $GB)
 
-# Capacity and archive tier copies as Get-VBRSOBRObjectStorageRestorePoint lists them.
+# Capacity and archive tier copies as Get-VBRSOBRObjectStorageRestorePoint lists them. Their
+# BackupId matches no backup (13.1.2.57, 13.2.0.193); -Backup returns them under BackupObjStore.
 $global:MockVbr.ObjectStoragePoints.Add([pscustomobject][ordered]@{
-    Id = [guid]$ids.OsPointCap; BackupId = [guid]$ids.BackupObjStore; Name = 'vm-app-01'; ObjectId = [guid]$ids.WlApp
+    Id = [guid]$ids.OsPointCap; BackupId = [guid]$ids.OsPointBackup; Name = 'vm-app-01'; ObjectId = [guid]$ids.WlApp
     CreationTime = ConvertTo-MockUtc '2026-11-01T22:00:00Z'; Type = 'Full'; IsCapacity = $true; IsArchive = $false; IsCorrupted = $false })
 $global:MockVbr.ObjectStoragePoints.Add([pscustomobject][ordered]@{
-    Id = [guid]$ids.OsPointArch; BackupId = [guid]$ids.BackupObjStore; Name = 'vm-app-01'; ObjectId = [guid]$ids.WlApp
+    Id = [guid]$ids.OsPointArch; BackupId = [guid]$ids.OsPointBackup; Name = 'vm-app-01'; ObjectId = [guid]$ids.WlApp
     CreationTime = ConvertTo-MockUtc '2026-01-01T22:00:00Z'; Type = 'Full'; IsCapacity = $false; IsArchive = $true; IsCorrupted = $false })
+foreach ($osp in @($ids.OsPointCap, $ids.OsPointArch)) { $global:MockVbr.ObjectStoragePointBackup[$osp] = $ids.BackupObjStore }
 
 # Hypervisor plug-in backup (ticket #40, AHV; BackupPlatform.IsVmbAPIPlatform True on parent and children): Get-VBRRestorePoint refuses the parent with the
 # same message as an application plug-in, but each per-VM child reads normally. The second
