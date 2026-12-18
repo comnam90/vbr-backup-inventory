@@ -216,7 +216,7 @@ An empty cell means the value doesn't apply or couldn't be read. For how the fil
 | `StorageCreationUtc` | When the file was written (UTC). | It couldn't be read. |
 | `IsFull` | `True` for a full backup file. Application plug-in files (`.vab`) read `False`. | It couldn't be read. |
 | `GfsPeriod` | The file's GFS flag as VBR names it (`None`, `Weekly`, `Monthly`, `Yearly`). | It couldn't be read. |
-| `OnPerformanceTier`, `OnCapacityTier`, `OnArchiveTier` | Where the file's content is: `True` or `False` for each tier. A file copied to the capacity tier reads `True` on both the performance and capacity tiers. | Performance and archive: it couldn't be read. |
+| `OnPerformanceTier`, `OnCapacityTier`, `OnArchiveTier` | Where the file's content is: `True` or `False` for each tier. A file copied to the capacity tier reads `True` on both the performance and capacity tiers. A point that `ObjectStorageRestorePoints` matches to an archive tier point reads archive `True`, and capacity `False` unless a capacity tier point or a capacity shadow copy places it there too (#99). | Performance and archive: it couldn't be read. |
 | `IsEncrypted` | `True` when the file is encrypted (the job's encryption, not the capacity tier's). | It couldn't be read. |
 | `IsImmutable` | `True` when the file's lock date (`ImmutableTillUtc`) is in the future, `False` when it has passed. | The file has no lock date. VBR leaves a file's own lock date empty on many locked files (their restore points carry it instead), so empty means "can't tell", not "not immutable". |
 | `ImmutableTillUtc` | The file's lock date (UTC). | VBR reports none for the file, or it couldn't be read. |
