@@ -33,7 +33,7 @@ Any change to matching or sizing logic is consistent with [docs/vbr-sdk-notes.md
 - **A fix's test fails before the fix.** A new assertion that passes on the old code proves nothing; the mock then needs the case that made the bug real.
 - **A check fires in its test.** A check, comparison or report gets a test where it finds something, not only one where it stays quiet: comparing a run with itself passes whether or not a switch works.
 - **The collector is tested both ways it starts** when the change depends on how it was started: as a file, and pasted in as a function.
-- **A mock returns what the lab returns,** including values that look wrong (False where VBR can't read the setting, capacity equal to used space). A mock that returns empty where VBR returns a wrong value hides the bug the code guards against.
+- **A mock returns what the lab returns,** as `docs/vbr-sdk-notes.md` records it: mock data that contradicts a note there is a bug (#100: the mock linked object storage points to their backup by `BackupId`, which the notes said doesn't resolve). Mock data for SDK behaviour no note covers says `unverified` in a comment. Include values that look wrong (False where VBR can't read the setting, capacity equal to used space). A mock that returns empty where VBR returns a wrong value hides the bug the code guards against.
 
 ## Help
 

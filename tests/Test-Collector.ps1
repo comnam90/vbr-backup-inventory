@@ -32,7 +32,8 @@
 .PARAMETER Scenario
     Run only these scenarios, for a quick red-green loop (names as in $scenarios below,
     wildcards allowed). The offline-script and column-contract checks run only when
-    'default' is among them. CI runs every scenario.
+    'default' is among them. CI runs every scenario. A comma-joined list works from pwsh -File
+    too (-Scenario a,b).
 
 .EXAMPLE
     pwsh -NoProfile -File tests/Test-Collector.ps1
@@ -47,6 +48,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# pwsh -File delivers -Scenario a,b as one string: split it, so both ways of calling work.
+$Scenario = @($Scenario | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $root      = Split-Path -Parent $PSScriptRoot
 $mockDir   = Join-Path $PSScriptRoot 'mock'
 $collector = Join-Path (Join-Path $root 'scripts') 'Get-VBRBackupInventory.ps1'
@@ -286,6 +289,8 @@ $joins = Join-Path $work 'joins.console.txt'
 $exit = Invoke-ChildScript (Join-Path $root 'tools/Test-ProbeRunJoins.ps1') @('-Path', $defaultOut) $joins
 Assert-Equal 0 $exit 'Test-ProbeRunJoins exits 0'
 Assert-True ((Get-Content $joins -Raw) -match 'RestorePoints\.PointBackupId -> Backups\s+0 of \d+ miss') 'every mock point joins to a backup'
+Assert-True ((Get-Content $joins -Raw) -match 'ObjectStorage rows with no SobrName\s+0 of 2 miss') 'every mock object storage row has a SOBR'
+Assert-True ((Get-Content $joins -Raw) -match 'ObjectStorage points placed by -Backup\s+0 of 2 miss') 'the joins tool reads the probe''s -Backup line'
 # The server's UTC offset, read as CreationTimeLocal - CreationTimeUtc: the mock server is UTC+10.
 Assert-True ((Get-Content $joins -Raw) -match 'RestorePoints local - UTC = a UTC offset\s+0 of \d+ miss') 'every mock point''s local time is its UTC time plus a UTC offset'
 Assert-True ((Get-Content $joins -Raw) -match '(?m)^  \d{4}-\d{2}\s+\+10:00 x\d+') 'the offsets are listed by month'
