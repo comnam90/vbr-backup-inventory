@@ -13,6 +13,12 @@
       - while the probe's NAS section exists: each NasStorage row's Bytes and ExtentDataSizeBytes
         equal the probe's GetSizeByRepository and extent DataSize, and every share and repository
         the probe shows holding bytes has a NasStorage row
+      - ObjectStorageRestorePoints (#100): RepositoryId finds a Repositories row,
+        MatchedRestorePointId a RestorePoints row; every row has a SobrName, and a matched row's
+        SobrName is its RestorePoints row's repository. Unmatched rows are listed by reason (no
+        RestorePoints row at that ObjectId and time, none on its SOBR, several on it) without
+        counting as gaps: a point held only on object storage has no row to match. While the
+        probe has the line, -Backup placed every point under exactly one object storage backup.
       - every Jobs row has backups, through Backups JobId, OwnJobId, OwnParentJobId,
         LinkedJobId or PolicyId
       - each RestorePoints row's CreationTimeLocal - CreationTimeUtc is a UTC offset (a whole
@@ -67,6 +73,7 @@ function Set-Of($rows, [string[]]$Cols) {
 
 $b = Csv 'Backups'; $rp = Csv 'RestorePoints'; $sf = Csv 'StorageFiles'; $j = Csv 'Jobs'; $repo = Csv 'Repositories'
 $ns = Csv 'NasStorage'
+$os = Csv 'ObjectStorageRestorePoints'
 $bkIds = Set-Of $b @('BackupId')
 $repoNames = Set-Of $repo @('Name')
 $repoIds = Set-Of $repo @('Id')
@@ -90,6 +97,53 @@ Report 'Jobs.TargetRepositoryId -> Repositories' $j 'TargetRepositoryId' $repoId
 Report 'NasStorage.BackupId -> Backups' $ns 'BackupId' $bkIds
 Report 'NasStorage.ShareBackupId -> Backups' $ns 'ShareBackupId' $bkIds
 Report 'NasStorage.RepositoryId -> Repositories' $ns 'RepositoryId' $repoIds
+
+# ---- Capacity and archive tier points (#100). A row with no SobrName is the #100 symptom: its SOBR
+# came from neither its object storage backup nor a match.
+Report 'ObjectStorage.RepositoryId -> Repositories' $os 'RepositoryId' $repoIds
+Report 'ObjectStorage.MatchedRestorePointId -> RP' $os 'MatchedRestorePointId' (Set-Of $rp @('RestorePointId'))
+$osWhat = 'ObjectStorage rows with no SobrName'
+if ($os.Count -eq 0) { Write-Output ('{0,-46} no rows' -f $osWhat) }
+elseif (-not (Has $os 'SobrName') -or -not (Has $os 'MatchedRestorePointId')) { Write-Output ('{0,-46} skipped (no SobrName column, an older run)' -f $osWhat) }
+else {
+    $noSobr = @($os | Where-Object { -not $_.SobrName }).Count
+    $script:gaps += $noSobr
+    Write-Output ('{0,-46} {1} of {2} miss' -f $osWhat, $noSobr, $os.Count)
+    $rpById = @{}; $rpByKey = @{}
+    foreach ($r in $rp) {
+        $rpById[[string]$r.RestorePointId] = $r
+        $k = '{0}|{1}' -f $r.ObjectId, $r.CreationTimeUtc
+        if (-not $rpByKey.ContainsKey($k)) { $rpByKey[$k] = [System.Collections.Generic.List[object]]::new() }
+        $rpByKey[$k].Add($r)
+    }
+    $matchedRows = @($os | Where-Object { $_.MatchedRestorePointId -and $rpById.ContainsKey([string]$_.MatchedRestorePointId) })
+    $sobrMiss = @($matchedRows | Where-Object { $_.SobrName -and $rpById[[string]$_.MatchedRestorePointId].RepositoryName -ne $_.SobrName }).Count
+    $script:gaps += $sobrMiss
+    Write-Output ('{0,-46} {1} of {2} miss' -f 'ObjectStorage SobrName = RP RepositoryName', $sobrMiss, $matchedRows.Count)
+    $unmatched = @($os | Where-Object { -not $_.MatchedRestorePointId })
+    Write-Output ('{0,-46} {1} of {2}' -f 'ObjectStorage rows with no matched point', $unmatched.Count, $os.Count)
+    $reasons = @($unmatched | ForEach-Object {
+        $k = '{0}|{1}' -f $_.ObjectId, $_.CreationTimeUtc
+        $cands = @(if ($rpByKey.ContainsKey($k)) { $rpByKey[$k] })
+        $sobrName = $_.SobrName
+        $onSobr = @($cands | Where-Object { $sobrName -and $_.RepositoryName -eq $sobrName })
+        if ($cands.Count -eq 0) { 'no RestorePoints row at its ObjectId and time' }
+        elseif (-not $sobrName) { 'RestorePoints rows, SOBR unknown' }
+        elseif ($onSobr.Count -eq 0) { 'RestorePoints rows, none on its SOBR' }
+        else { 'several RestorePoints rows on its SOBR' } })
+    foreach ($g in @($reasons | Group-Object | Sort-Object Count -Descending)) { Write-Output ('  {0,3}  {1}' -f $g.Count, $g.Name) }
+}
+# The probe's summary of the -Backup reads (#100): every point placed under exactly one backup.
+$placeWhat = 'ObjectStorage points placed by -Backup'
+$placeFile = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'Probe_*.txt' | Select-Object -First 1
+$placeLine = if ($placeFile) { [regex]::Match([IO.File]::ReadAllText($placeFile.FullName), '(?m)^Object storage points: (\d+) unfiltered, (\d+) under -Backup, (\d+) under more than one backup, (\d+) placed by -Backup') } else { $null }
+if (-not $placeLine -or -not $placeLine.Success) { Write-Output ('{0,-46} skipped (no -Backup line in the probe, an older run)' -f $placeWhat) }
+else {
+    $total = [int]$placeLine.Groups[1].Value
+    $unplaced = $total - [int]$placeLine.Groups[4].Value
+    $script:gaps += $unplaced
+    Write-Output ('{0,-46} {1} of {2} miss ({3} under -Backup, {4} under two backups; read the probe''s set-aside reads)' -f $placeWhat, $unplaced, $total, $placeLine.Groups[2].Value, $placeLine.Groups[3].Value)
+}
 
 # ---- Times: each point's CreationTimeLocal - CreationTimeUtc is the VBR server's UTC offset when
 # the point was made, so it is a whole quarter hour within 14 hours; a point that isn't took one of
