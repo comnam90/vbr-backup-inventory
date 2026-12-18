@@ -33,9 +33,9 @@ $null = New-MockBackup -Listed -Id $ids.BackupSql -Name 'Policy-SQL-01\host-sql-
 # Tape backup: the collector skips it.
 $null = New-MockBackup -Listed -Id $ids.BackupTape -Name 'Tape-Weekly' -JobType 'BackupToTape' -IsTapeBackup $true
 
-# What Get-VBRSOBRObjectStorageBackup lists: JobId all zeros (VBR 13.1), so its points are
-# matched back on ObjectId + CreationTimeUtc.
-$global:MockVbr.ObjectStorageBackups.Add([pscustomobject][ordered]@{ Id = [guid]$ids.BackupObjStore; Name = 'Job-VM-Daily'; JobId = [guid]::Empty; RepositoryId = [guid]$ids.CapExtent })
+# What Get-VBRSOBRObjectStorageBackup lists: JobId all zeros and RepositoryId the SOBR's Id
+# (13.1.2.57, 13.2.0.193). Its points are matched back on ObjectId + CreationTimeUtc.
+$global:MockVbr.ObjectStorageBackups.Add([pscustomobject][ordered]@{ Id = [guid]$ids.BackupObjStore; Name = 'Job-VM-Daily'; JobId = [guid]::Empty; RepositoryId = [guid]$ids.Sobr })
 
 # Agent backup: an EpAgentBackup parent and its EpAgentManagement child. Get-VBRBackup lists the
 # child too, with IsChildBackup False although ParentBackupId is set (seen on 13.2.0.193). The

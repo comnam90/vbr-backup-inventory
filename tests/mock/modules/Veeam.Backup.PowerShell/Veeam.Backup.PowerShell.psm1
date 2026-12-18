@@ -165,8 +165,22 @@ function Get-VBRSOBRObjectStorageBackup {
 }
 
 function Get-VBRSOBRObjectStorageRestorePoint {
-    [CmdletBinding()] param([switch]$CapacityTier, [switch]$ArchiveTier)
+    # The documented parameter sets: Name (the tier switches) and Backup. A point's own BackupId
+    # is not the Id of the backup -Backup returns it under (13.1.2.57, 13.2.0.193), so the mock
+    # keeps that link apart, in ObjectStoragePointBackup.
+    [CmdletBinding(DefaultParameterSetName = 'Name')]
+    param([Parameter(ParameterSetName = 'Name')][switch]$CapacityTier, [Parameter(ParameterSetName = 'Name')][switch]$ArchiveTier,
+        [Parameter(ParameterSetName = 'Backup', Mandatory = $true)]$Backup)
     Add-MockCall 'Get-VBRSOBRObjectStorageRestorePoint'
+    if ($PSCmdlet.ParameterSetName -eq 'Backup') {
+        $bid = [string]$Backup.Id
+        if ($global:MockVbr.ObjectStorageReadThrows.ContainsKey($bid)) { throw 'Mock: object storage backup could not be read.' }
+        if ($global:MockVbr.ObjectStorageReturnsAll.ContainsKey($bid)) {
+            $only = $global:MockVbr.ObjectStorageReturnsAll[$bid]
+            return Get-MockList 'ObjectStoragePoints' | Where-Object { $only -eq $true -or [string]$_.Id -in @($only) }
+        }
+        return Get-MockList 'ObjectStoragePoints' | Where-Object { $global:MockVbr.ObjectStoragePointBackup[[string]$_.Id] -eq $bid }
+    }
     Get-MockList 'ObjectStoragePoints' | Where-Object { (-not $CapacityTier -or $_.IsCapacity) -and (-not $ArchiveTier -or $_.IsArchive) }
 }
 

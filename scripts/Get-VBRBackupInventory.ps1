@@ -2668,14 +2668,90 @@ $osCsv = Join-Path $OutputFolder "ObjectStorageRestorePoints_${safeServer}_$stam
 $jobNameById = @{}
 foreach ($r in $rows) { if ($r.JobId -and -not $jobNameById.ContainsKey($r.JobId)) { $jobNameById[$r.JobId] = $r.JobName } }
 
-$osBackupById = @{}
-foreach ($b in @(Get-Safe { Get-VBRSOBRObjectStorageBackup -WarningAction SilentlyContinue })) {
-    $bid = Get-Safe { [string]$b.Id }
-    if ($bid) { $osBackupById[$bid] = $b }
+# Every point on capacity and archive extents, in one unscoped read.
+$osPointsError = $null
+$osAllPoints = @()
+try { $osAllPoints = @(Get-VBRSOBRObjectStorageRestorePoint -WarningAction SilentlyContinue | Where-Object { $null -ne $_ }) }
+catch {
+    $osPointsError = $_.Exception.Message
+    Write-Log "Get-VBRSOBRObjectStorageRestorePoint failed (not available in this VBR version?): $osPointsError" 'WARNING'
 }
 
-# ObjectId|CreationTimeUtc -> main-CSV rows, used when the backup lookup above misses
-# (on VBR 13.1 the point's BackupId did not resolve via Get-VBRSOBRObjectStorageBackup).
+$osBackupById = @{}
+# A point's own BackupId matches no Get-VBRSOBRObjectStorageBackup Id (13.1.2.57, 13.2.0.193), so
+# each backup's points are read with -Backup: point Id -> the backup it came under, for its SOBR.
+# Get-VBRRestorePoint -Backup returns every point for an empty backup (13.1.2.57), and -Backup here
+# may do the same, so a read is set aside, and its points left to the ObjectId + time match, when
+# it returned every point while other backups are listed, or when its points also came back under a
+# backup that returned fewer. A point two reads of the same size return is left out too.
+$osBackupByPointId = @{}
+$osPointsAmbiguous = @{}
+$osPointsPerBackup = [ordered]@{}   # backup Id -> points -Backup returned, or the error, for the probe
+$osReadIds = [ordered]@{}           # backup Id -> the point Ids its -Backup read returned
+$osReadSetAside = [ordered]@{}      # backup Id -> why its read was set aside
+$osPerBackupStarted = Get-Date
+$osBackupList = @(Get-Safe { Get-VBRSOBRObjectStorageBackup -WarningAction SilentlyContinue } | Where-Object { $null -ne $_ })
+foreach ($b in $osBackupList) {
+    $bid = Get-Safe { [string]$b.Id }
+    if (-not $bid) { continue }
+    $osBackupById[$bid] = $b
+    if ($osPointsError) { continue }
+    try {
+        $readIds = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($bp in @(Get-VBRSOBRObjectStorageRestorePoint -Backup $b -WarningAction SilentlyContinue)) {
+            $bpId = Get-Safe { [string]$bp.Id }
+            if ($bpId) { [void]$readIds.Add($bpId) }
+        }
+        $osReadIds[$bid] = $readIds
+        $osPointsPerBackup[$bid] = $readIds.Count
+    } catch {
+        $osPointsPerBackup[$bid] = "failed: $($_.Exception.Message)"
+        Write-Log "Get-VBRSOBRObjectStorageRestorePoint -Backup $bid failed: $($_.Exception.Message)" 'WARNING'
+    }
+}
+if ($osBackupList.Count -gt 1 -and $osAllPoints.Count -gt 1) {
+    foreach ($bid in $osReadIds.Keys) {
+        if ($osReadIds[$bid].Count -ge $osAllPoints.Count) { $osReadSetAside[$bid] = "it returned all $($osAllPoints.Count) points while $($osBackupList.Count) object storage backups are listed" }
+    }
+}
+$osClaims = @{}   # point Id -> the backup Ids whose kept reads returned it
+foreach ($bid in $osReadIds.Keys) {
+    if ($osReadSetAside.Contains($bid)) { continue }
+    foreach ($id in $osReadIds[$bid]) {
+        if (-not $osClaims.ContainsKey($id)) { $osClaims[$id] = [System.Collections.Generic.List[string]]::new() }
+        $osClaims[$id].Add($bid)
+    }
+}
+foreach ($claimants in @($osClaims.Values | Where-Object { $_.Count -gt 1 })) {
+    $fewest = ($claimants | ForEach-Object { $osReadIds[$_].Count } | Measure-Object -Minimum).Minimum
+    foreach ($bid in $claimants) {
+        if ($osReadIds[$bid].Count -gt $fewest -and -not $osReadSetAside.Contains($bid)) { $osReadSetAside[$bid] = 'its points also came back under a backup that returned fewer' }
+    }
+}
+foreach ($id in $osClaims.Keys) {
+    $kept = @($osClaims[$id] | Where-Object { -not $osReadSetAside.Contains($_) })
+    if ($kept.Count -eq 1) { $osBackupByPointId[$id] = $osBackupById[$kept[0]] }
+    elseif ($kept.Count -gt 1) { $osPointsAmbiguous[$id] = $true }
+}
+foreach ($bid in $osReadSetAside.Keys) {
+    Write-Log "Set aside the -Backup read of object storage backup ${bid}: $($osReadSetAside[$bid]); its points fall back to the ObjectId + time match." 'WARNING'
+}
+Write-Log ("Read the points of {0} with -Backup in {1:N1}s." -f (Format-Count $osBackupList.Count 'object storage backup'), ((Get-Date) - $osPerBackupStarted).TotalSeconds)
+if ($osPointsAmbiguous.Count) { Write-Log "$(Format-Count $osPointsAmbiguous.Count 'object storage point') came back under more than one object storage backup; their SOBR is left to the ObjectId + time match." 'WARNING' }
+
+# The capacity or archive extent a SOBR holds a tier on, when it has exactly one: the object
+# storage backup names only the SOBR.
+function Get-SobrTierExtent {
+    param([string]$SobrId, [string]$Tier)
+    $exts = @(if ($Tier -eq 'Archive') { $archiveExtentsBySobr[$SobrId] } else { $capacityExtentsBySobr[$SobrId] })
+    $exts = @($exts | Where-Object { $null -ne $_ })
+    if ($exts.Count -ne 1) { return $null }
+    $eid = Get-Safe { [string]$exts[0].Id }
+    if ($eid -and $repoById.ContainsKey($eid)) { [pscustomobject]@{ Id = $eid; Name = $repoById[$eid].Name } } else { $null }
+}
+
+# ObjectId|CreationTimeUtc -> main-CSV rows, used to find the point's RestorePoints row (and its
+# job): among the rows on the object storage backup's SOBR when that is known.
 $rowsByPointKey = @{}
 foreach ($r in $rows) {
     $k = '{0}|{1}' -f $r.ObjectId, $r.CreationTimeUtc
@@ -2687,16 +2763,17 @@ $osRows = [System.Collections.Generic.List[object]]::new()
 # Per tier, the point count and the first two raw points, for the probe dump: it used to read
 # every point again with -CapacityTier and -ArchiveTier, which gave the same counts (13.1.2.57, 13.2.0.193).
 $osPointSamples = [ordered]@{}
-$osPointsError = $null
+$osUnmatched = [ordered]@{ 'no RestorePoints row at its ObjectId and time' = 0; 'no row on its SOBR' = 0; 'several rows on its SOBR' = 0; 'several SOBR rows and its SOBR unknown' = 0 }
 try {
-    foreach ($p in @(Get-VBRSOBRObjectStorageRestorePoint -WarningAction SilentlyContinue)) {
-        if ($null -eq $p) { continue }
+    foreach ($p in $osAllPoints) {
         $tier  = if (Get-Safe { $p.IsArchive }) { 'Archive' } elseif (Get-Safe { $p.IsCapacity }) { 'Capacity' } else { 'Unknown' }
         if (-not $osPointSamples.Contains($tier)) { $osPointSamples[$tier] = @{ N = 0; Points = [System.Collections.Generic.List[object]]::new() } }
         $osPointSamples[$tier].N++
         if ($osPointSamples[$tier].Points.Count -lt 2) { $osPointSamples[$tier].Points.Add($p) }
         $bid   = Get-Safe { [string]$p.BackupId }
-        $osb   = if ($bid -and $osBackupById.ContainsKey($bid)) { $osBackupById[$bid] } else { $null }
+        $opid  = Get-Safe { [string]$p.Id }
+        $osb   = if ($opid -and $osBackupByPointId.ContainsKey($opid)) { $osBackupByPointId[$opid] }
+                 elseif ($bid -and $osBackupById.ContainsKey($bid)) { $osBackupById[$bid] } else { $null }
         # VBR 13.1 returns JobId = all zeros on these backups; treat that as missing.
         $jid   = Get-Safe { [string]$osb.JobId }
         if ($jid -eq [string][guid]::Empty) { $jid = $null }
@@ -2705,6 +2782,11 @@ try {
         $rinfo = if ($rid -and $repoById.ContainsKey($rid)) { $repoById[$rid] } else { $null }
         $jname = if ($jid -and $jobNameById.ContainsKey($jid)) { $jobNameById[$jid] } else { $null }
         $sobrN = if ($rinfo) { $rinfo.Sobr } else { $null }
+        # The backup's RepositoryId is the SOBR's (13.1.2.57, 13.2.0.193): name the tier's extent.
+        if ($rinfo -and $rinfo.Kind -eq 'SOBR') {
+            $ext = Get-SobrTierExtent $rid $tier
+            if ($ext) { $rid = $ext.Id; $rinfo = $repoById[$ext.Id] }
+        }
 
         # Fall back to the main-CSV row for the same point on a SOBR. ObjectId + time can also
         # hit a backup copy of the point elsewhere, so prefer the SOBR row whose tier flag agrees.
@@ -2718,7 +2800,10 @@ try {
             $best  = @($cands | Where-Object { $_.$flag })
             if ($best.Count -eq 0) { $best = $cands }
             if ($best.Count -eq 1) { $matched = $best[0] }
-        }
+            elseif ($best.Count -eq 0) { $osUnmatched['no row on its SOBR']++ }
+            elseif ($sobrN) { $osUnmatched['several rows on its SOBR']++ }
+            else { $osUnmatched['several SOBR rows and its SOBR unknown']++ }
+        } else { $osUnmatched['no RestorePoints row at its ObjectId and time']++ }
         if ($matched) {
             if (-not $jname) { $jname = $matched.JobName }
             if (-not $jid)   { $jid   = $matched.JobId }
@@ -2745,10 +2830,15 @@ try {
     }
 } catch {
     $osPointsError = $_.Exception.Message
-    Write-Log "Get-VBRSOBRObjectStorageRestorePoint failed (not available in this VBR version?): $($_.Exception.Message)" 'WARNING'
+    Write-Log "Capacity/archive tier points could not be matched: $($_.Exception.Message)" 'WARNING'
 }
 Export-InventoryCsv $osRows $osCsv @('VbrServer', 'Tier', 'JobName', 'JobId', 'RepositoryName', 'SobrName', 'MatchedRestorePointId', 'RepositoryId', 'BackupId', 'WorkloadName', 'ObjectId', 'Id', 'CreationTimeUtc', 'PointType', 'IsCorrupted')
 Write-Log ("Exported {0} capacity/archive tier points ({1} archive) to {2}" -f $osRows.Count, @($osRows | Where-Object { $_.Tier -eq 'Archive' }).Count, $osCsv)
+$osUnmatchedTotal = 0; foreach ($v in $osUnmatched.Values) { $osUnmatchedTotal += $v }
+if ($osUnmatchedTotal) {
+    Write-Log ("{0} left without a MatchedRestorePointId: {1}." -f (Format-Count $osUnmatchedTotal 'capacity/archive tier point'),
+        ((@($osUnmatched.Keys | Where-Object { $osUnmatched[$_] }) | ForEach-Object { "$($osUnmatched[$_]) $_" }) -join ', '))
+}
 #endregion
 
 #region Repositories CSV
@@ -3036,12 +3126,26 @@ Invoke-ProbeSection 'Repository samples' {
         }
     }
 }
-# Shows which property on these backups (if any) matches a point's BackupId.
-$osBackups = @(Get-Safe { Get-VBRSOBRObjectStorageBackup -WarningAction SilentlyContinue })
-[void]$probe.AppendLine("==== Get-VBRSOBRObjectStorageBackup : $($osBackups.Count) backups")
-if ($osBackups.Count -gt 0) {
-    [void]$probe.AppendLine(($osBackups | Select-Object -First 2 | Format-ProbeDump))
+# The object storage backups as the capacity/archive read above listed them, each with the points
+# -Backup returned under it (#100): whether those counts add up to the unfiltered total, and whether
+# any point came back under two backups, shows that -Backup places every point once.
+[void]$probe.AppendLine("==== Get-VBRSOBRObjectStorageBackup : $($osBackupList.Count) backups")
+if ($osBackupList.Count -gt 0) {
+    [void]$probe.AppendLine(($osBackupList | Select-Object -First 2 | Format-ProbeDump))
 }
+$osPerBackupSum = 0
+foreach ($b in $osBackupList) {
+    $bid = Get-Safe { [string]$b.Id }
+    $n = if ($bid -and $osPointsPerBackup.Contains($bid)) { $osPointsPerBackup[$bid] } else { 'not read' }
+    if ($n -is [int]) { $osPerBackupSum += $n }
+    if ($bid -and $osReadSetAside.Contains($bid)) { $n = "$n, set aside ($($osReadSetAside[$bid]))" }
+    $brid = Get-Safe { [string]$b.RepositoryId }
+    $bKind = if ($brid -and $repoById.ContainsKey($brid)) { $repoById[$brid].Kind } else { 'unresolved' }
+    [void]$probe.AppendLine(("Object storage backup {0}: RepositoryId {1} ({2}), IsCapacity {3}, IsArchive {4}, -Backup points {5}" -f `
+        $bid, $brid, $bKind, (Get-Safe { [string]$b.IsCapacity }), (Get-Safe { [string]$b.IsArchive }), $n))
+}
+[void]$probe.AppendLine(("Object storage points: {0} unfiltered, {1} under -Backup, {2} under more than one backup, {3} placed by -Backup" -f `
+    $osRows.Count, $osPerBackupSum, $osPointsAmbiguous.Count, @($osRows | Where-Object { $osBackupByPointId.ContainsKey([string]$_.Id) }).Count))
 Invoke-ProbeSection 'Application Backup Repository (ABR)' {
     # An ABR (a ZFS store VBR snapshots) shows as a backup with JobType ABRRescan and no job, on a
     # repository of Type AbrVirtual that only CBackupRepository.Get finds; its restore points are
